@@ -140,7 +140,8 @@ for (const upgrade of [false, true]) {
   until(() => m.s.jobs[0]?.cargo === 3, 100)
   const carrying = read()
   carrying.agents[0].observeAt = 0
-  threaten(carrying, gate)
+  // On an errand people go round a zombie, until one is close and after them.
+  threaten(carrying, gate, 8)
   start(carrying)
   step()
   const saved = read()

@@ -6,10 +6,29 @@ The game is one self-contained HTML file with no network requests after it loads
 
 The village runs in a worker. The page only draws and listens.
 
-- `worker.mjs` owns the clock (100 ms a tick), combat, care, waves and saves. `sim.mjs`, `layout.mjs` and `motion.mjs` move the crowd along the road graph.
-- `behaviour.mjs` and `navigation.mjs` decide where survivors and zombies go. Survivors see 34 m and turn away from any zombie within 22 m. For 12 s after an escape only a zombie that is approaching, or within 6.5 m, sets them off again. Two armed survivors within 10 m of each other stand and fight (`backedUp`). Zombies see 21 m ahead, or 6 m all round, move at `RUN` with someone in sight and `SHAMBLE` otherwise, and walk back to the nearest street after a chase. A job that is interrupted keeps its progress, materials and cargo.
+- `worker.mjs` owns the clock (100 ms a tick), care, arrivals and saves. `sim.mjs`, `layout.mjs` and `motion.mjs` move the crowd along the road graph.
+- `behaviour.mjs` and `navigation.mjs` decide where survivors and zombies go. Survivors see 34 m. Someone on an errand goes round zombies, and runs only when one is within 6 m, or within 10 m and after them. At work outdoors that is 11 m and 22 m, and with nothing to do 20 m and 22 m. They run to a base they know or into the nearest house (`house`), whichever is better. Two armed survivors within 10 m of each other stand and fight while the odds are fair (`backedUp`). Armed people with nothing to do keep builders and each other company (`company`).
+- Zombies see as far as `levels[].sight` ahead, or 6 m all round. They move at `RUN` with someone in sight and `SHAMBLE` otherwise, and go on to where they last saw someone. After dark, just over half their wandering leads to a base (`beckon`).
+- `combat.mjs` holds bites, blows, shots and sieges, and `kit.mjs` what each survivor carries. A kit lives on the crew record, so stock totals leave it out.
+- A job that is interrupted keeps its progress, materials and cargo. If the builder of a wall has been chased off, a free person at the gate takes over (`handOver`).
 - `town.mjs`, `rules.mjs`, `economy.mjs`, `catalog.mjs` and `chronicle.mjs` hold the settlement: jobs, stores, studies, power, routes and families. Goods live in buildings. The town totals are worked out from them, so never spend from the totals.
-- A new village never starts with a zombie within 26 m of a survivor when there is room to avoid it (`SAFE_START`).
+- A new village starts with everyone near the chapel and no zombie within 55 m of them (`SAFE_START`).
+
+## Balance
+
+The numbers were set by playing hundreds of villages automatically, with a quick player, a slow one who gives three orders every 20 seconds, and one who never makes weapons. These are the results to keep to after a change:
+
+| Slow player | First five days | Ten days |
+| --- | --- | --- |
+| Easy | Nobody lost, 12 people | Almost nobody lost, 16 people |
+| Normal | Almost nobody lost, 17 people | About ten lost and 17 joined |
+| Hard | Two or three lost, 19 people | About two villages in three fall |
+
+A quick player should hold Hard for ten days. Without weapons, Normal should shrink to a handful in six days and Hard should fall. Every level should have its first walls up within two minutes, and nobody should go hungry while the farm is worked.
+
+- `levels` in `economy.mjs` sets the numbers for each difficulty: how many zombies, how far they see, how quickly they return by day (`gap`) and after dark (`dusk`), and how many people start armed.
+- A job's worth is judged by the seconds of work it saves. No recipe should cost more than gathering the same goods by hand, and each rank should beat the one below it.
+- `finds` in `economy.mjs` is what each kind of building holds. `loot` scales it by size, by whether zombies are inside, and by `s.salt`, which differs for each village.
 
 ## Messages from the village
 
@@ -17,6 +36,7 @@ A headset draws a frame every 14 ms, so what crosses to the page stays small.
 
 - Positions come every tick in two buffers that the page hands back to be filled again.
 - The full state `s` comes a few times a second, and at once after an order or an event.
+- `events` lists the blows, shots and bites since the last picture, for sound. `arms` says who is carrying what, and comes only when that changes.
 - A save is a finished JSON string, made in the worker every 12 seconds, when asked, and when play stops. In a headset the page writes it to storage after the picture has been drawn.
 
 ## Menus

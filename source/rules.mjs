@@ -3,6 +3,7 @@ import {
   tech,
   defences,
   loot,
+  likely,
   describe,
   shortage,
   resources,
@@ -50,9 +51,11 @@ export const beds = (s) =>
     (n, q) => n + (q.sector === 6 ? 2 + q.rank + q.bench[0] : 0) + (q.beds || 0) + (q.residence ? 2 : 0),
     0,
   )
+// Waiting about, or only fetching a weapon: ready for a real job.
+export const idle = (j) => !j || j.op === 'standby' || j.op === 'equip'
 export const population = (s) => s.hp.filter(Boolean).length
 export const busy = (s, id) =>
-  s.jobs.find((j) => j?.id === id && !['trade', 'post', 'guard', 'standby'].includes(j.op))
+  s.jobs.find((j) => j?.id === id && !['trade', 'post', 'guard', 'standby', 'equip'].includes(j.op))
 export const field = [
   ['Collect timber', { Wood: 5 }],
   ['Gather stone', { Stone: 4 }],
@@ -74,18 +77,18 @@ export function operational(q) {
 export const nextCosts = [
   null,
   null,
-  { Wood: 6, Stone: 4, Tools: 1 },
-  { Planks: 6, Metal: 4, Fittings: 2 },
-  { Steel: 4, Plates: 4, Circuits: 2 },
-  { Reinforcement: 5, Steel: 6, Data: 2 },
+  { Wood: 10, Stone: 6, Tools: 2 },
+  { Planks: 10, Metal: 6, Fittings: 4 },
+  { Steel: 8, Plates: 8, Circuits: 4 },
+  { Reinforcement: 8, Steel: 8, Data: 6 },
 ]
 export const benchCosts = [
   null,
   null,
   { Wood: 3, Metal: 1 },
-  { Fittings: 2, Plates: 2 },
-  { Steel: 3, Circuits: 2 },
-  { Reinforcement: 2, FineTools: 2, Data: 1 },
+  { Fittings: 3, Plates: 2 },
+  { Steel: 3, Circuits: 3 },
+  { Reinforcement: 3, FineTools: 2, Data: 2 },
 ]
 export function spec(s, id, op) {
   const q = s.sites[id]
@@ -112,10 +115,24 @@ export function spec(s, id, op) {
       1,
       [],
       {
-        info: 'Makes it safe to search and take over',
+        info: 'Someone with a weapon goes if they can. Without one it is slower, and bites are likely',
       },
     )
-  if (op === 'scavenge' && !q.looted) return job('Scavenge', {}, loot(id), 5, 'Supply runner')
+  if (op === 'scavenge' && !q.looted)
+    return job('Scavenge', {}, loot(id, { size: q.size, salt: s.salt }), 6, 'Supply runner', 1, [], {
+      finds: likely(id),
+    })
+  if (op === 'strip' && q.looted && !q.stripped)
+    return job(
+      'Search every room',
+      {},
+      loot(id, { size: q.size, salt: s.salt, rooms: true }),
+      18,
+      'Supply runner',
+      1,
+      [],
+      { finds: 'more ' + likely(id) + ', and perhaps something rare' },
+    )
   if (op === 'claim' && !q.owned)
     return job('Take over', {}, {}, 6, 'Builder', 1, [], { info: 'Make it one of your bases' })
   if (op === 'hide')
@@ -139,7 +156,7 @@ export function spec(s, id, op) {
       'Repair the walls',
       q.local.RepairKits ? { RepairKits: 1 } : { Wood: 3, Stone: 1 },
       {},
-      8,
+      q.local.RepairKits ? 4 : 8,
       'Builder',
       1,
       [],
@@ -241,9 +258,9 @@ export function spec(s, id, op) {
     const tier = Math.min(level, 4)
     return job(
       'Train ' + names[i] + ' as ' + role,
-      { Food: 2, Water: 1 },
+      { Food: 2 * tier, Water: tier, Notes: tier },
       {},
-      10 * tier,
+      20 * tier,
       role,
       1,
       tier > 1 ? ['training' + tier] : [],
@@ -256,7 +273,7 @@ export function lock(s, id, op, r = spec(s, id, op)) {
     f = sectors[q.sector],
     a = r?.action
   if (!r) return 'Already done, or not possible here'
-  if (q.threat && ['claim', 'scavenge', 'hide'].includes(op)) return 'Clear the building first'
+  if (q.threat && ['claim', 'scavenge', 'strip', 'hide'].includes(op)) return 'Clear the building first'
   if (r.rank > q.rank) return 'Building must be rank ' + roman[r.rank]
   if (r.station != null && q.bench[r.station] < r.rank)
     return 'Improve the ' + f.stations[r.station].toLowerCase() + ' to rank ' + roman[r.rank]
@@ -306,7 +323,7 @@ export function needs(s, id, op, r = spec(s, id, op)) {
     m = describe(shortage(q.local, r.cost))
   if (m) return 'Short of ' + m
   if (count(q.local) - count(r.cost) + count(r.out) > cap(q)) return 'No room here. Send something away first'
-  if (!s.crew.some((_, i) => qualified(s, id, i, r) && (!s.jobs[i] || s.jobs[i].op === 'standby')))
+  if (!s.crew.some((_, i) => qualified(s, id, i, r) && idle(s.jobs[i])))
     return 'Waiting for a free ' + r.role + ' ' + roman[r.level]
   return ''
 }

@@ -1,4 +1,4 @@
-import { names, sectors, resources, describe, title } from './economy.mjs'
+import { names, sectors, resources, describe, title, mealsIn, MEAL } from './economy.mjs'
 import { professions, thresholds, slug } from './catalog.mjs'
 import {
   spec,
@@ -20,10 +20,11 @@ import {
   perimeterJob,
   beds,
   population,
+  idle as free,
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
+import { armed, equip, wants, word } from './kit.mjs'
 const plain = (good) => slug(good).toLowerCase()
-const free = (j) => !j || j.op === 'standby'
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const has = (q, k, n = 1) => (q.local[k] || 0) >= n
 const use = (q, k, n = 1) => {
@@ -39,7 +40,10 @@ const reservedOutput = (s, id) => {
   const j = busy(s, id)
   return Math.max(count(j?.out || {}), count(j?.cost || {}))
 }
-export function settlement(s, B, sim, near, { note, release, path, road }) {
+// How far people will go for a meal, in metres, and what one pair of hands carries.
+export const TABLE = 45
+export const load = (c) => 4 + skill(c, 'Supply runner')
+export function settlement(s, B, sim, near, { note, release, path, road, scuffle }) {
   const sites = s.sites
   const buff = (key, id) =>
     s.buffs[key]?.until > sim.tick && (s.radio || dist(B[id], B[s.buffs[key].id]) <= 48)
@@ -52,8 +56,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     a.until = 0
     j.arrived = false
     path(j, i, target)
-    if (j.op !== 'trade' && j.op !== 'guard' && j.station != null)
-      j.route.push(workPoint(B[target], j.station))
+    if (j.op !== 'trade' && indoors(j)) j.route.push(workPoint(B[target], j.station ?? 1))
   }
   function onSite(i, id, op = 'standby') {
     walk(i, { id, op, label: op === 'guard' ? 'Guard duty' : 'On station', total: 0, done: 0 })
@@ -71,7 +74,9 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
         (c.home === id ? 220 : 0) +
         (c.role === r.role ? 115 : 0) +
         skill(c, r.role) * 18 -
-        Math.hypot(B[id].x - sim.data[i * 9], B[id].y - sim.data[i * 9 + 1]) * 0.48
+        Math.hypot(B[id].x - sim.data[i * 9], B[id].y - sim.data[i * 9 + 1]) * 0.48 +
+        // Work on the walls, and rooms with zombies in them, want someone armed.
+        (armed(c.kit) && (r.role === 'Guard' || perimeterJob(r)) ? 70 : 0)
       if (score > best) {
         who = i
         best = score
@@ -207,7 +212,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       return note('Finish or remove the queued work first')
     if (q.queue.some((j) => j.op.startsWith('sector')) || busy(s, id)?.op.startsWith('sector'))
       return note('Wait until the building has changed over')
-    const production = count(r.out) > 0 && op !== 'scavenge'
+    const production = count(r.out) > 0 && op !== 'scavenge' && op !== 'strip'
     q.queue.push({
       key: s.serial++,
       op,
@@ -229,6 +234,12 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     walk(i, j)
     note(names[i] + ' is off to ' + title(id, q) + ': ' + r.label.toLowerCase())
   }
+  const table = (id) => sites[id].owned || id === s.cache
+  // Is there somewhere within reach of this building to get a meal or a drink?
+  const served = (id, goods) =>
+    sites.some(
+      (_, k) => k !== id && table(k) && dist(B[k], B[id]) < TABLE && goods.some((g) => has(sites[k], g, 3)),
+    )
   function demands(id) {
     const q = sites[id],
       a = {}
@@ -246,14 +257,14 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
         ask('Food', 6, 3)
         ask('Water', 6, 3)
       }
-      if (q.staffed || busy(s, id) || q.sector === 2 || id === s.cache) {
-        ask('Food', 3, 2)
-        ask('Water', 3, 2)
-      }
+      // One trip that brings a proper stock, not a string of small ones.
+      if (q.staffed || busy(s, id) || id === s.cache)
+        for (const goods of [['Food', 'Rations'], ['Water']])
+          if (!goods.some((g) => has(q, g, 3)) && !served(id, goods)) ask(goods[0], 10, 2)
       if (q.sector === 8 && !q.turbine && !q.off) ask('Fuel', 3, 3)
       if (q.sector === 10 && q.vehicle > 1) ask('Fuel', 2, 2)
-      if (q.sector === 2 || s.care.some((c) => c?.id === id)) ask('Medicine', 2, 3)
-      if (q.mods.Posts || s.jobs.some((j) => j?.op === 'guard' && j.id === id)) ask('Ammo', 4, 2)
+      if (q.sector === 2 || s.care.some((c) => c?.id === id)) ask('Medicine', 3, 3)
+      if (q.mods.Posts || s.jobs.some((j) => j?.op === 'guard' && j.id === id)) ask('Ammo', 8, 2)
     }
     return a
   }
@@ -278,9 +289,10 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     for (const { id, o, r } of orders.sort(byPriority)) {
       const q = sites[id]
       if (busy(s, id) || needs(s, id, o.op, r) || room(s, id) + count(r.cost) < count(r.out)) continue
-      const i = choose(id, r)
+      const i = choose(id, { ...r, op: o.op })
       if (i >= 0) startOrder(id, o, r, i)
     }
+    handOver()
     const need = sites.map((_, id) => demands(id))
     const surplus = (i, k) =>
       Math.max(0, (sites[i].local[k] || 0) - (need[i][k]?.target || 0) - reserved(s, i, k))
@@ -311,10 +323,43 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
         if (id !== -1) requests.push({ id, to, good, ...z, key: 1e6 + to, auto: true })
       }
     }
+    // Whatever was found in a building nobody lives in is carried home, by a few
+    // people at a time and after everything else. It stays put for a while first,
+    // in case the building is wanted, because its walls will need the wood.
+    let porters = s.jobs.filter((j) => j?.home).length
+    const most = Math.max(1, Math.floor(population(s) / 4))
+    for (const [id, q] of sites.entries()) {
+      if (q.owned || q.manual || !q.looted || !count(q.local)) continue
+      if (sim.tick < (q.lootedAt || 0) + 900 || q.queue.length || busy(s, id)) continue
+      let to = -1,
+        best = Infinity
+      for (const [k, v] of sites.entries()) {
+        if (!protectedSite(v) || v.manual || room(s, k) < 12) continue
+        const r = dist(B[id], B[k]) / (v.sector === 7 ? 1.8 : 1)
+        if (r < best) {
+          best = r
+          to = k
+        }
+      }
+      if (to < 0) continue
+      for (const [good, n] of Object.entries(q.local))
+        if (n > 0)
+          requests.push({
+            id,
+            to,
+            good,
+            target: (sites[to].local[good] || 0) + incoming(s, to, good) + n,
+            priority: 0,
+            key: 2e6 + id,
+            auto: true,
+            home: true,
+          })
+    }
     for (const r of requests.sort(byPriority)) {
       const { id, to, good } = r,
         q = sites[id]
       if (s.jobs.some((j) => j?.op === 'trade' && j.good === good && j.to === to && j.id === id)) continue
+      if (r.home && porters >= most) continue
       const avail = r.auto
         ? surplus(id, good)
         : Math.max(
@@ -343,12 +388,8 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
             (g.vehicle === 1 || has(g, 'Fuel')),
         )
       const g = sites[garage]
-      const load =
-        3 +
-        Math.floor((skill(s.crew[i], 'Supply runner') - 1) / 2) +
-        (q.sector === 7 ? q.bench[0] - 1 + (q.dispatch ? 6 : 0) : 0) +
-        (g ? [0, 4, 8, 14][g.vehicle] + (g.rack ? 2 : 0) + (g.trailer ? 6 : 0) : 0)
-      n = Math.min(n, load)
+      const hands = load(s.crew[i]) + (q.sector === 7 ? 2 * q.bench[0] + (q.dispatch ? 10 : 0) : 0)
+      n = Math.min(n, hands + (g ? [0, 6, 12, 22][g.vehicle] + (g.rack ? 3 : 0) + (g.trailer ? 10 : 0) : 0))
       if (g?.vehicle > 1 && id === garage && good === 'Fuel' && n >= q.local.Fuel) garage = -1
       const j = {
         id,
@@ -357,15 +398,59 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
         op: 'trade',
         label: garage >= 0 ? 'Collect transport' : 'Collect ' + good,
         cargo: 0,
-        planned: garage < 0 ? Math.min(n, load - (g ? load - 3 : 0)) : n,
+        planned: garage < 0 ? Math.min(n, hands) : n,
         garage,
         routeKey: r.auto ? undefined : r.key,
         collectVehicle: garage >= 0,
+        home: r.home,
       }
+      if (r.home) porters++
       walk(i, j, garage >= 0 ? garage : id)
     }
     for (const [i, c] of s.crew.entries())
       if (c.home >= 0 && s.hp[i] && !s.jobs[i] && !s.care[i]) onSite(i, c.home)
+    outfit()
+  }
+  // When a builder has been driven off, somebody free who is standing at the gate
+  // picks up where they stopped.
+  function handOver() {
+    for (const [i, j] of s.jobs.entries()) {
+      if (!j?.evacuated || j.arrived || !perimeterJob(j)) continue
+      const away = (k) => Math.hypot(B[j.id].x - sim.data[k * 9], B[j.id].y - sim.data[k * 9 + 1])
+      let best = Math.min(16, away(i) - 8),
+        who = -1
+      for (const k of s.crew.keys())
+        if (k !== i && free(s.jobs[k]) && !s.care[k] && !sim.agents[k].escape && away(k) < best)
+          if (qualified(s, j.id, k, j)) {
+            best = away(k)
+            who = k
+          }
+      if (who < 0) continue
+      release(i)
+      delete j.evacuated
+      walk(who, j)
+      note(names[who] + ' has taken over from ' + names[i] + ' at ' + title(j.id, sites[j.id]))
+    }
+  }
+  // People with nothing better to do go and pick up a weapon or armour.
+  function outfit() {
+    const going = sites.map((_, id) => s.jobs.filter((j) => j?.op === 'equip' && j.id === id).length)
+    for (const [i, c] of s.crew.entries()) {
+      if (!s.hp[i] || s.care[i] || !free(s.jobs[i]) || s.jobs[i]?.op === 'equip') continue
+      let best = Infinity,
+        id = -1
+      for (const [k, q] of sites.entries()) {
+        if (!table(k) || q.threat || going[k]) continue
+        const r = Math.hypot(B[k].x - sim.data[i * 9], B[k].y - sim.data[i * 9 + 1])
+        if (r < best && wants(c.kit, q)) {
+          best = r
+          id = k
+        }
+      }
+      if (id < 0) continue
+      going[id]++
+      walk(i, { id, op: 'equip', label: 'Collect ' + word(wants(c.kit, sites[id])), total: 0, done: 0 })
+    }
   }
   function transport(i, j) {
     const { id, to, good } = j,
@@ -381,7 +466,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       const g = sites[j.garage]
       if (g.sector !== 10 || !g.vehicle || (g.vehicle > 1 && !use(g, 'Fuel'))) {
         delete j.garage
-        j.planned = Math.min(j.planned, 3)
+        j.planned = Math.min(j.planned, load(s.crew[i]))
       } else {
         g.condition = Math.max(0, g.condition - (g.vehicle === 1 ? 3 : 6))
         j.motor = g.vehicle >= 2
@@ -396,14 +481,14 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
         return
       }
       dest.local[good] = (dest.local[good] || 0) + j.cargo
-      award(s.crew[i], 'Supply runner', 4)
+      award(s.crew[i], 'Supply runner', 2)
       note(names[i] + ' delivered ' + j.cargo + ' ' + plain(good) + ' to ' + title(to, dest))
       j.cargo = 0
       release(i)
       return
     } else {
       const n = Math.min(
-        j.planned ?? 3,
+        j.planned ?? 5,
         Math.max(0, (q.local[good] || 0) - (q.min[good] || 0)),
         room(s, to) + (j.planned || 0),
       )
@@ -464,33 +549,63 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
           q.charge = Math.min(q.bench[2] * 200, Math.max(0, q.charge + (live ? q.spare : q.spare - q.supply)))
     s.radio = sites.some((q) => q.sector === 11 && q.relay && q.powered)
   }
-  function ration() {
-    const groups = new Map()
-    for (let i = 0; i < s.hp.length; i++)
-      if (s.hp[i]) {
-        const id = s.care[i]?.arrived
-          ? s.care[i].id
-          : s.jobs[i]?.arrived
-            ? s.jobs[i].id
-            : s.crew[i].home >= 0
-              ? s.crew[i].home
-              : s.cache
-        if (!groups.has(id)) groups.set(id, [])
-        groups.get(id).push(i)
-      }
-    for (const [id, crew] of groups) {
-      const q = sites[id]
-      for (let j = 0; j < crew.length; j += 3) {
-        const fed = use(q, 'Rations') || use(q, 'Food'),
-          wet = use(q, 'Water')
-        for (const i of crew.slice(j, j + 3)) {
-          const c = s.crew[i]
-          c.hungry = !fed
-          c.dry = !wet
-          if (!wet && !fed && !s.care[i] && sim.rand() < 0.12) s.care[i] = { sick: true }
+  // Everyone eats and drinks on their own clock, wherever there is something
+  // within reach. A minute late and it starts to tell.
+  function meals() {
+    const t = sim.tick
+    for (const [i, c] of s.crew.entries()) {
+      if (!s.hp[i]) continue
+      const x = sim.data[i * 9],
+        y = sim.data[i * 9 + 1]
+      const take = (good) => {
+        let best = TABLE,
+          q = null
+        for (const [id, v] of sites.entries()) {
+          if (!has(v, good) || !table(id)) continue
+          const r = Math.hypot(B[id].x - x, B[id].y - y)
+          if (r < best) {
+            best = r
+            q = v
+          }
         }
+        return !!q && use(q, good)
+      }
+      c.meal ??= t + ((i * 97) % MEAL)
+      c.drink ??= t + ((i * 97 + 400) % MEAL)
+      if (t >= c.meal) {
+        if (take('Food')) c.meal = t + MEAL
+        else if (take('Rations')) c.meal = t + 2 * MEAL
+        c.hungry = t > c.meal + 600
+      }
+      if (t >= c.drink) {
+        if (take('Water')) c.drink = t + MEAL
+        c.dry = t > c.drink + 600
+      }
+      if (c.hungry && c.dry && !s.care[i] && t % 600 < 10 && sim.rand() < 0.12) {
+        s.care[i] = { sick: true }
+        note(names[i] + ' is ill from hunger and thirst')
       }
     }
+  }
+  // Once a day somebody on the road may ask to stay, if there is a safe base
+  // with a bed, food and water for them.
+  function visitor() {
+    const t = sim.tick
+    s.visit ??= t + 3000 + Math.floor(sim.rand() * 3000)
+    if (t < s.visit) return
+    s.visit = t + 8200 + Math.floor(sim.rand() * 4000)
+    const base = sites.findIndex((q, id) => protectedSite(q) && (id === s.cache || q.sector >= 0))
+    if (base < 0) return
+    const short =
+      reservedPeople(s) >= capacity(s)
+        ? 'there is no spare bed'
+        : mealsIn(s.stock) < population(s)
+          ? 'food is short'
+          : s.stock.Water < population(s)
+            ? 'water is short'
+            : ''
+    if (short) return note('A stranger asked to stay, but ' + short)
+    recruit(base)
   }
   function recruit(id, child) {
     if (child ? population(s) >= 36 : reservedPeople(s) >= capacity(s)) return false
@@ -528,7 +643,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       home: -1,
       adult: true,
       uid: child?.uid ?? s.uid++,
-      parents: child?.parents,
+      ...(child ? { parents: child.parents } : {}),
       known: [id],
       born: atTime(s, sim.tick) - 18 * 365 * 1440,
       happiness: 70,
@@ -539,7 +654,10 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
   function complete(i, j, q) {
     const { op, id, action: a } = j,
       c = s.crew[i]
-    if (op === 'clear') q.threat = 0
+    if (op === 'clear') {
+      q.threat = 0
+      scuffle(i)
+    }
     if (op === 'claim') q.owned = true
     if (op === 'wall') {
       q.wall++
@@ -547,6 +665,8 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     }
     if (op === 'repair') q.integrity = wallHP(q)
     if (op === 'scavenge') q.looted = true
+    if (op === 'strip') q.stripped = true
+    if (op === 'scavenge' || op === 'strip') q.lootedAt = sim.tick
     if (['residence', 'nursery', 'school'].includes(op)) q[op] = true
     if (op === 'bed') q.beds = (q.beds || 0) + 1
     if (op === 'crate') q.extra += 40
@@ -571,7 +691,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     if (j.train) {
       c.role = j.role
       c.xp[j.role] = Math.max(c.xp[j.role] || 0, thresholds[Math.min(4, skill(c, j.role))])
-    } else award(c, j.role, Math.max(3, Math.min(12, Math.ceil(j.sec / 3))))
+    } else award(c, j.role, Math.max(1, Math.min(8, Math.round(j.sec / 5))))
     if (j.out) credit(q.local, j.out)
     if (a) {
       if (['recruit', 'rescue'].includes(a)) {
@@ -629,8 +749,15 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       a = sim.agents[i],
       c = s.crew[i]
     j.arrived = true
+    // Whoever has business at a base takes what they need from its stores.
+    if (sim.tick % 10 === i % 10 && table(j.id)) equip(c, q)
     a.safe = (!!protectedSite(q) && !perimeterJob(j)) || j.op === 'hide'
     if (j.op === 'trade') return transport(i, j)
+    if (j.op === 'equip') {
+      const got = equip(c, q)
+      if (got.length) note(names[i] + ' has picked up ' + got.map(word).join(' and '))
+      return release(i)
+    }
     if (j.op === 'clear') {
       // Resolve each indoor encounter during the timed sweep. Cleared rooms
       // stay clear if the survivor has to withdraw before the final room.
@@ -639,10 +766,12 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       if (q.threat > left) {
         q.threat = left
         note('Clearing ' + title(j.id, q) + ', ' + left + ' left')
+        scuffle(i)
+        if (s.care[i] || !s.hp[i]) return
       }
     }
     if (j.op === 'standby' || j.op === 'hide' || j.op === 'guard') {
-      if (j.op === 'guard' && sim.tick % 100 === 0) award(c, 'Guard', 2)
+      if (j.op === 'guard' && sim.tick % 100 === 0) award(c, 'Guard', 1)
       return
     }
     if (j.station != null && (q.off || (j.rank >= 3 && !q.powered && q.sector !== 8))) {
@@ -666,6 +795,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     j.stalled = ''
     const tier = skill(c, j.role)
     j.done +=
+      (j.op === 'clear' && !armed(c.kit) ? 0.65 : 1) *
       (c.hungry ? 0.5 : 1) *
       (c.dry ? 0.8 : 1) *
       (1 +
@@ -680,7 +810,8 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
   function tick() {
     if (sim.tick % 10 === 0) {
       utilities(true)
-      if (sim.tick % 600 === 0) ration()
+      meals()
+      visitor()
       if (s.scout > sim.tick || s.radio)
         for (const [id, q] of sites.entries()) {
           let n = 0
@@ -697,6 +828,10 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
   }
   return { command, tick, utilities, advance, buff, choose, schedule, recruit }
 }
+// Bench work, and anything done in the rooms of a building nobody has walled.
+// Out of sight of the street, so a passing zombie does not stop it.
+export const indoors = (j) =>
+  !!j && !j.cargo && (j.station != null || ['clear', 'scavenge', 'strip', 'claim', 'hide'].includes(j.op))
 export function workPoint(b, n) {
   const x = (n % 2 ? 1 : -1) * b.w * 0.22,
     y = (n >= 2 ? 1 : -1) * b.h * 0.22

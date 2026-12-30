@@ -1,9 +1,25 @@
 // Generate the player handbook from the same lists the game runs on, so its
 // costs, ranks and names can never drift away from the game itself.
 import { writeFileSync } from 'node:fs'
-import { resources, sectors, tech, wallNames, defences, describe, levels } from './economy.mjs'
+import {
+  resources,
+  sectors,
+  tech,
+  wallNames,
+  defences,
+  describe,
+  levels,
+  finds,
+  types,
+  typeOf,
+  nest,
+  MEAL,
+} from './economy.mjs'
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
 import { nextCosts, benchCosts, result, field } from './rules.mjs'
+import { hands, guns, armour, word, POUCH } from './kit.mjs'
+import { range, SWING } from './combat.mjs'
+import { TABLE } from './town.mjs'
 
 const sections = []
 const section = (id, title, lead, items = []) => sections.push({ id, title, lead, items })
@@ -26,7 +42,7 @@ const lower = (s) => s[0].toLowerCase() + s.slice(1)
 section(
   'start',
   'Your first days',
-  'Daylight runs from 06:00 to 20:00 and lasts ten minutes at normal speed. Night lasts seven. Five more zombies may roam after every dawn, up to 300.',
+  'Daylight runs from 06:00 to 20:00 and lasts ten minutes at normal speed. Night lasts seven. After dark the streets fill up with zombies, and a few more may roam after every dawn, up to 300.',
   [
     card(
       'Make a first base',
@@ -35,6 +51,14 @@ section(
     card(
       'Start a workshop',
       'Turn the chapel into a Construction Workshop. It cuts timber, stone and planks for everything else. Add farming and clean water before you grow. Any base can also send someone out to gather, under Crew and errands.',
+    ),
+    card(
+      'Keep people armed',
+      'A few people set out with a weapon, but those wear out within minutes. A Construction Workshop makes rough ones from two wood. Free people pick them up by themselves. Two or more armed people together stand and fight, and one alone runs.',
+    ),
+    card(
+      'Get ready for night',
+      'By day, zombies that fall are slow to come back, so clear the streets and get outdoor work done. After dark they come to your walls and hit twice as hard. Mend walls, make a few spare weapons and post a guard before 20:00.',
     ),
     card(
       'Learn new things',
@@ -46,11 +70,11 @@ section(
     ),
     card(
       'Saving',
-      'The game saves itself every few seconds, when you pause and when you leave. There are five slots, kept by this browser on this device. From Load game you can save a copy as a file, or bring one in from another device. Time stops while the page is hidden or closed. Sleeping runs everything 30 times faster until dawn.',
+      'The game saves itself every few seconds, when you pause and when you leave. There are five slots, kept by this browser on this device. From Load game you can save a copy as a file, or bring one in from another device. Time stops while the page is hidden or closed. Sleeping runs everything 30 times faster until dawn, or until a wall falls or somebody is killed.',
     ),
     card(
       'Zombies and survivors',
-      'Zombies run at anyone they can see and drop to a shamble as soon as they lose sight. A survivor who sees one goes the other way, towards a base they know or out of sight behind cover. Two or more armed survivors together stand their ground. Weapons are kept at bases, so people count as armed only at or beside a base that stocks them. Anyone working outdoors stops when a zombie comes close, and carries on where they left off once it is safe. Couriers keep hold of their loads.',
+      'Zombies run at anyone they can see. When they lose sight they shamble on to where they last saw someone. A survivor who sees one goes the other way, to a base they know, into the nearest house, or out of sight behind cover. Two or more armed survivors together stand their ground, unless they are badly outnumbered. Couriers go round zombies and keep hold of their loads. Anyone working outdoors stops when a zombie comes close, and carries on where they left off once it is safe. If they were chased far away, someone free at the gate takes over.',
     ),
   ],
 )
@@ -102,6 +126,93 @@ section(
     ]),
   ],
 )
+const minutes = (ticks) => ticks / 600
+section(
+  'fighting',
+  'Fighting and wounds',
+  'Everyone carries their own weapons and armour, one of each kind. They take the best your bases can spare, hand back what is still good, and use it until it wears out.',
+  [
+    ...Object.entries(hands).map(([k, v]) =>
+      card(
+        word(k)[0].toUpperCase() + word(k).slice(1),
+        '',
+        [
+          ['Stored as', slug(k)],
+          ['Each blow', v.blow + ' damage, every ' + SWING / 10 + ' seconds'],
+          ['Lasts', v.uses + ' blows'],
+        ],
+        'In the hand',
+      ),
+    ),
+    ...Object.entries(guns).map(([k, v]) =>
+      card(
+        word(k)[0].toUpperCase() + word(k).slice(1),
+        '',
+        [
+          ['Stored as', slug(k)],
+          ['Each shot', v.shot + ' damage and one ammo'],
+          [
+            'Reaches',
+            range.map((n) => n + v.reach).join(', ') +
+              ' m, before and after each of the three weapon studies',
+          ],
+          ['Out of ammo', v.blow + ' damage, up close'],
+          ['Lasts', v.uses + ' shots'],
+        ],
+        'Gun',
+      ),
+    ),
+    ...Object.entries(armour).map(([k, v]) =>
+      card(
+        word(k)[0].toUpperCase() + word(k).slice(1),
+        '',
+        [
+          ['Stored as', slug(k)],
+          ['Stops', Math.round(v.stops * 100) + '% of each bite'],
+          ['Lasts', v.uses + ' bites'],
+        ],
+        'Armour',
+      ),
+    ),
+    card(
+      'Holding ground',
+      'A new zombie has 100 health. A hit knocks it back and leaves it reeling for a moment. Two people with rough weapons will face three zombies, and better weapons let them face more. Past that they run. Someone with a gun carries ' +
+        POUCH +
+        ' ammo and refills it at any base that has some. Armed people with nothing to do guard whoever is out working on walls.',
+    ),
+    card(
+      'At the walls',
+      'Zombies beat on a wall for a while, then lose interest. Anyone armed inside hits back. A guard does it faster, uses the full range of a gun, and halves the damage to the wall.',
+    ),
+    card(
+      'Bites and infection',
+      'A bite does 15 damage on the first day, and twice that at night. The zombie also grabs hold for a second. One is easy to shake off, but several can keep someone there until a friend knocks one back. About two bites in three pass on an infection, which takes a point of health every four seconds until it is treated. Anyone who dies gets up again as a zombie.',
+    ),
+    card('Treatment', 'The bitten go to the nearest base they know, and to a clinic if there is one.', [
+      ['Nothing in store', 'About a minute and a half'],
+      ['With medicine', 'About half a minute, and less with antibiotics, treatments or suppressants'],
+      ['At a clinic', 'Quicker again, and quicker still with better beds and trained staff'],
+    ]),
+    card(
+      'The bell',
+      'Ringing it draws zombies to the chapel for 18 seconds. Then it needs a minute before it can ring again. It helps most when the work is somewhere else, or when the chapel is well defended.',
+    ),
+  ],
+)
+section(
+  'scavenging',
+  'Scavenging',
+  'Every building can be searched. A first look takes 6 seconds. Going through every room takes 18 more, finds half as much again, and may turn up something rare. Bigger buildings hold more, and those with zombies in them hold half as much again. Finds stay put for a minute and a half in case you want the building, then free people carry them to your nearest base.',
+  types.map((name) => {
+    const [plain, rare] = finds[name],
+      ids = Array.from({ length: 46 }, (_, id) => id).filter((id) => typeOf(id) === name)
+    return card(name, '', [
+      ['Usually', list(Object.keys(plain).map((k) => (k in hands ? word(k) + 's' : slug(k).toLowerCase())))],
+      ['Perhaps', list(rare.map((b) => describe(b)))],
+      ['Zombies inside', ids.some(nest) && 'At the start, in all of them'],
+    ])
+  }),
+)
 section(
   'stores',
   'Everything you can store',
@@ -139,19 +250,23 @@ section(
   [
     card(
       'Skills and training',
-      'Skill grows with work. To teach someone faster, post them to a Barracks and choose a course. Training takes 10 seconds for each rank it teaches. Past rank I it needs a study first.',
+      'Skill grows with work. To teach someone faster, post them to a Barracks and choose a course. Training takes 20 seconds for each rank already held. Past rank II it needs a study first.',
       [
         ['Experience', 'Ranks I to V need ' + list(thresholds.map(String))],
-        ['Uses', '2 food and 1 water'],
+        ['Uses', '2 food, 1 water and 1 note for each rank already held'],
       ],
     ),
     card(
       'Food, water and health',
-      'Every minute, each group of up to three people needs one meal and one clean water from the place they live. Hungry people work at half speed, and thirst slows them by a fifth more. A bite has about two chances in three of passing on the infection. Anyone hurt goes home to be checked. A clinic heals them much faster than an ordinary base.',
+      'Everyone needs one food and one water every ' +
+        minutes(MEAL) +
+        ' minutes, and a ration lasts twice as long as fresh food. They eat at any base within ' +
+        TABLE +
+        ' metres that has some, so one well-stocked base feeds its neighbours. A minute late and hungry people work at half speed, and thirst slows them by a fifth more. Going without both can make people ill.',
     ),
     card(
       'Work and deliveries',
-      'One team works in a building at a time, and up to 16 jobs can wait there. Ask for a number of batches, a job that repeats, or a level to keep in stock. Essential work goes first. Couriers carry three units, and more with experience, a better warehouse or a vehicle. Keep something in reserve to stop the last of it being sent away. If a courier is killed, the load stays in the road until someone fetches it.',
+      'One team works in a building at a time, and up to 16 jobs can wait there. Ask for a number of batches, a job that repeats, or a level to keep in stock. Essential work goes first. Couriers carry five units, and more with experience, a better warehouse or a vehicle. Keep something in reserve to stop the last of it being sent away. If a courier is killed, the load stays in the road until someone fetches it.',
     ),
     card('Storage and electricity', 'Advanced work needs power as well as space.', [
       ['Base storage', '100, and 60 more for each building rank'],
@@ -206,14 +321,14 @@ const about = [
   'Makes fittings and plates, then steel, reinforcement and heavy armour. Leave some metal for a Power Station.',
   'Hurt people come here to be treated. Better beds, trained staff and medicine all shorten the wait. Families need one with a doctor or nurse.',
   'Grows the food your survivors eat. Send some to homes, clinics and barracks, and turn the rest into rations.',
-  'Makes weapons and ammunition, and studies longer patrol ranges. Guards and patrols need them delivered.',
+  'Makes weapons and ammunition, and studies longer ranges. Free people come and collect what they need.',
   'Makes notes, circuits and data, and is the only place for general studies. All 56 are listed further down.',
   'Adds beds and teaches trades. Post someone here before choosing their course.',
-  'Holds bulk goods, sorts scrap and speeds up deliveries. Each loading bay rank lets couriers carry one more.',
+  'Holds bulk goods, sorts scrap and speeds up deliveries. Each loading bay rank lets couriers carry two more.',
   'A generator makes 4 kW for each rank and burns fuel. A turbine adds 4 kW and needs none. Batteries hold up to 200 for each rack rank. Power reaches 26 metres, and 14 more for each switchboard rank, until a regional grid removes the limit.',
   'Collects rain and cleans it. Send the water where people live and work. Each clean tank rank adds 30 storage.',
   'Couriers pick up a vehicle here before a trip. Carts lose 3 condition a trip. Vans and trucks lose 6 and use one fuel. Service them before they reach zero.',
-  'Radio brings new survivors when you have beds. Find a distress signal before sending a rescue. Reconnaissance shows zombies nearby, and a powered relay shares it across town.',
+  'Radio brings new survivors when you have beds. Now and then someone turns up without it, if there is a bed, food and water for them. Find a distress signal before sending a rescue. Reconnaissance shows zombies nearby, and a powered relay shares it across town.',
   'Gives timed orders that speed up everything within 48 metres, or the whole settlement with a powered relay.',
 ]
 for (const f of sectors)
@@ -267,9 +382,12 @@ section(
   'Taking over and defending',
   'Walled buildings within 14.5 metres of each other join into one fort, and the wall protects the path between them. When a wall falls to nothing, repair it with a repair kit, or 3 wood and 1 stone.',
   [
-    card('Taking a building', 'Clear it, search it once for supplies, then make it yours.', [
-      ['Clear', '4 seconds, and 4 more for each zombie inside, by a Guard I'],
-      ['Scavenge', seconds(5)],
+    card('Taking a building', 'Clear it, search it for supplies, then make it yours.', [
+      [
+        'Clear',
+        '4 seconds, and 4 more for each zombie inside, by a Guard I. Without a weapon it is slower, and twice as likely to end in a bite',
+      ],
+      ['Scavenge', seconds(6) + ', and 18 more to search every room'],
       ['Take over', seconds(6)],
       ['Hide', 'Anyone can shelter in a cleared building until you call them back'],
     ]),
@@ -301,7 +419,7 @@ section(
     ),
     card(
       'Standing guard',
-      'A guard halves the damage to a wall. Towers, alarms, guard positions and powered defences widen what they can cover. Send weapons and ammunition so they can shoot. They stay until you stand them down.',
+      'A guard halves the damage to a wall and fights back faster than anyone else inside. Towers, alarms, guard positions and powered defences widen what they can cover. Keep weapons and ammo in store so they can shoot. They stay until you stand them down.',
     ),
   ],
 )
@@ -414,9 +532,16 @@ section(
         ['Zombies at the start', String(a.zombies)],
         ['Speed', '×' + a.speed],
         ['Damage', '×' + a.damage],
+        ['See', a.sight + ' metres ahead, and 6 all round'],
+        ['More each dawn', String(a.growth)],
+        ['Come back by day', 'One every ' + Math.round(a.gap / 10) + ' seconds on day 1'],
+        ['Streets full after dark', 'In about ' + Math.round(a.dusk / 600) + ' minutes'],
       ]),
     ),
-    card('At night', 'From 20:00 to 06:00 every hit does twice the damage, on top of everything else.'),
+    card(
+      'At night',
+      'From 20:00 to 06:00 every hit does twice the damage, on top of everything else. Zombies are drawn to the places where people live, and those that fell by day are soon replaced.',
+    ),
     card(
       'Settings',
       'Options, then Zombie strength, changes how much faster, tougher and stronger they get each day, and where it stops. Settlement, then Outbreak, shows how strong they are today.',

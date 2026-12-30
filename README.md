@@ -10,6 +10,8 @@ A village survival game for Meta Quest, phones and computers.
 
 Choose **New game**, then **Easy**. Your starter supplies are in Chapel 01. Clear out any zombies, scavenge, take it over and build the barricade. Then turn it into a Construction Workshop. **Settlement** always shows a next step, with one press to go there.
 
+A few of your people set out with a weapon, but those wear out within minutes. Make more at the workshop, keep everyone fed, and be ready for nightfall.
+
 The game saves itself into one of five slots in that browser. **Continue** on the title carries on with the latest. **Load game** can also save a copy as a file and bring one in, for moving a village between a phone, a computer and a headset. Clearing the site's data in the browser erases the slots, so keep a copy of any village you care about.
 
 ## On a Quest
@@ -38,7 +40,17 @@ Choose any roof. Drag to move the map, and scroll or pinch to zoom. On a keyboar
 
 ## Zombies and survivors
 
-Zombies run at anyone they can see, across open ground as well as roads, and drop to a shamble when they lose sight. Survivors who see one go the other way, towards a base they know or out of sight. Two or more armed survivors together stand their ground. Weapons are kept at bases, so people count as armed only at or beside a base that stocks them. Anyone working outdoors stops when a zombie comes close and carries on where they left off once it is safe.
+Zombies run at anyone they can see, across open ground as well as roads. When they lose sight they shamble on to where they last saw someone. Survivors who see one go the other way, to a base they know, into the nearest house or out of sight. Two or more armed survivors together stand their ground, unless they are badly outnumbered.
+
+- Everyone carries their own weapon and armour. Free people pick up the best your bases have, and it wears out with use.
+- A bite grabs hold for a second. One zombie is easy to shake off, but several are not unless a friend knocks one back.
+- Infections do harm until they are treated, and medicine cures them far faster. Anyone who dies gets up as a zombie.
+- By day, zombies that fall are slow to come back. After dark the streets fill up, they come to your walls, and they hit twice as hard.
+- The bell draws them to the chapel for 18 seconds, then needs a minute's rest.
+
+## Scavenging
+
+What a building holds depends on what it was. Farmhouses and stores have food, garages and mills have metal, and lodges and manors have weapons and sometimes a gun. Those with zombies inside hold half as much again. Search every room for more of the same and perhaps something rare. Free people carry the finds home.
 
 ## Building it
 

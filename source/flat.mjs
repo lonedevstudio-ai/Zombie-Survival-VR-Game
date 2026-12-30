@@ -205,10 +205,14 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
           y = a[k + 1] * (1 - t) + b[k + 1] * t
         const r = Math.max(0.35, mode >= 6 ? mode - 6 : 1)
         const col = people ? (s.care[i] ? '#76c5ff' : '#40ffde') : '#ff5742'
+        // A bright ring for a blow landing, on whichever side it lands.
+        if (mode === 5) disc(people ? '#fff3c4' : '#ffd0a8', x, y, r * 1.35)
         disc('#1e2629', x, y, r * 0.96)
         disc(col, x, y, r * 0.66)
         if (people) {
           const j = s.jobs[i]
+          const held = batch.held.array[i]
+          if (held) rect(held > 1 ? '#1b2226' : '#e6c184', x + 0.35, y - 0.95, 0.32, 1.5)
           if (j?.cargo) rect('#ffc650', x + 0.5, y - 0.5, j.vehicle ? 2 : 1, 1)
           if (!room) {
             rect('#4b272b', x - 1.8, y - 1.9, 3.6, 0.55)

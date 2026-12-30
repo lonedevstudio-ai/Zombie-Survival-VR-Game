@@ -52,7 +52,7 @@ assert.deepEqual(warnings(t, 100), [])
 t.hp[2] = 20
 t.stock.Water = 0
 t.stock.Food = 3
-t.stock.Rations = 0
+t.stock.Rations = 1
 const list = warnings(t, 100)
 assert(list.length === 3 && list[0].tone === 'bad' && list.at(-1).tone === 'warn', 'worst first')
 assert.equal(list.find((a) => a.who === 2).icon, 'heart')
@@ -61,7 +61,8 @@ assert(
   list.some((a) => a.text === 'Only 2 minutes of food left'),
   list.map((a) => a.text).join(),
 )
-assert.equal(minutesOf(3, 5), 1.5)
+// Five people eat five meals every two minutes, and a ration is two meals.
+assert.equal(minutesOf(5, 5), 2)
 // Dusk is announced once it is near, never at night.
 t.hp[2] = 100
 t.stock.Food = t.stock.Water = 100
@@ -80,5 +81,17 @@ assert.deepEqual(Object.keys(summarise({ s: t, tick: 0, time: 1 })), [
   'claimed',
   'time',
 ])
+// It takes two to stand and fight, so say when there are not two.
+const armedText = () => warnings(t, 100).find((a) => a.icon === 'weapon')?.text
+assert.equal(now.armed, 2)
+assert.equal(armedText(), undefined)
+delete t.crew[1].kit
+assert.match(armedText(), /^Only Mae has a weapon/)
+delete t.crew[0].kit
+t.stock.Melee = 0
+assert.match(armedText(), /^Nobody has a weapon/)
+assert.match(next(t).text, /^Make rough weapons at /)
+t.stock.Melee = 1
+assert.doesNotMatch(next(t).text, /weapons at/, 'one is already waiting to be picked up')
 console.log('Next steps and warnings follow the state of the village')
 process.exit(0)

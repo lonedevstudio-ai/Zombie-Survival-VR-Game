@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { generate, rate } from '../synth.mjs'
 import { soundscape, volumes } from '../sound.mjs'
 import { Group, PerspectiveCamera } from '../three.mjs'
@@ -21,8 +22,21 @@ test('Audio bank has distinct bounded samples with faded endpoints', () => {
     names.add(key)
   }, 83)
   for (const k of ['groan', 'talk']) for (let i = 0; i < 8; i++) assert(names.has(k + i))
-  assert.equal(names.size, 28)
+  assert(names.has('shot'))
+  assert.equal(names.size, 29)
   assert(bytes < 7 * 1024 * 1024)
+})
+
+test('Every small sound the menus and the bell ask for exists', () => {
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8')
+  const asked = new Set(
+    ['main.mjs', 'xr.mjs', 'panel.mjs', 'laser.mjs']
+      .flatMap((f) => [...read(f).matchAll(/\.cue\('(\w+)'\)/g)])
+      .map((m) => m[1]),
+  )
+  assert(asked.size >= 5, [...asked].join())
+  const table = read('sound.mjs').match(/notes\] = \{([\s\S]*?)\}\[kind\]/)[1]
+  for (const kind of asked) assert(new RegExp('\\b' + kind + ':').test(table), 'no sound for ' + kind)
 })
 
 test('Night sounds, work, tracking, combat, silence and a bounded 300-zombie mix', () => {
@@ -107,23 +121,25 @@ test('Night sounds, work, tracking, combat, silence and a bounded 300-zombie mix
     'hit',
     'iron',
     'search',
+    'shot',
   ])
     worker.onmessage({ data: { key, buf: { key, length: 4 }, rate } })
   audio.enable(true, false)
   const people = new Float32Array([36, 60, 0, 0, 40, 60, 0, 0]),
     zombies = new Float32Array(4 * 300)
   for (let i = 0; i < 300; i++) zombies.set([164, 69, 0, 3], i * 4)
-  const sim = (t, hp = 100, job = 'wall') => {
+  const sim = (t, fight, job = 'wall') => {
     now = t
     audio.update(
       {
         tick: t * 10,
+        events: fight,
         count: 300,
         frame: { people, zombies },
         s: {
           sites: [{ integrity: 120 }],
           jobs: [{ op: job, total: 12, arrived: true }, null],
-          hp: [hp, 100],
+          hp: [100, 100],
           care: [null, null],
         },
       },
@@ -133,8 +149,15 @@ test('Night sounds, work, tracking, combat, silence and a bounded 300-zombie mix
   audio.setFullZoom(true)
   sim(0)
   sim(1)
-  sim(3.8, 95, 'scavenge')
+  // A bite is heard over everything else that happens at the same moment.
+  sim(3.8, ['wall', 20, 60, 'bite', 36, 60, 'blow', 40, 60], 'scavenge')
   assert(events.includes('hit') && events.includes('wood') && events.includes('search'))
+  assert.equal(events.filter((e) => e === 'hit').length, 1)
+  sim(3.9, ['shot', 36, 60])
+  assert(!events.includes('shot'), 'never a wall of noise')
+  sim(4.5, ['shot', 36, 60])
+  assert(events.includes('shot'))
+  // Losing health slowly to an infection makes no sound at all.
   assert(events.some((e) => e.startsWith('insect')))
   assert.equal(events.filter((e) => e.startsWith('groan')).length, 1)
   assert.equal(events.filter((e) => e.startsWith('talk')).length, 2)

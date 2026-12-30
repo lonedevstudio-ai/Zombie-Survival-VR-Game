@@ -342,6 +342,7 @@ function keepPrefs() {
 function bell() {
   if (mode === 'sound') return audio.bell(true)
   if (!running) return
+  if (bellRest) return audio.cue('deny')
   worker.postMessage({ bell: true })
   audio.bell()
 }
@@ -610,7 +611,8 @@ function draw(returning = false) {
 
 // ----------------------------------------------------------- what is on the map
 const goods = new Map()
-let heard = null,
+let bellRest = 0,
+  heard = null,
   posted = ''
 function headUp(d) {
   if (!s) return
@@ -618,6 +620,7 @@ function headUp(d) {
     alerts = warnings(s, tick).slice(0, 3),
     step = nextStep(s, near, B),
     bell = d?.bell || 0
+  bellRest = bell ? 0 : d?.rest || 0
   // Something new and serious is worth a sound, once.
   const bad = alerts.filter((a) => a.tone === 'bad').map((a) => a.text)
   if (heard && bad.some((text) => !heard.includes(text))) audio.cue('alert')
@@ -631,6 +634,7 @@ function headUp(d) {
     speed: speeds.find(([n]) => n === prefs.speed)[1],
     sleeping: s.sleeping,
     bell,
+    rest: bellRest,
   })
   if (!presenting()) strip(now, alerts, step, bell)
 }
@@ -688,7 +692,15 @@ function strip(now, alerts, step, bell) {
       }),
     )
   }
-  write($('ring').lastChild, bell ? 'Bell ' + Math.ceil(bell / 10) + 's' : 'Ring bell')
+  write(
+    $('ring').lastChild,
+    bell
+      ? 'Bell ' + Math.ceil(bell / 10) + 's'
+      : bellRest
+        ? 'Rest ' + Math.ceil(bellRest / 10) + 's'
+        : 'Ring bell',
+  )
+  $('ring').classList.toggle('resting', bellRest > 0)
   write($('hint'), mode ? '' : step && !step.busy ? 'Next: ' + step.text : s.log[0])
 }
 

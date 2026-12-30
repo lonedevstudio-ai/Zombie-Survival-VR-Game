@@ -412,6 +412,36 @@ press(right.gamepad.buttons[0])
 assert.equal(did.visit.at(-1).who, 0, 'trouble comes before suggestions')
 away(1)
 step()
+{
+  // Each new picture costs part of a frame, so it changes only when it should.
+  const watch = pane('Watch face').material.map
+  const drawn = () => [sign.material.map.version, watch.version]
+  const after = (seconds, more, now) => {
+    const n = drawn()
+    const v = info(more)
+    Object.assign(v.now, now)
+    vr.status(v)
+    step(Math.round(seconds * 10))
+    return drawn().map((v, i) => v - n[i])
+  }
+  after(4)
+  assert.deepEqual(after(4), [0, 0], 'nothing new')
+  assert.deepEqual(after(4, {}, { free: 3, armed: 4, claimed: 2 }), [0, 0], 'nothing that is on them')
+  // Totals wait for a pause. A dozen kills in three seconds is one new picture.
+  let n = 0
+  for (let k = 0; k < 12; k++) n += after(0.25, { log: 'Kill ' + k }, { zombies: 40 - k })[0]
+  assert(n >= 1 && n <= 2, String(n))
+  // Trouble does not.
+  after(4)
+  const bad = { alerts: [{ tone: 'bad', icon: 'heart', text: 'Ada is badly hurt', who: 0 }] }
+  assert.deepEqual(after(0.7, bad), [1, 1])
+  // The bell counts down in seconds, then its rest in tens of seconds.
+  after(4)
+  n = 0
+  for (let k = 60; k > 0; k--) n += after(1, { rest: k * 10 })[0]
+  assert(n >= 6 && n <= 7, 'redrawn ' + n + ' times in a minute of rest')
+  after(4)
+}
 console.log('The sign shows what matters and its buttons work')
 
 // ---------------------------------------------------------------- thumbsticks

@@ -23,7 +23,10 @@ import {
   tech,
   researchFor,
   daytime,
+  holds,
+  likely,
 } from './economy.mjs'
+import { armed, carrying, hands, guns, armour } from './kit.mjs'
 import { roman, studies, branches, professions, installations, slug, thresholds } from './catalog.mjs'
 import {
   spec,
@@ -44,7 +47,7 @@ import {
   beds,
   population,
 } from './rules.mjs'
-import { nextStep, warnings, status, profile, plural } from './advice.mjs'
+import { nextStep, warnings, status, profile, plural, fighters } from './advice.mjs'
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
 import { sheet } from './rows.mjs'
 
@@ -106,6 +109,7 @@ const opIcon = (op) =>
             : {
                 clear: 'zombie',
                 scavenge: 'scavenge',
+                strip: 'scavenge',
                 claim: 'claim',
                 hide: 'shelter',
                 guard: 'shield',
@@ -164,11 +168,12 @@ export function management({ refresh, select, go, send }) {
     // Say what a job uses, what it gives and how long it takes, in that order.
     const summary = (r) => {
       const uses = describe(r.cost),
-        makes = describe(r.out),
-        effect = !makes && result(r)
+        makes = !r.finds && describe(r.out),
+        effect = !makes && !r.finds && result(r)
       return [
         uses && 'Uses ' + uses,
-        makes && (r.label === 'Scavenge' ? 'Finds ' : 'Makes ') + makes,
+        r.finds && 'Likely finds: ' + r.finds,
+        makes && 'Makes ' + makes,
         effect,
         r.sec && r.sec + ' seconds',
       ]
@@ -219,6 +224,10 @@ export function management({ refresh, select, go, send }) {
       staff(s, id)
         .map((k) => names[k])
         .join(', ')
+    const loadout = (i) => {
+      const text = carrying(s.crew[i].kit)
+      return text ? text[0].toUpperCase() + text.slice(1) : 'Nothing. They pick up weapons at your bases'
+    }
     const assignment = (i) => (s.crew[i].home < 0 ? 'Field crew' : here(s.crew[i].home))
     const work = (i) => {
       if (!s.hp[i]) return 'Lost'
@@ -301,6 +310,7 @@ export function management({ refresh, select, go, send }) {
           { icon: now.night ? 'moon' : 'sun', text: (xr ? now.short : now.label).replace(' · ', ', ') },
           { icon: 'people', text: xr ? String(population(s)) : plural(population(s), 'person', 'people') },
           { icon: 'zombie', text: xr ? String(s.alive) : plural(s.alive, 'zombie') },
+          { icon: 'weapon', text: now.armed + (xr ? '' : ' armed'), tone: now.armed < 2 ? 'warn' : '' },
           ...now.goods
             .slice(3)
             .map((g) => ({ icon: g.icon, text: g.n + (xr ? '' : ' ' + g.key.toLowerCase()), tone: g.tone })),
@@ -423,7 +433,13 @@ export function management({ refresh, select, go, send }) {
         ui.stat('Roaming now', {
           icon: 'zombie',
           tag: s.alive + ' of ' + s.limit,
-          sub: 'Five more can appear each dawn',
+          sub: 'Up to ' + l.growth + ' more each dawn',
+          style: 'wide',
+        })
+        ui.stat('Killed so far', {
+          icon: 'weapon',
+          tag: String(s.kills || 0),
+          sub: 'By day they are slow to come back. After dark the streets fill up again',
           style: 'wide',
         })
         for (const [k, name, icon, now] of [
@@ -499,7 +515,7 @@ export function management({ refresh, select, go, send }) {
         icon = p.icon
         tint = p.tint
         desc = !q.owned
-          ? p.state + '.'
+          ? p.state + '.' + (q.looted ? '' : ' Likely to hold ' + likely(id) + '.')
           : f
             ? f.tiers[q.rank - 1] + ', rank ' + roman[q.rank] + '. ' + operational(q) + '.'
             : operational(q) + '.'
@@ -548,6 +564,7 @@ export function management({ refresh, select, go, send }) {
         if (!q.threat && !q.looted && j?.op !== 'scavenge') main('scavenge')
         if (!q.threat && !q.owned && j?.op !== 'claim') main('claim')
         if (q.owned && !q.wall && j?.op !== 'wall') main('wall')
+        if (!q.threat && q.looted && !q.stripped && j?.op !== 'strip') job('strip', { straight: true })
         if (q.owned && q.wall && !f && !j?.op.startsWith('sector'))
           link('Choose what it becomes', 'convert', {
             icon: 'site',
@@ -601,6 +618,10 @@ export function management({ refresh, select, go, send }) {
           ', ' +
           plural(beds(s), 'bed') +
           '. Anyone bitten goes home to be checked.'
+        link('Weapons and armour', 'arms', {
+          icon: 'weapon',
+          sub: fighters(s).length + ' of ' + alive.length + ' have a weapon',
+        })
         alive.forEach(member)
         if (lost.length) ui.head('Lost')
         for (const i of lost) ui.note(names[i] + ', ' + s.crew[i].role)
@@ -618,10 +639,12 @@ export function management({ refresh, select, go, send }) {
           { icon: 'heart', text: s.hp[i] + ' HP', tone: s.hp[i] > 70 ? '' : s.hp[i] > 35 ? 'warn' : 'bad' },
           { icon: 'school', text: c.role + ' ' + roman[skill(c, c.role)] },
           { icon: 'medical', text: health(i), tone: s.care[i] ? 'warn' : '' },
+          !armed(c.kit) && s.hp[i] > 0 && { icon: 'weapon', text: 'No weapon', tone: 'warn' },
           { icon: 'sun', text: c.happiness + '% happy' },
           { icon: 'clock', text: 'Age ' + adultAge(c, atTime(s, tick)) },
         ])
         if (s.hp[i]) {
+          ui.stat('Carries', { icon: 'weapon', sub: loadout(i) })
           ui.stat('Posted to', { icon: 'shelter', sub: assignment(i) })
           ui.stat('Bases known', {
             icon: 'map',
@@ -887,10 +910,13 @@ export function management({ refresh, select, go, send }) {
         const shut = lock(s, id, data.op, r),
           need = needs(s, id, data.op, r),
           makes = describe(r.out),
-          keep = count(r.out) > 0 && data.op !== 'scavenge'
+          keep = count(r.out) > 0 && !r.finds
         desc =
-          (makes ? 'Makes ' + makes : result(r) || 'Takes one survivor') +
-          (r.sec ? ', in about ' + r.sec + ' seconds.' : '.')
+          (r.finds
+            ? 'Likely finds: ' + r.finds
+            : makes
+              ? 'Makes ' + makes
+              : result(r) || 'Takes one survivor') + (r.sec ? ', in about ' + r.sec + ' seconds.' : '.')
         if (data.op.startsWith('sector'))
           desc = 'Comes with a ' + sectors[+data.op.slice(6)].stations.join(', ').toLowerCase() + '.'
         if (data.op === 'wall' && !q.wall && near[id].some((k) => s.sites[k].wall))
@@ -943,6 +969,15 @@ export function management({ refresh, select, go, send }) {
           }
         }
         if (r.tech.length && shut) link('See the research', 'research', { icon: 'research' })
+        // Whatever is missing, say where more of it comes from.
+        for (const k of Object.keys(r.cost))
+          if (!shut && (q.local[k] || 0) < r.cost[k] && (s.stock[k] || 0) < r.cost[k])
+            link(
+              'Find ' + slug(k).toLowerCase(),
+              'locations',
+              { icon: goodIcon(k), sub: 'What makes it, and where to look' },
+              { good: k },
+            )
         if (q.owned && need && !shut) link('Set up a supply route', 'routes', { icon: 'route' })
         break
       }
@@ -1112,12 +1147,94 @@ export function management({ refresh, select, go, send }) {
       case 'locations': {
         h = slug(data.good)
         icon = goodIcon(data.good)
-        desc = s.stock[data.good] + ' in all.'
+        const held = s.crew.filter(
+          (c, i) => s.hp[i] && [c.kit?.hand, c.kit?.gun, c.kit?.armour].some((v) => v?.[0] === data.good),
+        ).length
+        desc = (s.stock[data.good] || 0) + ' in store' + (held ? ', and ' + held + ' carried' : '') + '.'
         const at = s.sites
           .flatMap((v, i) => (v.local[data.good] ? [i] : []))
           .sort((a, b) => s.sites[b].local[data.good] - s.sites[a].local[data.good])
         for (const i of at)
           place(i, '', { tag: String(s.sites[i].local[data.good]), fill: undefined, tone: '' })
+        // Then every way to get more: make it, gather it, or go looking.
+        const ways = sectors.flatMap((v) => v.recipes.flatMap((r) => (r.out[data.good] ? [[v, r]] : [])))
+        const hand = field.find(([, bag]) => bag[data.good])
+        if (ways.length || hand) ui.head('How to get more')
+        for (const [v, r] of ways) {
+          const i = owned.find((i) => s.sites[i].sector === v.id && s.sites[i].rank >= r.rank),
+            any = owned.find((i) => s.sites[i].sector === v.id)
+          const extra = {
+            icon: trades[v.id],
+            tint: css(paints[v.id]),
+            sub:
+              v.title +
+              (r.rank > 1 ? ', rank ' + roman[r.rank] : '') +
+              (any === undefined ? '. You have none yet' : i === undefined ? '. Yours needs upgrading' : ''),
+          }
+          if (any === undefined) ui.stat(r.label, extra)
+          else
+            ui.link(
+              r.label,
+              () => {
+                select(i ?? any)
+                open('craft')
+              },
+              extra,
+            )
+        }
+        if (hand)
+          ui.stat(hand[0], {
+            icon: 'hand',
+            sub: 'Anyone can do this at one of your bases. Slow, but needs nothing',
+          })
+        const unseen = s.sites
+          .flatMap((v, i) => {
+            const n = v.owned || (v.looted && v.stripped) ? 0 : holds(i, data.good)
+            const from = (owned.length ? owned : [s.cache]).map((k) => buildings[k]),
+              b = buildings[i]
+            return n > (v.looted ? 0 : 1) || (n && v.looted)
+              ? [[Math.min(...from.map((a) => Math.hypot(a.x - b.x, a.y - b.y))), i]]
+              : []
+          })
+          .sort((a, b) => a[0] - b[0])
+          .slice(0, 4)
+        if (unseen.length) ui.head('Worth searching')
+        for (const [away, i] of unseen)
+          place(
+            i,
+            Math.round(away) +
+              ' m away. ' +
+              (s.sites[i].threat
+                ? plural(s.sites[i].threat, 'zombie') + ' inside'
+                : s.sites[i].looted
+                  ? 'Not every room has been searched'
+                  : 'Not searched yet'),
+          )
+        break
+      }
+      case 'arms': {
+        h = 'Weapons and armour'
+        icon = 'weapon'
+        const alive = s.hp.flatMap((hp, i) => (hp ? [i] : []))
+        desc =
+          fighters(s).length + ' of ' + alive.length + ' have a weapon. Two or more together stand and fight.'
+        foot = 'People pick up the best in your stores by themselves. It wears out with use.'
+        const kinds = [...Object.keys(hands), ...Object.keys(guns), 'Ammo', ...Object.keys(armour), 'Mods']
+        for (const k of kinds)
+          if (s.stock[k] || k === 'Melee' || (k === 'Ammo' && s.crew.some((c) => c.kit?.gun)))
+            tile(slug(k), 'locations', { icon: goodIcon(k), tag: String(s.stock[k] || 0) }, { good: k })
+        ui.head('Who has what')
+        for (const i of alive)
+          link(
+            names[i],
+            'person',
+            {
+              icon: armed(s.crew[i].kit) ? 'weapon' : 'people',
+              sub: loadout(i),
+              tone: armed(s.crew[i].kit) ? '' : 'warn',
+            },
+            { who: i },
+          )
         break
       }
       case 'minimum':

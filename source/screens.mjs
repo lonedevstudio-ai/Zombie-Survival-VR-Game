@@ -7,9 +7,9 @@ import { plural } from './advice.mjs'
 import { sheet } from './rows.mjs'
 
 const about = {
-  Easy: 'A gentle start. Zombies move at normal speed.',
-  Normal: 'More hands, and three times the zombies.',
-  Hard: 'Zombies everywhere, a quarter faster and stronger.',
+  Easy: 'A gentle start. They see poorly and are slow to come back.',
+  Normal: 'More hands, three times the zombies, and nights to prepare for.',
+  Hard: 'Zombies everywhere, a quarter faster and stronger. Expect to lose people.',
 }
 const percent = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
 const ago = (time) => {
@@ -35,7 +35,8 @@ const lessons = {
       ['2. Take it over', 'It becomes your base.'],
       ['3. Build a barricade', 'Walls keep zombies out. Hurt people come here to be checked.'],
       ['4. Choose what it becomes', 'Start with a Construction Workshop.'],
-      ['5. Feed everyone', 'Add an Agricultural Facility and somewhere to collect water.'],
+      ['5. Arm people', 'Rough weapons take two wood. The first ones wear out in a few minutes.'],
+      ['6. Feed everyone', 'Add an Agricultural Facility and somewhere to collect water.'],
     ],
     'Not sure what to do? Settlement always shows a next step.',
   ],
@@ -44,11 +45,41 @@ const lessons = {
     'zombie',
     'Zombies run at anyone they can see and shamble when they cannot.',
     [
-      ['Stay out of sight', 'Survivors turn back when they see a zombie, and hide at a base they know.'],
-      ['Fight together', 'Two or more armed survivors stand their ground. Weapons are kept at bases.'],
-      ['Ring the bell', 'It draws zombies to the chapel for 18 seconds.'],
-      ['Beware the dark', 'Zombies hit twice as hard from 20:00 to 06:00.'],
-      ['Every dawn is worse', 'Five more may roam, and all of them grow stronger.'],
+      ['Stay out of sight', 'Survivors go the other way, to a base they know or into the nearest house.'],
+      ['Fight together', 'Two or more armed survivors stand their ground, unless badly outnumbered.'],
+      ['They grab', 'One zombie is easy to shake off. Several are not, unless a friend steps in.'],
+      ['Clear streets by day', 'Fallen zombies are slow to come back while it is light.'],
+      [
+        'Beware the dark',
+        'From 20:00 the streets fill up, zombies come to your walls and hit twice as hard.',
+      ],
+      ['Ring the bell', 'It draws them to the chapel for 18 seconds. Then it needs a minute to rest.'],
+    ],
+  ],
+  weapons: [
+    'Weapons and wounds',
+    'weapon',
+    'Everyone carries their own weapon and armour.',
+    [
+      ['Making them', 'Rough weapons at a Construction Workshop. Better ones at a Weapons Workshop.'],
+      ['Picking them up', 'Free people collect the best thing in your stores. Nothing to hand out.'],
+      ['They wear out', 'So keep a few spare. Guns also need ammo.'],
+      ['Looking after builders', 'Armed people with nothing to do stand guard over anyone working on walls.'],
+      ['Bites', 'The bitten go home to be checked. Until it is treated, an infection keeps doing harm.'],
+      ['Medicine', 'It cures an infection three times as fast. A clinic is quicker still.'],
+    ],
+  ],
+  scavenging: [
+    'Scavenging',
+    'scavenge',
+    'What a building holds depends on what it was.',
+    [
+      ['Farmhouses and stores', 'Food and water, and sometimes rations or medical kits.'],
+      ['Garages and mills', 'Metal, scrap and planks, and sometimes tools or steel.'],
+      ['Lodges and manors', 'Weapons, ammo and cloth, and sometimes a gun.'],
+      ['Zombies inside', 'Half as much again to find, because nobody else has dared.'],
+      ['Search every room', 'A slower second look, for more of the same and perhaps something rare.'],
+      ['Bringing it home', 'Free people carry finds back to your nearest base.'],
     ],
   ],
   supplies: [
@@ -58,7 +89,8 @@ const lessons = {
     [
       ['Work uses local stock', 'If something is missing, couriers bring it from your other buildings.'],
       ['Supply routes', 'Keep a building stocked, or move goods once.'],
-      ['Three people share a meal', 'Every minute they need one food and one water between them.'],
+      ['Meals', 'Everyone needs one food and one water every two minutes. A ration lasts twice as long.'],
+      ['A table for everyone', 'People eat at any base within 45 metres that has something.'],
       ['Dropped loads', 'Orange crates mark cargo left behind. Someone is sent to fetch it.'],
     ],
   ],

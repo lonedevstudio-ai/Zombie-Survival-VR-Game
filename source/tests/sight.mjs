@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { distance, terrain } from '../navigation.mjs'
 import { RUN, SHAMBLE } from '../sim.mjs'
+import { levels } from '../economy.mjs'
 import { m, start, step, advance, fixture, read, site, buildings as B, trees } from './harness.mjs'
 Date.now = () => 13821
 const map = terrain(B, trees)
@@ -28,9 +29,9 @@ function scene(people, at, z, facing) {
 let from, to
 search: for (let y = 20; y < 110; y += 3)
   for (let x = 20; x < 110; x += 3) {
-    if (!map.clear(x, y, x + 16, y) || !map.sight(x, y, x + 16, y)) continue
+    if (!map.clear(x, y, x + 20, y) || !map.sight(x, y, x + 20, y)) continue
     from = [x, y]
-    to = [x + 16, y]
+    to = [x + 14, y]
     break search
   }
 {
@@ -60,9 +61,39 @@ search: for (let y = 20; y < 110; y += 3)
   assert(!read().agents[5].free, 'returns to the streets')
   console.log('Runs in sight, across open ground, and shambles the moment sight is lost')
 }
+// They see further on the harder levels, and never through a wall.
+for (const level in levels)
+  for (const [gap, seen] of [
+    [levels[level].sight - 0.5, true],
+    [levels[level].sight + 0.5, false],
+  ]) {
+    const v = scene(1, [from[0] + gap, from[1]], from, [1, 0])
+    v.s.level = level
+    start(v)
+    step()
+    assert.equal(read().agents[5].mode === 3, seen, level + ' at ' + gap + ' m')
+  }
+console.log(
+  'Sight reaches',
+  Object.values(levels)
+    .map((l) => l.sight)
+    .join(', '),
+  'm by level',
+)
 {
-  // Facing away, still seen, still avoided.
+  // Either side of the chapel, well within range, neither knows the other is there.
+  const v = scene(1, [78, 45], [78, 57], [0, -1])
+  assert(!map.sight(78, 45, 78, 57))
+  start(v)
+  step()
+  assert.notEqual(read().agents[5].mode, 3, 'no seeing through walls')
+  console.log('A building in between hides them from each other')
+}
+{
+  // Facing away, still seen, still avoided. Every house has zombies in it, so
+  // there is nowhere to hide.
   const v = scene(1, to, from, [-1, 0])
+  v.s.sites.forEach((q) => (q.threat = 1))
   start(v)
   const before = distance(person(0), zombie())
   advance(12)
@@ -84,29 +115,78 @@ for (let k = 0; k < 64 && !post; k++) {
     post = p
 }
 assert(post)
-for (const [people, gear, stands] of [
-  [2, { Melee: 1 }, true],
-  [2, { Weapons: 1, Ammo: 9 }, true],
-  [1, { Melee: 1 }, false],
-  [2, {}, false],
-  [2, { Weapons: 1 }, false],
-]) {
-  const v = scene(people, door, post, [door[0] - post[0], door[1] - post[1]])
-  const q = site(v, id, -1, 1, { ...gear })
+const CLUB = { hand: ['Melee', 24] },
+  GUN = { gun: ['Weapons', 80], ammo: 8 }
+// Two people outside a building, a zombie coming at them, and what they carry.
+function meeting(kits, zombies = 1) {
+  const v = scene(kits.length, door, post, [door[0] - post[0], door[1] - post[1]])
+  const q = site(v, id)
   q.wall = q.integrity = 0
   v.s.sites[0].manual = q.manual = true
-  start(v)
+  v.s.sites[0].local.Melee = 0
+  for (let i = 0; i < 5; i++) v.s.crew[i].kit = structuredClone(kits[i] || {})
+  for (let z = 1; z < zombies; z++) {
+    v.data.splice(9 * (5 + z), 4, post[0] + 0.4 * z, post[1], door[0] - post[0], door[1] - post[1])
+    v.agents[5 + z] = { ...structuredClone(v.agents[5]), dead: false, safe: false }
+  }
+  return v
+}
+for (const [label, kits, stands] of [
+  ['two with clubs', [CLUB, CLUB], true],
+  ['two with guns', [GUN, GUN], true],
+  ['a club and a gun', [CLUB, GUN], true],
+  ['one alone with a club', [CLUB], false],
+  ['one with a club, one with nothing', [CLUB, {}], false],
+  ['two with nothing', [{}, {}], false],
+  ['two with guns and no ammo', [{ gun: ['Weapons', 80] }, { gun: ['Weapons', 80] }], false],
+]) {
+  start(meeting(kits))
   const p = person(0)
   advance(8)
-  const label = people + ' with ' + JSON.stringify(gear)
-  assert.equal(m.s.crew[0].intent === 'Standing ground', stands, label + ' ' + m.s.crew[0].intent)
-  assert.equal(read().agents[0].mode, stands ? 0 : 1, label)
+  assert.equal(m.s.crew[0].intent === 'Standing ground', stands, label + ': ' + m.s.crew[0].intent)
   assert.equal(distance(person(0), p) < 0.5, stands, label)
   if (stands) {
     let n = 0
-    while (!read().agents[5].wounded && n++ < 100) step()
-    assert(read().agents[5].wounded, 'fights back')
-    assert.equal(m.s.hp[0], 100)
-  }
+    while (!m.s.kills && n++ < 200) step()
+    assert(m.s.kills, label + ' win')
+    // What they used is used up.
+    const used = read().s.crew.slice(0, 2)
+    assert(used.some(({ kit }) => kit.hand?.[1] < 24 || kit.ammo < 8))
+  } else assert.equal(read().agents[0].mode, 1, label)
   console.log(label, stands ? 'stand and fight' : 'run')
+}
+{
+  // Two clubs are enough for three zombies, not for five.
+  start(meeting([CLUB, CLUB], 3))
+  advance(8)
+  assert.equal(m.s.crew[0].intent, 'Standing ground')
+  start(meeting([CLUB, CLUB], 5))
+  advance(8)
+  assert.notEqual(m.s.crew[0].intent, 'Standing ground')
+  console.log('Outnumbered people run, armed or not')
+}
+{
+  // Someone who has lost sight of trouble indoors stays put until it has moved on.
+  const v = scene(1, to, from, [1, 0])
+  v.s.sites.forEach((q) => (q.threat = 0))
+  start(v)
+  const hidden = () => /^Hiding in /.test(m.s.crew[0].intent)
+  for (let n = 0; n < 400 && !hidden(); n++) step()
+  assert(hidden(), m.s.crew[0].intent)
+  const w = read()
+  assert(w.agents[0].safe && w.agents[0].escape.indoors)
+  // Parked outside the door, it keeps them there. Gone, they come out.
+  const near = map.doors[w.agents[0].escape.house][0]
+  w.data.splice(45, 4, ...near, 0, 0)
+  Object.assign(w.agents[5], { busy: true, safe: false, dead: false })
+  start(w)
+  advance(150)
+  assert(hidden(), 'waits it out')
+  const x = read()
+  x.data.splice(45, 2, 186, 120)
+  start(x)
+  advance(40)
+  assert(!hidden(), 'comes out')
+  assert.equal(m.s.hp[0], 100)
+  console.log('Ducks into the nearest house and comes out once it is clear')
 }

@@ -156,25 +156,10 @@ export function terrain(buildings, trees = []) {
     let penalty = 0
     for (const z of threats) {
       const d = sq(z.x - a, z.y - b)
-      if (d > 23 * 23 || !sight(z.x, z.y, a, b)) continue
+      if (d > 18 * 18 || !sight(z.x, z.y, a, b)) continue
       const exposed =
         (!z.vx && !z.vy) || (a - z.x) * z.vx + (b - z.y) * z.vy >= 0.24 * Math.sqrt(d * sq(z.vx, z.vy))
-      penalty +=
-        d < 25
-          ? 90
-          : d < 64
-            ? 34
-            : d < 121
-              ? 14
-              : !exposed
-                ? d < 196
-                  ? 2
-                  : 0.45
-                : d < 225
-                  ? 8
-                  : d < 441
-                    ? 4
-                    : 0.8
+      penalty += d < 25 ? 90 : d < 64 ? 28 : d < 121 ? 8 : !exposed ? (d < 196 ? 1 : 0.2) : d < 225 ? 3 : 1.2
     }
     return penalty
   }

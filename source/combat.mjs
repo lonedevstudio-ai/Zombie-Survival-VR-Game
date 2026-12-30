@@ -1,0 +1,235 @@
+// Bites, blows, shots, and the walls in between. Called once a tick.
+import { names, title, daytime, refill, levels } from './economy.mjs'
+import { nodes } from './layout.mjs'
+import { protectedSite } from './rules.mjs'
+import { armed, fires, blow, shot, stops, wear, word, guns } from './kit.mjs'
+export const REACH = 2.4,
+  BITE = 1.9
+// Ticks between one person's blows, one person's shots and one zombie's bites.
+export const SWING = 14,
+  RELOAD = 18,
+  CHEW = 24,
+  GRIP = 12,
+  range = [7, 9, 12, 16]
+export function combat(s, B, sim, near, { note, lost, town }) {
+  const d = sim.data
+  const away = (a, z) => {
+    a.goal = (z * 7 + sim.tick) % nodes.length
+    a.until = 0
+  }
+  function fell(z) {
+    const a = sim.agents[z]
+    Object.assign(a, { dead: true, busy: true, safe: true, hp: 0, stun: 0, hold: 0 })
+    s.kills = (s.kills || 0) + 1
+    if (!(s.nextSpawn > sim.tick))
+      s.nextSpawn = sim.tick + refill(s.level, daytime(sim.tick, s.clockOffset).night, s.limit)
+  }
+  // Knock it back and leave it reeling. It comes straight on again after that.
+  function strike(z, i, damage) {
+    const a = sim.agents[z],
+      t = sim.tick,
+      arms = s.research.arms
+    sim.agents[i].swing = t + 4
+    a.hp = Math.max(0, a.hp - damage)
+    a.wounded = true
+    if (!a.hp) {
+      if (a.grip >= 0) sim.agents[a.grip].held = 0
+      a.grip = -1
+      return fell(z)
+    }
+    a.stun = t + 8 + 4 * arms
+    // Let go of whoever it had hold of.
+    if (a.grip >= 0) sim.agents[a.grip].held = 0
+    a.grip = -1
+    const k = z * 9,
+      x = d[k] - d[i * 9],
+      y = d[k + 1] - d[i * 9 + 1],
+      n = Math.hypot(x, y) || 1,
+      to = [d[k] + (x / n) * 0.6, d[k + 1] + (y / n) * 0.6]
+    if (n < 4 && sim.ground?.clear(d[k], d[k + 1], ...to)) {
+      d[k] = to[0]
+      d[k + 1] = to[1]
+    }
+  }
+  function worn(i, slot) {
+    const gone = wear(s.crew[i].kit, slot)
+    if (gone) note(names[i] + "'s " + word(gone) + ' has worn out')
+  }
+  // One survivor against one zombie. True if they did something about it.
+  function fight(i, z, r, reach, slow = 1) {
+    const h = sim.agents[i],
+      kit = s.crew[i].kit,
+      t = sim.tick
+    if (h.ready > t || !armed(kit)) return false
+    if (fires(kit) && r < reach) {
+      kit.ammo--
+      h.ready = t + Math.round(RELOAD * slow)
+      sim.events.push('shot', d[i * 9], d[i * 9 + 1])
+      strike(z, i, shot(kit))
+      worn(i, 'gun')
+      if (s.research.arms === 3)
+        for (let k = sim.people; k < sim.count; k++)
+          if (k !== z && Math.hypot(d[z * 9] - d[k * 9], d[z * 9 + 1] - d[k * 9 + 1]) < 5)
+            sim.agents[k].stun = t + 16
+      return true
+    }
+    if (r > REACH || !blow(kit)) return false
+    h.ready = t + Math.round(SWING * slow)
+    sim.events.push('blow', d[z * 9], d[z * 9 + 1])
+    strike(z, i, blow(kit))
+    worn(i, kit.hand ? 'hand' : 'gun')
+    return true
+  }
+  function hurt(i, amount) {
+    const care = (s.care[i] ??= { infected: false }),
+      kit = s.crew[i].kit,
+      damage = amount * (1 - stops(kit))
+    sim.events.push('bite', d[i * 9], d[i * 9 + 1])
+    if (kit?.armour) worn(i, 'armour')
+    s.hp[i] = Math.max(0, Math.round((s.hp[i] - damage) * 100) / 100)
+    note(names[i] + ' was hit and lost ' + Math.ceil(damage) + ' health')
+    if (sim.rand() < (s.learned.infection2 ? 0.54 : 0.65) && !care.infected) {
+      care.infected = true
+      care.since = sim.tick
+    }
+    if (!s.hp[i]) lost(i)
+  }
+  // One zombie dealt with indoors, at close quarters. A weapon decides how often
+  // that goes wrong.
+  function scuffle(i) {
+    const kit = s.crew[i].kit,
+      odds = !armed(kit) ? 0.4 : fires(kit) ? 0.08 : kit.hand?.[0] === 'Gear' ? 0.12 : 0.2
+    s.kills = (s.kills || 0) + 1
+    if (fires(kit)) {
+      kit.ammo--
+      worn(i, 'gun')
+    } else if (kit?.hand) {
+      worn(i, 'hand')
+      if (kit.hand) worn(i, 'hand')
+    }
+    if (sim.rand() < odds) hurt(i, 10 * levels[s.level].damage * s.evolution.damage)
+  }
+  // Every walled base, with whoever is inside and able to defend it.
+  function forts(night) {
+    const list = []
+    s.sites.forEach((q, id) => {
+      if (!protectedSite(q)) return
+      const b = B[id],
+        m = q.mods,
+        crew = []
+      let guard = false
+      for (let i = 0; i < sim.people; i++) {
+        const j = s.jobs[i],
+          a = sim.agents[i]
+        if (!s.hp[i] || !a.safe || s.care[i]?.arrived) continue
+        if (!(j?.arrived && j.id === id) && a.escape?.id !== id) continue
+        const duty = j?.op === 'guard' && j.id === id && j.arrived
+        guard ||= duty
+        if (armed(s.crew[i].kit)) crew.push({ i, duty })
+      }
+      const extra =
+        (m.Towers ? 2 : 0) +
+        (m.Alarms ? 1 : 0) +
+        (m.Lights && night && q.powered ? 3 : 0) +
+        (m.PoweredGates && q.powered ? 1 : 0) +
+        (guard ? 2 + Number(!!m.Posts) : 0) +
+        (town.buff('watch', id) || town.buff('command', id) ? 2 : 0)
+      // Guards fight first, and faster.
+      crew.sort((a, b) => b.duty - a.duty)
+      list.push({
+        id,
+        x: b.x,
+        y: b.y,
+        radius: Math.max(b.w, b.h) / 2 + [0, 2, 4, 6, 9][q.wall] + extra,
+        guard,
+        crew,
+      })
+    })
+    return list
+  }
+  function tick() {
+    const t = sim.tick,
+      night = daytime(t, s.clockOffset).night,
+      walls = forts(night)
+    // Protect the middle of a joined street as well as the two buildings.
+    const paths = []
+    for (const w of walls)
+      for (const k of near[w.id])
+        if (k > w.id && protectedSite(s.sites[k])) {
+          const dx = B[k].x - w.x,
+            dy = B[k].y - w.y
+          paths.push({ w, dx, dy, len: dx * dx + dy * dy })
+        }
+    function corridor(x, y) {
+      for (const { w, dx, dy, len } of paths) {
+        const u = ((x - w.x) * dx + (y - w.y) * dy) / len
+        if (u > 0 && u < 1 && (x - w.x - u * dx) ** 2 + (y - w.y - u * dy) ** 2 < 3.24) return w
+      }
+    }
+    for (let z = sim.people; z < sim.count; z++) {
+      const a = sim.agents[z],
+        x = d[z * 9],
+        y = d[z * 9 + 1]
+      if (a.riseUntil || a.dead) continue
+      const fort =
+        a.disperse > t
+          ? null
+          : walls.find((w) => (w.x - x) ** 2 + (w.y - y) ** 2 < w.radius * w.radius) || corridor(x, y)
+      if (fort) {
+        const q = s.sites[fort.id]
+        for (const { i, duty } of fort.crew)
+          if (fight(i, z, duty && fires(s.crew[i].kit) ? 0 : REACH, 99, duty ? 1 : 1.7)) break
+        if (a.dead) continue
+        if (a.hold > t || a.stun > t) continue
+        // It beats on the wall for a while, then loses interest and wanders off.
+        a.pound ??= 3 + Math.floor(sim.rand() * (night ? 7 : 4))
+        a.hold = t + 20
+        const hit =
+          (((night ? 2 : 1) * a.attack) / 10) *
+          (q.mods.Shutters ? 0.8 : 1) *
+          (q.mods.Doors ? 0.85 : 1) *
+          (q.mods.Gates ? 0.9 : 1) *
+          (q.mods.Barriers ? 0.7 : 1) *
+          (q.mods.FortressKits ? 0.5 : 1) *
+          (fort.guard ? 0.5 : 1)
+        q.integrity = Math.max(0, q.integrity - hit)
+        sim.events.push('wall', x, y)
+        if (!q.integrity) note('Walls down at ' + title(fort.id, q) + '. Repair them')
+        if (--a.pound <= 0) {
+          a.pound = null
+          a.hold = 0
+          a.disperse = t + 130
+          away(a, z)
+        }
+        continue
+      }
+      for (let i = 0; i < sim.people; i++) {
+        const h = sim.agents[i]
+        if (h.safe || !s.hp[i]) continue
+        const r = Math.hypot(x - d[9 * i], y - d[9 * i + 1])
+        // Even the longest upgraded shot is limited to 23 metres.
+        if (r >= (h.stand ? 23 : REACH) || !sim.sight(x, y, d[9 * i], d[9 * i + 1])) continue
+        const kit = s.crew[i].kit
+        const reach =
+          h.stand && kit?.gun
+            ? range[s.research.arms] +
+              guns[kit.gun[0]].reach +
+              (kit.mods ? 2 : 0) +
+              (town.buff('patrol', s.jobs[i]?.id ?? s.cache) ? 2 : 0)
+            : REACH
+        fight(i, z, r, reach)
+        if (a.dead) break
+        if (r < BITE && !(a.stun > t) && !(a.bite > t) && !(h.cool > t)) {
+          a.bite = t + CHEW
+          h.cool = t + 8
+          // It grabs hold. One is easy to shake off. Several are not, unless
+          // somebody knocks them back.
+          h.held = t + GRIP
+          a.grip = i
+          hurt(i, (night ? 2 : 1) * a.attack)
+        }
+      }
+    }
+  }
+  return { tick, fell, scuffle }
+}

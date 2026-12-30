@@ -86,7 +86,7 @@ function run(i, op, n = 2400) {
   const v = structuredClone(base)
   const q = ranked(v, 5, 5, 1)
   v.s.learned = {}
-  q.local = { Wood: 12, Notes: 5, Metal: 6, Tools: 2, Stone: 8, Scrap: 2 }
+  q.local = { Wood: 20, Notes: 12, Metal: 6, Tools: 2, Stone: 8, Scrap: 2 }
   start(v)
   assert.match(lock(m.s, 5, 'upgrade'), /Measured/)
   assert.match(lock(m.s, 5, 'bench0'), /Building/)
@@ -116,7 +116,7 @@ function run(i, op, n = 2400) {
   order(5, 'cancel')
   assert.equal(m.s.sites[5].local.Metal, 3)
   start(snap)
-  until(() => m.s.sites[5].local.Steel === 3)
+  until(() => m.s.sites[5].local.Steel === 5)
   assert.equal(m.s.sites[5].local.Metal, 0)
   console.log('Power interlock, local reservation, recall refund and in-progress reload')
 }
@@ -138,7 +138,7 @@ function run(i, op, n = 2400) {
 }
 {
   const v = structuredClone(base),
-    q = site(v, 5, 6, 1, { Food: 5, Water: 5 })
+    q = site(v, 5, 6, 1, { Food: 5, Water: 5, Notes: 1 })
   start(v)
   order(5, 'assign', { who: 0 })
   until(() => m.s.jobs[0].arrived)

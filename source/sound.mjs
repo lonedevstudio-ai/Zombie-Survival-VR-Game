@@ -48,6 +48,14 @@ function toll(ctx, bus, when, register) {
     osc.stop(when + duration + 0.005)
   }
 }
+// How much each matters, its sample, loudness, lowest and highest pitch, and the
+// silence that follows it.
+const blows = {
+  bite: [4, 'hit', 0.58, 0.72, 0.92, 0.6],
+  shot: [3, 'shot', 0.42, 0.9, 1.12, 0.22],
+  blow: [2, 'hit', 0.34, 1.15, 1.45, 0.3],
+  wall: [1, 'wood', 0.34, 0.6, 0.78, 0.7],
+}
 export function soundscape(settings, buildings, createBank) {
   let ctx,
     master,
@@ -348,9 +356,21 @@ export function soundscape(settings, buildings, createBank) {
         play(key, 'effects', amp * 0.72, at('people', i), range(0.93, 1.19), 0, false, range(0.25, 0.46))
     }
   }
+  // Bites matter most, then gunfire. A whole night's fighting at the walls stays
+  // a few sounds a second, never a wall of noise.
+  function fight(events, t) {
+    if (t < next.hit) return
+    let best
+    for (let i = 0; i < events.length; i += 3) {
+      const rank = blows[events[i]]?.[0] || 0
+      if (!best || rank > best.rank) best = { rank, key: events[i], x: events[i + 1], y: events[i + 2] }
+    }
+    const [, sound, amount, low, high, gap] = blows[best.key]
+    play(sound, 'effects', amount, { x: best.x, y: best.y }, range(low, high))
+    next.hit = t + gap
+  }
   function update(d, isNight) {
     if (!d.frame) return
-    const prev = state
     frame = d.frame
     state = d.s || state
     if (!state) return
@@ -361,15 +381,7 @@ export function soundscape(settings, buildings, createBank) {
     if (next.field === undefined) next = { field: t + 1.35, work: 0, hit: 0 }
     if (night !== isNight) next.field = t + 0.36
     night = isNight
-    if (prev && t >= next.hit) {
-      const i = state.hp.findIndex((hp, i) => hp < prev.hp[i])
-      const b = state.sites.findIndex((q, i) => q.integrity < prev.sites[i]?.integrity)
-      if (i >= 0 || b >= 0) {
-        const loc = i >= 0 ? at('people', i) : site(buildings[b])
-        play(i >= 0 ? 'hit' : 'wood', 'effects', 0.58, loc, range(0.72, 0.92))
-        next.hit = t + 0.66
-      }
-    }
+    if (d.events) fight(d.events, t)
     if (t >= next.field && available('ambience')) {
       const key = (night ? 'insect' : 'bird') + Math.floor(Math.random() * 3)
       if (play(key, 'ambience', night ? 0.04 : 0.058, null, range(0.85, 1.1), range(-0.9, 0.9)))
@@ -421,6 +433,14 @@ export function soundscape(settings, buildings, createBank) {
         press: [0.07, 0.2, [[0, 640, 480, 62]]],
         back: [0.08, 0.17, [[0, 430, 320, 55]]],
         move: [0.05, 0.12, [[0, 760, 690, 95]]],
+        deny: [
+          0.17,
+          0.2,
+          [
+            [0, 230, 205, 44],
+            [0.075, 196, 172, 40],
+          ],
+        ],
         alert: [
           0.5,
           0.24,

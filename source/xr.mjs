@@ -118,13 +118,16 @@ export function immersive(scene, board, ui) {
     eager = 0,
     clock = 0,
     info = null,
-    signKey = '',
+    signNews = '',
+    signTotals = '',
     signAt = -Infinity,
     message = null,
     spoken = null,
     tagKey = '',
     tagFor = -1,
-    watchKey = null,
+    watchNews = null,
+    watchTotals = '',
+    watchDrawn = -Infinity,
     watchTouch = false,
     edge = -1,
     sharp = 1
@@ -201,17 +204,29 @@ export function immersive(scene, board, ui) {
           ? { text: 'Next: ' + info.step.text, icon: 'next', step: true, go: info.step }
           : { text: info.log, icon: 'clock' }
     const view = { ...info, message, now: { ...info.now, label: info.now.short } }
-    const next = JSON.stringify([
-      view.now,
-      message.text,
-      message.tone,
-      info.paused,
-      info.speed,
-      info.sleeping,
-      Math.ceil(info.bell / 10),
-    ])
-    if (next !== signKey && clock - signAt > 450) {
-      signKey = next
+    // Compare only what is on the sign. News shows straight away. Totals that
+    // creep up and down all the time can wait, because each new picture of the
+    // sign costs part of a frame.
+    const { short, night, people, zombies, goods } = info.now,
+      // The latest line of the diary changes as often as any number.
+      diary = message.text === info.log,
+      totals = JSON.stringify([short, night, people, zombies, goods.map((g) => g.n), diary && info.log]),
+      news = JSON.stringify([
+        !diary && message.text,
+        message.tone,
+        goods.map((g) => g.tone),
+        info.paused,
+        info.speed,
+        info.sleeping,
+        Math.ceil(info.bell / 10),
+        Math.ceil((info.rest || 0) / 100),
+      ])
+    if (
+      (news !== signNews && clock - signAt > 450) ||
+      (totals !== signTotals && clock - signAt > (signTotals ? 2500 : 450))
+    ) {
+      signNews = news
+      signTotals = totals
       signAt = clock
       sign.rects = paintSign(sign.c, view)
       sign.tex.needsUpdate = true
@@ -226,9 +241,13 @@ export function immersive(scene, board, ui) {
   function paintFace() {
     const now = info && { ...info.now, label: info.now.short },
       alert = info?.alerts[0],
-      next = JSON.stringify([now, alert?.text])
-    if (next === watchKey) return
-    watchKey = next
+      // The time and any trouble show at once. The counts under them can wait.
+      news = JSON.stringify(now && [now.label, now.night, alert?.text]),
+      totals = alert || !now ? '' : JSON.stringify([now.people, now.goods.slice(3).map((g) => [g.n, g.tone])])
+    if (news === watchNews && (totals === watchTotals || clock - watchDrawn < 1500)) return
+    watchNews = news
+    watchTotals = totals
+    watchDrawn = clock
     paintWatch(face.c, now, alert)
     face.tex.needsUpdate = true
   }
@@ -625,7 +644,7 @@ export function immersive(scene, board, ui) {
       for (const s of [panel, readout, sign, tag]) s.mesh.visible = false
       stage.position.y = 0
       shown = null
-      key = signKey = ''
+      key = signNews = signTotals = ''
       paintedAt = signAt = -Infinity
       edge = -1
       spoken = null

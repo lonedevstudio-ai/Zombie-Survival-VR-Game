@@ -72,8 +72,10 @@ order(0, 'wall')
 until(() => m.s.sites[0].wall)
 order(0, 'sector0')
 until(() => m.s.sites[0].sector === 0)
-order(0, 'recipe0', { amount: 2 })
-until(() => m.s.sites[0].local.Wood >= 22)
+order(0, 'recipe0', { amount: 5 })
+until(() => !m.s.sites[0].queue.length && !m.s.jobs.some((j) => j?.op === 'recipe0'))
+const had = m.s.sites[0].local.Wood
+assert(had >= 22)
 order(3, 'claim')
 assert(!m.s.sites[3].owned && m.s.sites[3].threat)
 order(3, 'clear')
@@ -82,10 +84,10 @@ order(3, 'claim')
 until(() => m.s.sites[3].owned)
 order(3, 'wall')
 until(() => m.s.sites[3].wall)
-assert(m.s.sites[0].local.Wood < 22)
+assert(m.s.sites[0].local.Wood < had, 'the first building paid for the second')
 console.log('Opening play from field supplies, room clearing, first specialist, physical second-site wall')
 const stress = fixture()
-stress.tick = 60 * 10200
+stress.tick = 100 * 10200
 stress.s.settings.family.capacity = 36
 for (let i = 0; i < 46; i++) {
   const q = site(stress, i, i % 13, 3, { Food: 15, Water: 15, Wood: 10, Metal: 3, Fuel: 4, Cloth: 8 })

@@ -133,6 +133,15 @@ export function generate(emit, seed = Date.now()) {
   impact('wood', false, false)
   impact('iron', true, false)
   impact('hit', false, true)
+  // A flat crack, then the thump and the air closing behind it.
+  const crack = resonance(1240, 900),
+    thump = resonance(118, 60)
+  make('shot', 0.46, (t) => {
+    const x = noise()
+    return (
+      2.2 * crack(x) * Math.exp(-t * 58) + 0.9 * x * Math.exp(-t * 140) + 5 * thump(x * Math.exp(-t * 26))
+    )
+  })
   make(
     'search',
     0.74,

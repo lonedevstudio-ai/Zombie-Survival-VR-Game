@@ -1,13 +1,15 @@
 // What a player needs to know right now, worked out from the saved state alone.
 // The page, the headset sign and the menus all read the same answers.
-import { names, title, daytime, legacyOffset, shortage } from './economy.mjs'
+import { names, title, daytime, legacyOffset, shortage, mealsIn, sectors, MEAL } from './economy.mjs'
+import { armed } from './kit.mjs'
 import { busy, spec, protectedSite, operational, population, wallHP } from './rules.mjs'
 import { trades, paints, css } from './glyphs.mjs'
 import { roman } from './catalog.mjs'
 
 export const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many)
-// One meal and one drink feed three people for a minute.
-export const minutesOf = (n, people) => (people ? n / Math.ceil(people / 3) : Infinity)
+// Everyone eats and drinks once every couple of minutes.
+export const minutesOf = (n, people) => (people ? (n * MEAL) / 600 / people : Infinity)
+export const fighters = (s) => s.crew.flatMap((c, i) => (s.hp[i] && armed(c.kit) ? [i] : []))
 const low = (n, people) => {
   const left = minutesOf(n, people)
   return left < 1 ? 'bad' : left < 4 ? 'warn' : ''
@@ -15,20 +17,22 @@ const low = (n, people) => {
 export function status(s, tick) {
   const time = daytime(tick, s.clockOffset),
     people = population(s),
-    { Wood, Stone, Metal, Food, Rations = 0, Water } = s.stock
+    { Wood, Stone, Metal, Food, Rations = 0, Water } = s.stock,
+    meals = mealsIn(s.stock)
   return {
     ...time,
     // To the nearest ten minutes, for signs that should not flicker.
     short: time.label.replace(/\d$/, '0'),
     people,
     zombies: s.alive,
+    armed: fighters(s).length,
     free: s.jobs.filter((j, i) => !j && !s.care[i]?.route && s.hp[i]).length,
     claimed: s.sites.filter((q) => q.owned).length,
     goods: [
       { key: 'Wood', icon: 'wood', n: Wood },
       { key: 'Stone', icon: 'stone', n: Stone },
       { key: 'Metal', icon: 'metal', n: Metal },
-      { key: 'Food', icon: 'food', n: Food + Rations, tone: low(Food + Rations, people) },
+      { key: 'Food', icon: 'food', n: Food + Rations, tone: low(meals, people) },
       { key: 'Water', icon: 'water', n: Water, tone: low(Water, people) },
     ],
   }
@@ -47,9 +51,22 @@ export function warnings(s, tick) {
     const care = s.care[who]
     if (hp <= 35) add('bad', 'heart', names[who] + ' is badly hurt', { who })
     else if (care && !care.route) add('warn', 'heart', names[who] + ' is hurt and knows no base', { who })
+    else if (care?.infected && !care.treated && hp <= 60)
+      add('warn', 'medical', names[who] + ' is getting worse from an infection', { who })
     else if (care?.treating && !care.treated) add('warn', 'medical', names[who] + ' is infected', { who })
   })
-  const food = s.stock.Food + (s.stock.Rations || 0)
+  const base = s.sites.findIndex((q) => q.owned && q.wall),
+    ready = fighters(s)
+  if (base >= 0 && people > 1 && ready.length < 2)
+    add(
+      'warn',
+      'weapon',
+      ready.length
+        ? 'Only ' + names[ready[0]] + ' has a weapon. It takes two to stand and fight'
+        : 'Nobody has a weapon. Make some, or search for them',
+      { page: 'arms' },
+    )
+  const food = mealsIn(s.stock)
   for (const [n, icon, name] of [
     [food, 'food', 'food'],
     [s.stock.Water, 'water', 'water'],
@@ -71,18 +88,21 @@ export function warnings(s, tick) {
     else if (j?.stalled) add('warn', 'power', title(j.id, s.sites[j.id]) + ' has no power', { id: j.id })
   })
   const time = daytime(tick, s.clockOffset)
-  if (!time.night && time.hour >= 19) add('warn', 'moon', 'Night is close. Zombies hit twice as hard')
+  if (!time.night && time.hour >= 19)
+    add('warn', 'moon', 'Night is close. The streets fill up, and zombies hit twice as hard')
   return out.sort((a, b) => (a.tone === 'bad' ? 0 : 1) - (b.tone === 'bad' ? 0 : 1))
 }
 const wanted = [
   [0, 'a Construction Workshop', 'It cuts timber, stone and planks for everything else.'],
-  [3, 'an Agricultural Facility', 'It grows the food your survivors eat every minute.'],
+  [3, 'an Agricultural Facility', 'It grows the food your survivors eat.'],
   [9, 'a Water Treatment Plant', 'It keeps everyone in clean water.'],
   [1, 'a Forge', 'It turns scrap into metal, nails and tools.'],
   [5, 'a Research Laboratory', 'It unlocks better buildings, walls and gear.'],
+  [4, 'a Weapons Workshop', 'It arms everyone, and makes guns and ammo later on.'],
   [2, 'a Medical Facility', 'It heals bites and wounds much faster.'],
   [8, 'a Power Station', 'Advanced workshops need its electricity.'],
   [6, 'a Barracks', 'It adds beds and teaches new skills.'],
+  [11, 'a Communications Centre', 'It calls other survivors to the village.'],
 ]
 // A single next step for a player who is not sure what to do.
 export function nextStep(s, near, B) {
@@ -130,6 +150,16 @@ export function nextStep(s, near, B) {
       'Walls keep zombies out and give people somewhere safe.',
     )
   const has = (k) => owned.some((i) => s.sites[i].sector === k || doing(i, 'sector' + k))
+  // Two people with weapons can hold a street. One cannot.
+  const bench = walled.find((i) => s.sites[i].sector === 0),
+    rough = sectors[0].recipes.findIndex((r) => r.out.Melee)
+  if (bench !== undefined && fighters(s).length < Math.min(population(s), 3) && !s.stock.Melee)
+    return step(
+      bench,
+      'recipe' + rough,
+      'Make rough weapons at ' + title(bench, s.sites[bench]),
+      'Two or more armed people stand and fight instead of running.',
+    )
   const next = wanted.find(([k]) => !has(k))
   if (next) {
     const [k, what, why] = next,

@@ -55,7 +55,11 @@ function template(friendly) {
   }
   box(0.03, 0, 0.76, 0.24, 0.34, 0.87, cloth)
   box(friendly ? 0.03 : 0.2, 0, 1.61, 0.23, 0.245, 0.47, skin)
-  if (friendly) box(0.06, 0, 2, 0.33, 0.33, 0.22, 0x28ffe1)
+  if (friendly) {
+    box(0.06, 0, 2, 0.33, 0.33, 0.22, 0x28ffe1)
+    // A weapon in the right hand. The shader hides it when there is none.
+    box(0.72, -0.44, 1.3, 0.62, 0.075, 0.15, 0xffffff, 3)
+  }
   const count = bones.length
   for (let i = 0; i < count; i++) pos[i * 3 + 2] *= tall
   for (let e = 0; e < 2; e++) for (let i = 0; i < count; i++) eye.push(e)
@@ -70,9 +74,9 @@ function template(friendly) {
 const vertexShader = `
 attribute vec4 poseA,poseB;
 attribute vec3 tint;
-attribute float limb,eye,pace;
+attribute float limb,eye,pace,held;
 uniform float mixB,clock;
-uniform bool packedEyes;
+uniform bool packedEyes,friendly;
 uniform mat4 vp[2];
 uniform vec4 rect[2];
 varying vec3 colour;
@@ -88,14 +92,32 @@ void main(){
     vec4 current=mixB<.5?poseA:poseB;
     mode=current.w;xy=current.xy;
   }
-  if(mode<-.4){gl_Position=vec4(2.,2.,2.,1.);clipPos=vec3(0.);colour=vec3(0.);return;}
+  // Nor between a blow and whatever came before it.
+  if(max(poseA.w,poseB.w)>4.5&&max(poseA.w,poseB.w)<5.5)mode=mixB<.5?poseA.w:poseB.w;
+  if(mode<-.4||(limb>2.5&&held<.5)){gl_Position=vec4(2.,2.,2.,1.);clipPos=vec3(0.);colour=vec3(0.);return;}
   // Mode 3 is a zombie with someone in sight. It leans in and sprints.
   float run=1.-smoothstep(.2,.6,abs(mode-3.));
-  float stride=sin(float(gl_InstanceID)*3.79+clock*pace*(run>.5?12.0:mode>2.5?8.0:5.1));
+  // Feet move only when the body does.
+  float going=smoothstep(.008,.045,distance(poseA.xy,poseB.xy));
+  float act=1.-smoothstep(.2,.6,abs(mode-5.));
+  float stride=going*sin(float(gl_InstanceID)*3.79+clock*pace*(run>.5?12.0:mode>2.5?8.0:5.1));
   vec3 body=position;
-  if(abs(limb)>0.0)body.x+=sign(limb)*stride*(abs(limb)>1.5?.12:.19)*(1.+.8*run);
+  if(abs(limb)>0.0&&limb<2.5)body.x+=sign(limb)*stride*(abs(limb)>1.5?.12:.19)*(1.+.8*run);
   body.x+=.3*run*max(0.,position.z-.7);
   if(position.z>.7)body.y+=.053*stride;
+  if(act>0.){
+    float beat=sin(clock*19.+float(gl_InstanceID)*2.1);
+    if(friendly){
+      // Lunge, with the weapon arm coming over the top.
+      body.x+=.28*act*max(0.,position.z-.5);
+      if(limb>1.5)body.z+=act*(held>1.5?.32:.5+.75*beat*max(0.,position.x));
+    }else{
+      // Knocked back on its heels.
+      body.x-=.5*act*max(0.,position.z-.25);
+      body.y+=.13*act*beat*position.z;
+      if(abs(limb)>1.5)body.z+=.5*act*(.6+position.x);
+    }
+  }
   float rise=clamp(mode-6.,0.,1.);
   if(mode>=6.){
     float pull=smoothstep(.12,.86,rise);
@@ -118,6 +140,7 @@ void main(){
   vec3 p=vec3(xy.x-${W / 2}.0,${H / 2}.0-xy.y,lift+.04)+vec3(mat2(c,s,-s,c)*body.xy,body.z);
   p*=${U};
   colour=mode>=6. && position.z<.095 ? mix(vec3(.16,.06,.018),tint,smoothstep(.45,1.,rise)):tint;
+  if(limb>2.5)colour*=held>1.5?vec3(.13,.15,.17):vec3(.86,.68,.4);
   if(packedEyes){
     int i=int(eye);
     vec4 v=vp[i]*modelMatrix*vec4(p,1.);
@@ -144,6 +167,8 @@ class Batch {
     this.capacity = friendly ? SURVIVORS : ZOMBIES
     this.pace = new T.InstancedBufferAttribute(new Float32Array(this.capacity).fill(1), 1)
     g.setAttribute('pace', this.pace)
+    this.held = new T.InstancedBufferAttribute(new Float32Array(this.capacity), 1)
+    g.setAttribute('held', this.held)
     this.buffers = ['poseA', 'poseB'].map((name) => {
       const attr = new T.InstancedBufferAttribute(new Float32Array(this.capacity * 4), 4)
       attr.setUsage(T.StreamDrawUsage)
@@ -154,6 +179,7 @@ class Batch {
       mixB: { value: 0 },
       clock: { value: 0 },
       packedEyes: { value: false },
+      friendly: { value: friendly },
       vp: { value: [new T.Matrix4(), new T.Matrix4()] },
       rect: { value: [new T.Vector4(), new T.Vector4()] },
     }
@@ -241,6 +267,10 @@ export class Crowd {
       if (data.pace) {
         this.zombies.pace.array = data.pace
         this.zombies.pace.needsUpdate = true
+      }
+      if (data.arms) {
+        this.people.held.array = data.arms
+        this.people.held.needsUpdate = true
       }
       this.zombies.attach(this.slot, frame.zombies, count)
       this.people.attach(this.slot, frame.people, data.people ?? SURVIVORS)

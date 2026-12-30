@@ -372,7 +372,7 @@ export function paintMenu(c, view, page, clock) {
 }
 // ----------------------------------------------------- the sign above the map
 export const SIGN = { width: WIDE, height: 250 }
-export function paintSign(c, { now, message, paused, speed, sleeping, bell }) {
+export function paintSign(c, { now, message, paused, speed, sleeping, bell, rest }) {
   const rects = [],
     { width: w, height: h } = SIGN
   c.save()
@@ -410,16 +410,26 @@ export function paintSign(c, { now, message, paused, speed, sleeping, bell }) {
   )
   const keys = [
     ['menu', 'menu', 'Menu'],
-    ['bell', 'bell', bell ? Math.ceil(bell / 10) + 's' : 'Bell'],
+    // Seconds while it rings. After that, tens of seconds until it can again.
+    ['bell', 'bell', bell ? Math.ceil(bell / 10) + 's' : rest ? Math.ceil(rest / 100) * 10 + 's' : 'Bell'],
     ['toggle', paused ? 'play' : 'pause', paused ? 'Play' : 'Pause'],
     ['faster', 'fast', sleeping ? '30×' : speed],
   ]
   keys.forEach(([key, icon, label], i) => {
     const u = 606 + i * 99
     plate(c, u, 114, 92, 112, 11)
-    c.fillStyle = key === 'toggle' && paused ? '#ffc572' : key === 'bell' && bell ? '#6b4b1d' : '#17505c'
+    c.fillStyle =
+      key === 'toggle' && paused
+        ? '#ffc572'
+        : key !== 'bell'
+          ? '#17505c'
+          : bell
+            ? '#6b4b1d'
+            : rest
+              ? '#122f38'
+              : '#17505c'
     c.fill()
-    const ink = key === 'toggle' && paused ? dark : white
+    const ink = key === 'toggle' && paused ? dark : key === 'bell' && rest ? muted : white
     drawGlyph(c, icon, u + 46, 154, 0.94, ink)
     write(c, label, u + 46, 211, 26, ink, 86, true, 'center')
     rects.push({ row: key, x: u - 3, y: 108, w: 99, h: 124 })

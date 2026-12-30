@@ -1,9 +1,38 @@
 // Shared by the simulation and the flat / immersive menus.
 export const levels = {
-  Easy: { people: 5, zombies: 5, speed: 1, damage: 1 },
-  Normal: { people: 8, zombies: 15, speed: 1, damage: 1 },
-  Hard: { people: 12, zombies: 40, speed: 1.25, damage: 1.25 },
+  // sight: how far a zombie can see. growth: how many more may roam each dawn.
+  // gap: ticks before a fallen zombie is replaced on the first day. dusk: ticks
+  // for the streets to fill up after dark. armed: people who set out with a weapon.
+  Easy: { people: 5, zombies: 5, speed: 1, damage: 1, sight: 16, growth: 3, gap: 1200, dusk: 3000, armed: 2 },
+  Normal: {
+    people: 8,
+    zombies: 15,
+    speed: 1,
+    damage: 1,
+    sight: 18,
+    growth: 5,
+    gap: 800,
+    dusk: 1800,
+    armed: 3,
+  },
+  Hard: {
+    people: 12,
+    zombies: 40,
+    speed: 1.25,
+    damage: 1.25,
+    sight: 21,
+    growth: 7,
+    gap: 400,
+    dusk: 3000,
+    armed: 5,
+  },
 }
+// Ticks between arrivals. Streets cleared by day stay clear for a while. After
+// dark they fill up again within a few minutes, however many fell.
+export const refill = (level, night, cap) =>
+  Math.round(
+    night ? Math.max(12, levels[level].dusk / cap) : (levels[level].gap * levels[level].zombies) / cap,
+  )
 export const names = [
   'Mae',
   'Arthur',
@@ -96,8 +125,8 @@ const oldSectors = [
     cost: { Stone: 8, Wood: 4, Metal: 2 },
     recipes: [
       ['Fire the kiln', { Wood: 3 }, { Charcoal: 4 }, 8],
-      ['Smelt metal', { Scrap: 2, Charcoal: 1 }, { Metal: 3 }, 10],
-      ['Forge tools', { Metal: 1, Stone: 2, Wood: 1 }, { Tools: 2 }, 9],
+      ['Smelt metal', { Scrap: 3, Charcoal: 1 }, { Metal: 6 }, 9],
+      ['Forge tools', { Metal: 1, Stone: 2, Wood: 1 }, { Tools: 3 }, 9],
       ['Mine sulfur', {}, { Sulfur: 3 }, 12],
     ],
   },
@@ -109,7 +138,7 @@ const oldSectors = [
     recipes: [
       ['Gather herbs', {}, { Herbs: 4 }, 10],
       ['Prepare medicine', { Herbs: 2, Cloth: 1 }, { Medicine: 3 }, 9],
-      ['Salvage cloth', {}, { Cloth: 3 }, 10],
+      ['Salvage cloth', {}, { Cloth: 4 }, 10],
     ],
   },
   {
@@ -120,7 +149,7 @@ const oldSectors = [
     recipes: [
       ['Harvest food', {}, { Food: 8 }, 12],
       ['Weave cloth', {}, { Cloth: 4 }, 9],
-      ['Grow herbs', {}, { Herbs: 3 }, 9],
+      ['Grow herbs', {}, { Herbs: 4 }, 9],
     ],
   },
   {
@@ -142,35 +171,35 @@ export const tech = {
   arms: [
     [
       'Field sights',
-      { Weapons: 3, Tools: 8, Metal: 12, Ammo: 16 },
-      60,
-      'Armed patrols repel threats at 7 m.',
+      { Weapons: 2, Tools: 4, Metal: 8, Ammo: 10 },
+      45,
+      'Guns reach 9 m, and hits stun for longer.',
     ],
     [
       'Precision optics',
-      { Weapons: 7, Tools: 18, Metal: 26, Ammo: 45, Gunpowder: 12 },
-      150,
-      'Patrols cover 10 m and repel for longer.',
+      { Weapons: 4, Tools: 8, Metal: 16, Ammo: 24, Gunpowder: 6 },
+      100,
+      'Guns reach 12 m, and hits stun for longer still.',
     ],
     [
       'Elite arsenal',
-      { Weapons: 12, Metal: 60, Tools: 36, Ammo: 100, Gunpowder: 30 },
-      300,
-      '14 m patrol range. One shot drives off a group.',
+      { Weapons: 6, Metal: 30, Tools: 16, Ammo: 50, Gunpowder: 12 },
+      180,
+      'Guns reach 16 m. One shot stops a whole group.',
     ],
   ],
   walls: [
-    ['Stonework', { Stone: 28, Planks: 12, Tools: 6 }, 60, 'Unlock stone walls with a 4 m safe zone.'],
+    ['Stonework', { Stone: 20, Planks: 8, Tools: 4 }, 45, 'Unlock stone walls with a 4 m safe zone.'],
     [
       'Steel plating',
-      { Stone: 50, Metal: 32, Tools: 15, Charcoal: 18 },
-      150,
+      { Stone: 36, Metal: 24, Tools: 10, Charcoal: 12 },
+      100,
       'Unlock steel walls with a 6 m safe zone.',
     ],
     [
       'Citadel walls',
-      { Stone: 100, Metal: 72, Planks: 50, Tools: 30 },
-      300,
+      { Stone: 60, Metal: 48, Planks: 30, Tools: 18 },
+      180,
       'Unlock bastions with a 9 m safe zone.',
     ],
   ],
@@ -195,25 +224,62 @@ export const types = [
   'Mill',
 ]
 export const title = (id, site) =>
-  (sectors[site?.sector]?.title || types[id === 0 ? 0 : 1 + ((id - 1) % 9)]) +
-  ' ' +
-  String(id + 1).padStart(2, '0')
-export const loot = (id) => ({
-  Wood: 6,
-  Stone: 3,
-  Food: 2,
-  ...[
-    { Medicine: 2, Cloth: 3 },
-    { Food: 7, Herbs: 3 },
-    { Tools: 2, Metal: 3 },
-    { Cloth: 3, Herbs: 2 },
-    { Wood: 10, Planks: 3 },
-    { Stone: 5, Sulfur: 3 },
-    { Scrap: 4, Metal: 2 },
-    { Ammo: 4, Tools: 1 },
-    { Gunpowder: 2, Charcoal: 3 },
-  ][id % 9],
-})
+  (sectors[site?.sector]?.title || typeOf(id)) + ' ' + String(id + 1).padStart(2, '0')
+// Which buildings have zombies inside when the game begins, and how many.
+export const nest = (id) => (id > 2 && id % 3 === 0 ? 1 + (id % 4) : 0)
+export const typeOf = (id) => types[id === 0 ? 0 : 1 + ((id - 1) % 9)]
+// What is lying about in each kind of building, and what might turn up when
+// someone goes through every room.
+export const finds = {
+  Chapel: [{ Cloth: 4, Wood: 5, Medicine: 2 }, [{ Notes: 6 }, { Bandages: 4 }]],
+  Farmhouse: [{ Food: 9, Herbs: 3, Water: 4, Tools: 1 }, [{ Tools: 2 }, { PlantBeds: 4 }, { Rations: 6 }]],
+  Manor: [
+    { Cloth: 5, Food: 5, Tools: 2, Medicine: 2 },
+    [{ Weapons: 1, Ammo: 4 }, { Circuits: 4 }, { FineTools: 1 }],
+  ],
+  Cottage: [{ Food: 6, Cloth: 4, Herbs: 3, Bandages: 3 }, [{ Medkits: 2 }, { Medicine: 4 }, { Melee: 2 }]],
+  Barn: [{ Wood: 14, Planks: 5, Tools: 1 }, [{ Fuel: 6 }, { Tools: 3 }, { Nails: 8, Panels: 2 }]],
+  Store: [{ Food: 8, Water: 8, Crates: 2, Cloth: 2 }, [{ Medkits: 2 }, { Fuel: 6 }, { Rations: 8 }]],
+  House: [{ Cloth: 5, Food: 5, Scrap: 5, Medicine: 2 }, [{ Beds: 2 }, { Circuits: 4 }, { Melee: 2 }]],
+  Garage: [{ Scrap: 8, Metal: 5, Parts: 2, Fuel: 3 }, [{ Tools: 3 }, { Plates: 4 }, { Circuits: 4 }]],
+  Lodge: [
+    { Melee: 2, Ammo: 5, Food: 4, Cloth: 2 },
+    [{ Weapons: 1, Ammo: 6 }, { Armour: 1 }, { Melee: 2, Rations: 4 }],
+  ],
+  Mill: [{ Planks: 6, Metal: 5, Stone: 6, Charcoal: 4 }, [{ Steel: 3 }, { Tools: 4 }, { Gunpowder: 5 }]],
+}
+// Broken furniture and loose stone, enough to make a start on a barricade.
+const rubble = { Wood: 4, Stone: 3 }
+const chance = (seed) => {
+  const x = Math.sin(seed * 12.9898 + 4.1414) * 43758.5453
+  return x - Math.floor(x)
+}
+// Bigger buildings hold more. Nobody else has dared to go through the ones with
+// zombies in them, so those hold half as much again. `salt` differs by village.
+export function loot(id, { size = 27, salt = 0, rooms = false } = {}) {
+  const [plain, rare] = finds[typeOf(id)],
+    scale = Math.sqrt(size / 27) * (nest(id) ? 1.5 : 1),
+    out = {}
+  Object.entries(plain).forEach(([k, n], i) => {
+    const m = n * scale * (0.7 + 0.6 * chance(salt + id * 17 + i * 5)) * (rooms ? 0.5 : 1)
+    if (Math.round(m)) out[k] = Math.round(m)
+  })
+  if (!rooms) for (const [k, n] of Object.entries(rubble)) out[k] = Math.max(out[k] || 0, n)
+  if (rooms && (nest(id) || chance(salt + id * 31) < 0.6))
+    for (const [k, n] of Object.entries(rare[Math.floor(chance(salt + id * 7 + 3) * rare.length)]))
+      out[k] = (out[k] || 0) + n
+  return out
+}
+// Whether a kind of building usually holds something, or might.
+export const holds = (id, good) => {
+  const [plain, rare] = finds[typeOf(id)]
+  return good in plain ? 2 : rare.some((bag) => good in bag) ? 1 : 0
+}
+// 'food, herbs and tools', for a building nobody has looked in yet.
+export const likely = (id) => {
+  const list = Object.keys(finds[typeOf(id)][0]).map((k) => slug(k).toLowerCase().replace('melee', 'weapons'))
+  return list.slice(0, -1).join(', ') + ' and ' + list.at(-1)
+}
 export const describe = (bag) =>
   Object.entries(bag)
     .filter(([, n]) => n > 0)
@@ -230,7 +296,9 @@ export const clock = (tick) =>
   [Math.floor(tick / 36000), Math.floor(tick / 600) % 60, Math.floor(tick / 10) % 60]
     .map((v) => String(v).padStart(2, '0'))
     .join(':')
-export const rations = (n) => Math.ceil(n / 3)
+// Everyone needs a meal and a drink this often. Rations last twice as long.
+export const MEAL = 1200
+export const mealsIn = (stock) => (stock.Food || 0) + 2 * (stock.Rations || 0)
 export function neighbours(buildings) {
   return buildings.map((b) =>
     buildings.filter((q) => b !== q && Math.hypot(b.x - q.x, b.y - q.y) <= 14.5).map((q) => q.id),
@@ -270,7 +338,7 @@ export function legacyOffset(t) {
   )
 }
 export function populationLimit(level, t, offset = 0) {
-  return Math.min(ZOMBIES, levels[level].zombies + 5 * Math.floor((t + offset) / cycle))
+  return Math.min(ZOMBIES, levels[level].zombies + levels[level].growth * Math.floor((t + offset) / cycle))
 }
 // Monotonic minutes since the first 06:00. Daylight and night have different rates.
 export function gameMinutes(t, offset = 0) {

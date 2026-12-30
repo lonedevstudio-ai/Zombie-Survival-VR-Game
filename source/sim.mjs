@@ -19,10 +19,16 @@ export class VillageSim {
   constructor(seed = 392, people = SURVIVORS) {
     this.people = people
     this.zombieSpeed = 1
+    this.see = 21
     this.rand = randomSeed(seed)
     this.tick = 0
     this.noiseUntil = 0
     this.lure = CHURCH
+    // Streets beside occupied bases, and how often a wandering zombie picks one.
+    this.beacons = []
+    // Blows, shots and bites since the last picture: kind, x, y.
+    this.events = []
+    this.pull = 0
     this.normal = () => Math.sqrt(-2 * Math.log(1 - this.rand())) * Math.cos(2 * Math.PI * this.rand())
     this.data = new Float64Array(F * N)
     // 2 m buckets for local avoidance. One link per agent, no all-pairs zombie scan.
@@ -60,6 +66,12 @@ export class VillageSim {
     this.lure = node
     this.noiseUntil = this.tick + 180
   }
+  wander() {
+    const near = this.beacons
+    return near.length && this.rand() < this.pull
+      ? near[Math.floor(this.rand() * near.length)]
+      : Math.floor(this.rand() * L)
+  }
   // Snapshot the entire population before making decisions to avoid update-order bias.
   plan() {
     const d = this.data,
@@ -72,7 +84,7 @@ export class VillageSim {
         d[j + 5] = d[j + 6] = d[j + 7] = d[j + 8] = 0
         continue
       }
-      let best = friendly ? 16 * 16 : 21 * 21,
+      let best = friendly ? 16 * 16 : this.see * this.see,
         near = -1
       for (let t = friendly ? this.people : 0, end = friendly ? this.count : this.people; t < end; t++) {
         if (all[t].safe) continue
@@ -93,6 +105,12 @@ export class VillageSim {
         }
       }
       const old = h.mode
+      // Reeling from a blow, or beating on a wall with nobody in sight.
+      if (!friendly && (h.stun > this.tick || (h.hold > this.tick && near < 0))) {
+        d[j + 5] = d[j + 6] = d[j + 7] = d[j + 8] = 0
+        if (h.free) h.from = [d[j], d[j + 1]]
+        continue
+      }
       if (near >= 0) {
         h.threat = near
         h.until = this.tick + (friendly ? 32 : 55)
@@ -113,7 +131,7 @@ export class VillageSim {
       } else if (h.disperse > this.tick) {
         h.mode = flags.ROAM
         h.speed = 1.45
-        if (h.goal === h.a) h.goal = Math.floor(this.rand() * L)
+        if (h.goal === h.a) h.goal = this.wander()
       } else if (this.noiseUntil > this.tick && (near < 0 || best > 36)) {
         h.mode = flags.SOUND
         h.goal = this.lure
@@ -125,7 +143,9 @@ export class VillageSim {
       } else {
         h.mode = flags.ROAM
         h.speed = SHAMBLE
-        if (old !== h.mode || h.goal < 0 || h.goal === h.a) h.goal = Math.floor(this.rand() * L)
+        // Having lost someone, it shambles on to where it saw them last.
+        if (old === flags.HUNT && h.last >= 0) h.goal = h.last
+        else if (old !== h.mode || h.goal < 0 || h.goal === h.a) h.goal = this.wander()
       }
       if (!friendly) h.speed *= this.zombieSpeed * (h.baseSpeed || 1)
       if (!friendly && this.ground && this.offRoad(i, h, h.mode === flags.HUNT ? near : -1)) continue
@@ -350,7 +370,15 @@ export class VillageSim {
       out[k + 1] = this.data[j + 1]
       out[k + 2] = Math.atan2(-this.data[j + 3], this.data[j + 2])
       const a = this.agents[i]
-      const mode = (out[k + 3] = a.dead ? -1 : a.riseUntil ? 7 - (a.riseUntil - this.tick) / 30 : a.mode)
+      // 5 is a survivor striking, or a zombie reeling from it.
+      const busy = i < this.people ? a.swing > this.tick : a.stun > this.tick
+      const mode = (out[k + 3] = a.dead
+        ? -1
+        : a.riseUntil
+          ? Math.max(6, 7 - (a.riseUntil - this.tick) / 30)
+          : busy
+            ? 5
+            : a.mode)
       if (mode === 1) fleeing++
       if (mode === 3) hunting++
     }

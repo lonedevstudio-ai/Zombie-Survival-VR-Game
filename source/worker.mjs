@@ -1,5 +1,6 @@
 import { initialise, evolve, populationTick } from './chronicle.mjs'
-import { behaviour, gearRank } from './behaviour.mjs'
+import { behaviour } from './behaviour.mjs'
+import { combat } from './combat.mjs'
 import { VillageSim } from './sim.mjs'
 import { nodes, edges, SURVIVORS, ZOMBIES, randomSeed } from './layout.mjs'
 import {
@@ -9,15 +10,19 @@ import {
   levels,
   initial,
   neighbours,
+  refill,
+  nest,
   names,
   title,
 } from './economy.mjs'
 import { migrate, totals, credit, skill, protectedSite } from './rules.mjs'
-import { settlement, workPoint } from './town.mjs'
+import { settlement, workPoint, indoors } from './town.mjs'
 import { slug } from './catalog.mjs'
+import { equip, hands, armed, fires } from './kit.mjs'
 import { summarise } from './advice.mjs'
 let town,
   ai,
+  fights,
   sim,
   s,
   B,
@@ -28,7 +33,8 @@ let town,
   dirty = false,
   // Buffers come back from the page once they have been drawn.
   spare = []
-const SAFE_START = 26
+const SAFE_START = 55,
+  BELL_REST = 600
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
 function road(p) {
   let best = Infinity,
@@ -49,10 +55,15 @@ function road(p) {
 function start(d) {
   B = d.buildings
   near = neighbours(B)
+  // The street corner closest to each building.
+  streets = B.map((b) =>
+    nodes.reduce((k, q, i) => (dist(q, [b.x, b.y]) < dist(nodes[k], [b.x, b.y]) ? i : k), 0),
+  )
   const people = d.save?.s.hp.length || levels[d.level].people,
     zombies = levels[d.level].zombies
   sim = new VillageSim(Date.now(), people)
   sim.zombieSpeed = levels[d.level].speed
+  sim.see = levels[d.save?.s.level || d.level].sight
   sim.resize(zombies)
   s = {
     clockOffset: 0,
@@ -61,8 +72,9 @@ function start(d) {
     care: Array(people).fill(null),
     hp: Array(people).fill(100),
     level: d.level,
-    stock: { ...initial, Water: 14, Fuel: 2 },
-    sites: B.map((b, id) => ({ sector: -1, wall: 0, threat: id > 2 && id % 3 === 0 ? 1 + (id % 4) : 0 })),
+    stock: { ...initial, Water: 14, Fuel: 2, Melee: Math.floor(people / 4) },
+    salt: Date.now() % 9973,
+    sites: B.map((b, id) => ({ sector: -1, wall: 0, threat: nest(id) })),
     jobs: Array(people).fill(null),
     research: { arms: 0, walls: 0 },
     log: ['Your starter supplies are in Chapel 01.'],
@@ -76,47 +88,47 @@ function start(d) {
     Object.assign(sim, { tick: v.tick, noiseUntil: v.bell, rand: randomSeed(v.seed) })
     v.agents.forEach((a, i) => Object.assign(sim.agents[i], a))
   } else {
-    const spawn = [53, 42, 33, 48, 27, 0, 38, 23, 21, 45, 14, 40, 10, 29, 8, 35]
+    // Everyone arrives together, in the streets round the chapel where their
+    // supplies are. Zombies start well away from them.
     const placed = []
     for (let i = 0; i < sim.count; i++) {
-      let a, b, f, x, y
-      const at = (edge) => {
-        ;[a, b] = edges[edge]
-        f = 0.32 + sim.rand() * 0.36
-        x = nodes[a][0] * (1 - f) + nodes[b][0] * f
-        y = nodes[a][1] * (1 - f) + nodes[b][1] * f
-      }
-      at(
-        (i < people ? [25, 7, 34, 28, 31, 37, 46, 16, 21, 42, 35, 2][i] : spawn[i - people]) ??
-          (i * 13 + 3) % edges.length,
-      )
-      // Nobody should be bitten before the player has looked at the map. Move a
-      // zombie that starts close to someone to the farthest of a few streets.
-      const gap = () => Math.min(...placed.map((p) => Math.hypot(p[0] - x, p[1] - y)))
-      if (i < people) placed.push([x, y])
-      else if (gap() < SAFE_START) {
-        let best = -1,
-          keep
-        for (let n = 0; n < 24 && best < SAFE_START; n++) {
-          at(Math.floor(sim.rand() * edges.length))
-          const d = gap()
-          if (d > best) {
-            best = d
-            keep = [a, b, f, x, y]
-          }
+      const crew = i < people
+      let best = -Infinity,
+        keep
+      for (let n = 0; n < 400 && best < 0; n++) {
+        const [a, b] = edges[Math.floor(sim.rand() * edges.length)],
+          f = 0.05 + sim.rand() * 0.9,
+          x = nodes[a][0] * (1 - f) + nodes[b][0] * f,
+          y = nodes[a][1] * (1 - f) + nodes[b][1] * f
+        const gap = Math.min(...placed.map((p) => Math.hypot(p[0] - x, p[1] - y)))
+        const short = crew
+          ? Math.min(0, gap - 3) - Math.max(0, Math.hypot(x - B[0].x, y - B[0].y) - 24)
+          : Math.min(0, gap - SAFE_START)
+        if (short > best || !keep) {
+          best = short
+          keep = [a, b, f, x, y]
         }
-        ;[a, b, f, x, y] = keep
       }
+      const [a, b, f, x, y] = keep
+      if (crew) placed.push([x, y])
       Object.assign(sim.agents[i], { a, b, progress: f })
       sim.data[i * 9] = x
       sim.data[i * 9 + 1] = y
     }
   }
+  // How much a building holds depends on its size, and on the village.
+  s.salt ??= 0
+  s.sites.forEach((q, id) => (q.size = Math.round(B[id].w * B[id].h)))
   migrate(s)
   initialise(s, sim, d.settings)
+  // A few people set out with something in their hands.
+  if (!d.save)
+    for (let i = 0; i < levels[d.level].armed; i++) s.crew[i].kit = { hand: ['Melee', hands.Melee.uses] }
   ai = behaviour(sim, s, B, d.trees, road)
-  town = settlement(s, B, sim, near, { note, release, path, road })
+  town = settlement(s, B, sim, near, { note, release, path, road, scuffle: (i) => fights.scuffle(i) })
+  fights = combat(s, B, sim, near, { note, lost, town })
   town.utilities(false)
+  beckon()
   s.limit = populationLimit(s.level, sim.tick, s.clockOffset)
   s.nextSpawn ??= sim.tick
   dirty = true
@@ -153,10 +165,42 @@ function recover(drop) {
   drop.assigned = i
   note(names[i] + ' is fetching the dropped ' + slug(good).toLowerCase())
 }
-function lost(i) {
+// Put a zombie in a free slot. It climbs out of the ground first, and cannot
+// chase, attack or be hit until it has.
+function rise(x, y, delay, onRoad) {
+  let slot = -1
+  for (let k = sim.people; k < sim.count && slot < 0; k++) if (sim.agents[k].dead) slot = k
+  if (slot < 0) {
+    if (sim.count - sim.people >= ZOMBIES) return
+    slot = sim.count
+    sim.resize(sim.count - sim.people + 1)
+  }
+  const r = onRoad || road([x, y])
+  sim.data.set([x, y, 0, 0, 0, 0, 0, 0, 0], 9 * slot)
+  sim.agents[slot] = {
+    a: r.a,
+    b: r.b,
+    progress: r.t,
+    // Away from a street, it has to walk to one.
+    free: !onRoad,
+    goal: -1,
+    mode: 2,
+    until: 0,
+    threat: -1,
+    disperse: 0,
+    speed: 1,
+    busy: true,
+    safe: true,
+    riseUntil: sim.tick + delay,
+  }
+  dirty = true
+}
+function lost(i, fever = false) {
   const j = s.jobs[i],
     k = i * 9,
     a = sim.agents[i]
+  // Nobody bitten to death stays down.
+  rise(sim.data[k], sim.data[k + 1], 100)
   a.busy = a.safe = a.dead = true
   s.care[i] = s.jobs[i] = null
   for (const r of s.routes) if (r.who === i) r.who = -1
@@ -178,7 +222,7 @@ function lost(i) {
       drop.auto = sim.tick + 50
     }
     if (j?.cost) credit(s.sites[j.id].local, j.cost)
-    note(names[i] + ' was killed by a zombie')
+    note(names[i] + (fever ? ' has died of an infection' : ' was killed by a zombie'))
   }
 }
 function command(c) {
@@ -203,17 +247,18 @@ function waves() {
     s.limit = cap
     note('Dawn. Up to ' + cap + ' zombies may roam today')
   }
-  let vacant = -1
+  let alive = 0
   for (let k = sim.people; k < sim.count; k++) {
     const a = sim.agents[k]
-    if (a.dead && vacant < 0) vacant = k
+    if (!a.dead) alive++
     if (a.riseUntil && t >= a.riseUntil) {
       a.busy = a.safe = false
       a.riseUntil = 0
       a.mode = 2
     }
   }
-  if (t < s.nextSpawn || (vacant < 0 && sim.count - sim.people >= cap)) return
+  if (daytime(t, s.clockOffset).night) s.nextSpawn = Math.min(s.nextSpawn, t + refill(s.level, true, cap))
+  if (t < s.nextSpawn || alive >= cap) return
   // Sample dry streets and keep new spawns away from survivors, fortifications and one another.
   let best = -Infinity,
     spot
@@ -244,156 +289,33 @@ function waves() {
     return
   }
   const { a, b, f, x, y } = spot
-  if (vacant < 0) {
-    vacant = sim.count
-    sim.resize(sim.count - sim.people + 1)
-  }
-  sim.data.set([x, y, 0, 0, 0, 0, 0, 0, 0], 9 * vacant)
-  sim.agents[vacant] = {
-    a,
-    b,
-    progress: f,
-    goal: -1,
-    mode: 2,
-    until: 0,
-    threat: -1,
-    disperse: 0,
-    speed: 1,
-    busy: true,
-    safe: true,
-    riseUntil: t + 30,
-  }
-  s.nextSpawn = t + 30
-  dirty = true
+  rise(x, y, 30, { a, b, t: f })
+  s.nextSpawn = t + refill(s.level, daytime(t, s.clockOffset).night, cap)
+}
+// After dark zombies are drawn to the places where people are.
+let streets
+function beckon() {
+  sim.beacons = B.flatMap((b, id) => (protectedSite(s.sites[id]) ? [streets[id]] : []))
+  sim.pull = daytime(sim.tick, s.clockOffset).night ? 0.55 : 0.12
 }
 function work() {
   const d = sim.data,
     t = sim.tick
   town.tick()
   for (const drop of s.drops) if (drop.auto <= t) recover(drop)
-  const walls = []
-  const night = daytime(t, s.clockOffset).night
-  s.sites.forEach((q, id) => {
-    if (!protectedSite(q)) return
-    const b = B[id],
-      m = q.mods
-    const guard = s.jobs.findIndex((j, i) => j?.id === id && j.op === 'guard' && j.arrived && !s.care[i])
-    const extra =
-      (m.Towers ? 2 : 0) +
-      (m.Alarms ? 1 : 0) +
-      (m.Lights && night && q.powered ? 3 : 0) +
-      (m.PoweredGates && q.powered ? 1 : 0) +
-      (guard >= 0 ? 2 + Number(!!m.Posts) : 0) +
-      (town.buff('watch', id) || town.buff('command', id) ? 2 : 0)
-    walls.push({
-      id,
-      x: b.x,
-      y: b.y,
-      radius: Math.max(b.w, b.h) / 2 + [0, 2, 4, 6, 9][q.wall] + extra,
-      guard,
-    })
-  })
-  // Protect the middle of a joined street as well as the two buildings.
-  const paths = []
-  for (const w of walls)
-    for (const k of near[w.id])
-      if (k > w.id && protectedSite(s.sites[k])) {
-        const dx = B[k].x - w.x,
-          dy = B[k].y - w.y
-        paths.push({ w, dx, dy, len: dx * dx + dy * dy })
-      }
-  function corridor(x, y) {
-    for (const { w, dx, dy, len } of paths) {
-      const u = ((x - w.x) * dx + (y - w.y) * dy) / len
-      if (u > 0 && u < 1 && (x - w.x - u * dx) ** 2 + (y - w.y - u * dy) ** 2 < 3.24) return w
-    }
-  }
-  const nearby = s.hp.map((_, i) => ai.armoury(i))
-  for (let z = sim.people; z < sim.count; z++) {
-    const a = sim.agents[z],
-      x = d[z * 9],
-      y = d[z * 9 + 1]
-    if (a.riseUntil || a.dead || a.disperse > t) continue
-    const fort = walls.find((w) => (w.x - x) ** 2 + (w.y - y) ** 2 < w.radius * w.radius) || corridor(x, y)
-    if (fort) {
-      const q = s.sites[fort.id]
-      if (fort.guard >= 0 && q.local.Weapons && consume(q, 'Ammo')) {
-        a.hp = Math.max(0, a.hp - 100)
-        if (!a.hp) {
-          a.dead = a.busy = a.safe = true
-          if (s.nextSpawn <= t) s.nextSpawn = t + 30
-          continue
-        }
-      }
-      const hit =
-        (((night ? 2 : 1) * a.attack) / 10) *
-        (q.mods.Shutters ? 0.8 : 1) *
-        (q.mods.Doors ? 0.85 : 1) *
-        (q.mods.Gates ? 0.9 : 1) *
-        (q.mods.Barriers ? 0.7 : 1) *
-        (q.mods.FortressKits ? 0.5 : 1) *
-        (fort.guard >= 0 ? 0.5 : 1)
-      q.integrity = Math.max(0, q.integrity - hit)
-      if (!q.integrity) note('Walls down at ' + title(fort.id, q) + '. Repair them')
-      for (const id of near[fort.id])
-        if (protectedSite(s.sites[id]) && Math.hypot(B[id].x - x, B[id].y - y) < fort.radius + 3)
-          a.disperse = t + 110
-      a.disperse = Math.max(a.disperse || 0, t + 65)
-      a.goal = (z + t) % nodes.length
-      a.until = 0
-      continue
-    }
-    for (let i = 0; i < sim.people; i++) {
-      const h = sim.agents[i],
-        r = Math.hypot(x - d[9 * i], y - d[9 * i + 1])
-      // Even the longest upgraded guard shot is limited to 23 metres.
-      if (h.safe || !s.hp[i] || r >= 24 || !sim.sight(x, y, d[9 * i], d[9 * i + 1])) continue
-      const site = nearby[i],
-        gear = site?.local || {}
-      const bonus = gearRank(gear)
-      const extra = site && town.buff('patrol', s.jobs[i]?.id ?? s.cache) ? 2 : 0
-      if (
-        ((gear.Weapons || bonus >= 3) &&
-          r < [4, 7, 10, 14][s.research.arms] + bonus + extra + (gear.Mods ? 2 : 0) &&
-          consume(site, 'Ammo')) ||
-        (bonus && r < 2.4 && !(h.melee > t))
-      ) {
-        h.melee = t + 16
-        // The first hit drives the zombie off. A second hit frees a slot.
-        a.hp = Math.max(0, a.hp - 50)
-        if (!a.hp) {
-          a.dead = a.busy = a.safe = true
-          if (!s.nextSpawn || s.nextSpawn <= t) s.nextSpawn = t + 30
-          dirty = true
-          break
-        }
-        a.wounded = true
-        a.disperse = t + 80 + 50 * s.research.arms
-        a.goal = (z + t) % nodes.length
-        a.until = 0
-        if (s.research.arms === 3)
-          for (let k = sim.people; k < sim.count; k++)
-            if (Math.hypot(x - d[k * 9], y - d[k * 9 + 1]) < 6)
-              Object.assign(sim.agents[k], { disperse: t + 150, goal: (k + t) % nodes.length, until: 0 })
-        break
-      }
-      if (r < 2 && !(h.cool > t)) {
-        h.cool = t + 35
-        const damage = (night ? 2 : 1) * a.attack * (gear.HeavyArmour ? 0.45 : gear.Armour ? 0.7 : 1)
-        s.hp[i] = Math.max(0, Math.round((s.hp[i] - damage) * 100) / 100)
-        note(names[i] + ' was hit and lost ' + Math.ceil(damage) + ' health')
-        const care = (s.care[i] ??= { infected: false })
-        if (sim.rand() < (s.learned.infection2 ? 0.54 : 0.65)) care.infected = true
-        if (!s.hp[i]) lost(i)
-      }
-    }
-  }
+  if (t % 50 === 0) beckon()
+  fights.tick()
   s.jobs.forEach((j, i) => {
     if (!s.hp[i]) return
     const care = s.care[i],
       agent = sim.agents[i]
     if (care) {
       const k = i * 9
+      // Until it is treated, an infection takes a point of health every four seconds.
+      if (care.infected && !care.treated && t % 40 === i % 40 && t > (care.since ?? t) + 200) {
+        s.hp[i] = Math.max(0, s.hp[i] - 1)
+        if (!s.hp[i]) return lost(i, true)
+      }
       if (!care.route) {
         care.id = ai.medical(i)
         if (care.id !== undefined) {
@@ -434,20 +356,20 @@ function work() {
               ? ['Medkits', 'Antibiotics', 'Medicine']
               : ['SurgicalKits', 'Medkits', 'Splints', 'Bandages'],
           )
-          care.until = t + Math.ceil(((clinic ? 150 : 250) * (item ? 0.65 : 1)) / factor)
+          care.until = t + Math.ceil(((clinic ? 80 : 140) * (item ? 0.6 : 1)) / factor)
           if (clinic)
             for (const [m, j] of s.jobs.entries())
               if (j?.arrived && j.id === care.id && !s.care[m]) {
                 const c = s.crew[m],
                   r = c.role === 'Nurse' ? 'Nurse' : 'Doctor'
-                c.xp[r] = Math.min(100, (c.xp[r] || 0) + 5)
+                c.xp[r] = Math.min(100, (c.xp[r] || 0) + 3)
               }
           note(names[i] + ' is being checked over')
         }
         if (t < care.until && !care.treating) return
         if (care.infected && !care.treating) {
           care.treating = true
-          care.until = t + Math.ceil((clinic ? 450 : 900) / factor)
+          care.until = t + Math.ceil((clinic ? 350 : 700) / factor)
           note(names[i] + ' is infected')
         }
         if (care.treating && !care.treated) {
@@ -455,11 +377,11 @@ function work() {
           if (med) {
             care.treated = med
             const delay = {
-              Suppressants: 20,
-              Treatments: 50,
-              Antibiotics: 95,
-              Medicine: 180,
-              Disinfectant: 280,
+              Suppressants: 15,
+              Treatments: 35,
+              Antibiotics: 60,
+              Medicine: 130,
+              Disinfectant: 220,
             }[med]
             care.until = Math.min(care.until, t + Math.ceil(delay / factor))
           }
@@ -477,13 +399,15 @@ function work() {
             j.cargo ? j.to : j.collectVehicle ? j.garage : j.id,
             s.drops.find((x) => x.key === j.pickup)?.pos,
           )
-          if (j.station != null) j.route.push(workPoint(B[j.id], j.station))
+          if (indoors(j)) j.route.push(workPoint(B[j.id], j.station ?? 1))
           j.arrived = false
         } else release(i)
         return
       }
     }
 
+    // So does anyone who has run to one.
+    if (agent.safe && t % 10 === i % 10 && agent.escape?.id >= 0) equip(s.crew[i], s.sites[agent.escape.id])
     if (!j) {
       ai.walk(i, null, 0.178)
       return
@@ -510,10 +434,16 @@ const AUTOSAVE = 12000,
 let savedAt = 0,
   stateAt = -Infinity,
   pace = '',
+  carried = '',
   asleep = false
 const clockNow = () => performance.now()
 function send(save = false, frame = false, exiting = false) {
-  const msg = { exiting, tick: sim.tick, bell: Math.max(0, sim.noiseUntil - sim.tick) }
+  const msg = {
+    exiting,
+    tick: sim.tick,
+    bell: Math.max(0, sim.noiseUntil - sim.tick),
+    rest: Math.max(0, (s.bellAt || 0) - sim.tick),
+  }
   const due = sim.tick - stateAt
   if (!frame || save || due >= QUIET * speed || due < 0 || (dirty && due >= 2)) {
     s.stock = totals(s)
@@ -553,6 +483,15 @@ function send(save = false, frame = false, exiting = false) {
       for (let z = sim.people; z < sim.count; z++)
         msg.pace[z - sim.people] = sim.zombieSpeed * (sim.agents[z].baseSpeed || 1)
     }
+    // Who has something in their hands changes seldom, too.
+    const arms = s.crew.map((c) => (fires(c.kit) ? 2 : armed(c.kit) ? 1 : 0)),
+      held = arms.join('')
+    if (held !== carried) {
+      carried = held
+      msg.arms = new Float32Array(SURVIVORS)
+      msg.arms.set(arms)
+    }
+    if (sim.events.length) msg.events = sim.events.splice(0)
     Object.assign(msg, {
       frame: { people, zombies },
       people: sim.people,
@@ -563,8 +502,11 @@ function send(save = false, frame = false, exiting = false) {
   }
   postMessage(msg)
 }
+const standing = () =>
+  s.hp.filter(Boolean).length * 100 + s.sites.filter((q) => q.wall && q.integrity > 0).length
 function step() {
-  const repeats = s.sleeping ? 30 : 1
+  const repeats = s.sleeping ? 30 : 1,
+    calm = s.sleeping ? standing() : 0
   for (let n = 0; n < repeats; n++) {
     if ((sim.tick + 1 + s.clockOffset) % 10200 === 0) {
       const next = sim.tick + 1
@@ -581,6 +523,12 @@ function step() {
       s.sleeping = false
       break
     }
+    // Nobody sleeps through a wall coming down or a friend being killed.
+    if (s.sleeping && standing() < calm) {
+      s.sleeping = false
+      note('Woken by trouble in the night')
+      break
+    }
   }
   // Falling asleep and waking are worth showing straight away.
   if (asleep !== !!s.sleeping) {
@@ -595,7 +543,7 @@ self.onmessage = ({ data: d }) => {
     return
   }
   if (d.start) {
-    pace = ''
+    pace = carried = ''
     stateAt = -Infinity
     start(d)
   }
@@ -605,7 +553,11 @@ self.onmessage = ({ data: d }) => {
     evolve(s, sim, true)
   }
   if (d.command) command(d.command)
-  if (d.bell) sim.bell()
+  // The ringers need a minute to get their breath back.
+  if (d.bell && sim.tick >= (s.bellAt || 0)) {
+    sim.bell()
+    s.bellAt = sim.noiseUntil + BELL_REST
+  }
   let paused = false
   if (d.active !== undefined) {
     paused = active && !d.active

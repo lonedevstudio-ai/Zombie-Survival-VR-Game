@@ -32,6 +32,8 @@ export function fixture() {
   const v = read()
   for (const a of v.agents) a.cool = 1e8
   v.s.settings.family.growth = false
+  // Nor does anyone new turn up.
+  v.s.visit = 1e9
   return v
 }
 export function site(v, id, sector = -1, rank = 1, local = {}) {

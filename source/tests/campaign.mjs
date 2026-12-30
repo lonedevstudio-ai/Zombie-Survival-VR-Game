@@ -116,15 +116,17 @@ advance(100)
 assert.deepEqual(message.s, expected)
 console.log('economy, construction, research, trade, restore pass')
 for (const [tick, damage] of [
-  [0, 10],
-  [5998, 10],
-  [5999, 20],
-  [10198, 20],
-  [10199, 10.5],
+  [0, 15],
+  [5998, 15],
+  [5999, 30],
+  [10198, 30],
+  [10199, 15.75],
 ]) {
   start('Easy')
   const v = JSON.parse(message.save)
   v.tick = tick
+  // Someone with a weapon would strike first.
+  v.s.crew[0].kit = {}
   v.data[45] = v.data[0]
   v.data[46] = v.data[1]
   v.agents[5] = { ...v.agents[0], mode: 2 }
@@ -143,11 +145,12 @@ for (const manual of [false, true]) {
   start('Easy', init)
   order(5, 'trade', { to: 7, good: 'Wood', target: 6, who: 0 })
   for (let t = 0; t < 500 && !message.s.jobs[0].cargo; t++) step()
-  assert.equal(message.s.jobs[0].cargo, 3)
+  assert.equal(message.s.jobs[0].cargo, 5)
   advance(12)
   run({ save: true })
   const v = JSON.parse(message.save)
   v.s.hp[0] = 10
+  v.s.crew[0].kit = {}
   v.agents[0].cool = 0
   const pos = v.data.slice(0, 2)
   v.agents[5].busy = true

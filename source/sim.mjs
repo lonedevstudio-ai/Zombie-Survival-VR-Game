@@ -11,6 +11,9 @@ for (let k = 0; k < L; k++)
     }
 const supply = [1, 3, 6, 8, 11, 14, 16, 19, 21, 23, 25, 32, 37]
 export const flags = { FORAGE: 0, FLEE: 1, ROAM: 2, HUNT: 3, SOUND: 4 }
+// A zombie runs only while it can see someone. Unseen, it shambles.
+export const SHAMBLE = 0.93,
+  RUN = 2.85
 // Positions for both sensing and motion are in map space, never headset space.
 export class VillageSim {
   constructor(seed = 392, people = SURVIVORS) {
@@ -78,7 +81,8 @@ export class VillageSim {
           r = x * x + y * y
         // A nearby noise or movement in their forward arc can alert a
         // zombie. Neither bypasses solid walls.
-        if (!friendly && r > 36 && this.sight) {
+        // It keeps its eyes on the person it is already chasing.
+        if (!friendly && r > 36 && this.sight && !(h.mode === flags.HUNT && h.threat === t)) {
           const u = d[j + 2],
             v = d[j + 3]
           if (x * u + y * v < 0.24 * Math.sqrt(r * (u * u + v * v))) continue
@@ -114,16 +118,17 @@ export class VillageSim {
         h.mode = flags.SOUND
         h.goal = this.lure
         h.speed = 2.6
-      } else if (this.tick < h.until) {
+      } else if (near >= 0) {
         h.mode = flags.HUNT
         h.goal = h.last
-        h.speed = 2.85
+        h.speed = RUN
       } else {
         h.mode = flags.ROAM
-        h.speed = 0.93
+        h.speed = SHAMBLE
         if (old !== h.mode || h.goal < 0 || h.goal === h.a) h.goal = Math.floor(this.rand() * L)
       }
       if (!friendly) h.speed *= this.zombieSpeed * (h.baseSpeed || 1)
+      if (!friendly && this.ground && this.offRoad(i, h, h.mode === flags.HUNT ? near : -1)) continue
       // Reverse mid-street if a threat or goal moves behind us.
       if (this.tick % 4 === 0 || old !== h.mode) {
         const length = distance(h.a, h.b)
@@ -157,6 +162,74 @@ export class VillageSim {
       d[j + 8] = friendly ? 1.25 : 2.5
     }
     return this.active
+  }
+  // Leave the street to run straight at a visible survivor, then walk back to
+  // the nearest street once they are out of sight. Returns false on the road.
+  offRoad(i, h, target) {
+    const d = this.data,
+      j = i * F,
+      map = this.ground,
+      p = [d[j], d[j + 1]]
+    let to
+    if (target >= 0) {
+      const q = [d[target * F], d[target * F + 1]]
+      if (map.clear(...p, ...q, true)) {
+        h.trail = null
+        to = q
+      } else {
+        // Something low, such as a tree or the river, is in the way.
+        if (!h.trail?.chase || !h.trail.steps.length || this.tick >= h.trail.until)
+          h.trail = { chase: true, steps: map.plan(p, q, []), until: this.tick + 10 + (i % 5) }
+        to = h.trail.steps[0]
+        if (!to) return !!h.free && this.hold(j)
+      }
+      h.free = true
+    } else {
+      if (!h.free) return false
+      const r = map.road(p)
+      if (Math.hypot(r.q[0] - p[0], r.q[1] - p[1]) < 1) {
+        Object.assign(h, { a: r.a, b: r.b, progress: r.t, free: false, trail: null, stuck: 0 })
+        return false
+      }
+      if (!h.trail || h.trail.chase || !h.trail.steps.length)
+        h.trail = { steps: map.plan(p, r.q, []), until: 0 }
+      to = h.trail.steps[0] || r.q
+    }
+    const dx = to[0] - p[0],
+      dy = to[1] - p[1],
+      n = Math.hypot(dx, dy)
+    if (h.trail?.steps.length && n < 0.5) h.trail.steps.shift()
+    // Stop at arm's length instead of standing on the survivor.
+    const pace = target >= 0 && !h.trail ? Math.min(h.speed, Math.max(0.05, (n - 0.8) / DT)) : h.speed
+    d[j + 5] = (dx / Math.max(n, 0.001)) * pace
+    d[j + 6] = (dy / Math.max(n, 0.001)) * pace
+    d[j + 7] = pace
+    d[j + 8] = 0.8
+    h.from = p
+    return true
+  }
+  hold(j) {
+    this.data.fill(0, j + 5, j + 9)
+    this.agents[j / F].from = [this.data[j], this.data[j + 1]]
+    return true
+  }
+  // Keep a zombie that has left the road out of walls, trees and water.
+  collide(j, h) {
+    const d = this.data,
+      p = h.from
+    if (!p || this.ground.clear(...p, d[j], d[j + 1], true)) {
+      h.stuck = 0
+      return
+    }
+    const n = Math.hypot(d[j + 5], d[j + 6]) || 1,
+      step = Math.min(h.speed * DT, d[j + 7] * DT)
+    const x = p[0] + (d[j + 5] / n) * step,
+      y = p[1] + (d[j + 6] / n) * step
+    h.stuck = (h.stuck || 0) + 1
+    const ok = this.ground.clear(...p, x, y, true)
+    d[j] = ok ? x : p[0]
+    d[j + 1] = ok ? y : p[1]
+    if (h.stuck % 10 === 0) h.trail = null
   }
   separate() {
     const d = this.data,
@@ -200,7 +273,7 @@ export class VillageSim {
       const m = Math.min(1, 0.22 / Math.max(0.001, Math.sqrt(x * x + y * y)))
       d[i * F] += m * x
       d[i * F + 1] += m * y
-      if (i >= this.people && near[i] >= 4 && a.disperse <= this.tick && this.rand() < 0.14) {
+      if (i >= this.people && near[i] >= 4 && a.mode !== flags.HUNT && a.disperse <= this.tick && this.rand() < 0.14) {
         a.disperse = this.tick + 90 + Math.floor(this.rand() * 140)
         a.goal = Math.floor(this.rand() * L)
       }
@@ -215,6 +288,10 @@ export class VillageSim {
         h = this.agents[i],
         a = nodes[h.a],
         b = nodes[h.b]
+      if (h.free) {
+        this.collide(j, h)
+        continue
+      }
       const dx = b[0] - a[0],
         dy = b[1] - a[1],
         len = Math.sqrt(dx * dx + dy * dy)

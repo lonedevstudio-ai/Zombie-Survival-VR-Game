@@ -89,9 +89,12 @@ void main(){
     mode=current.w;xy=current.xy;
   }
   if(mode<-.4){gl_Position=vec4(2.,2.,2.,1.);clipPos=vec3(0.);colour=vec3(0.);return;}
-  float stride=sin(float(gl_InstanceID)*3.79+clock*pace*(mode>2.5?8.0:5.1));
+  // Mode 3 is a zombie with someone in sight. It leans in and sprints.
+  float run=1.-smoothstep(.2,.6,abs(mode-3.));
+  float stride=sin(float(gl_InstanceID)*3.79+clock*pace*(run>.5?12.0:mode>2.5?8.0:5.1));
   vec3 body=position;
-  if(abs(limb)>0.0)body.x+=sign(limb)*stride*(abs(limb)>1.5?.12:.19);
+  if(abs(limb)>0.0)body.x+=sign(limb)*stride*(abs(limb)>1.5?.12:.19)*(1.+.8*run);
+  body.x+=.3*run*max(0.,position.z-.7);
   if(position.z>.7)body.y+=.053*stride;
   float rise=clamp(mode-6.,0.,1.);
   if(mode>=6.){

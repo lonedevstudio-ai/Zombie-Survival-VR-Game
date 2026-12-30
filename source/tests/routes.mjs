@@ -92,4 +92,5 @@ for (let trial = 0; trial < 144; trial++) {
 console.log('Courier trials', tally, 'completed within 110 s', onTime)
 assert.equal(tally.teleport, 0)
 assert(tally.fled > 0 && tally.detoured > 0)
-assert(onTime >= 130 && tally.hits <= 5 && tally.delivered >= 140)
+// Survivors turn back from any zombie they see, so some runs take longer.
+assert(onTime >= 118 && tally.hits <= 5 && tally.delivered >= 140)

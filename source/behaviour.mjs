@@ -3,6 +3,9 @@ import { protectedSite, perimeterJob as outside } from './rules.mjs'
 import { terrain, distance } from './navigation.mjs'
 import { workPoint } from './town.mjs'
 const sq = (x, y) => x * x + y * y
+// Weapons are kept at bases, so a survivor is armed while at or beside one.
+export const gearRank = (g) =>
+  g.EliteGear ? 5 : g.SpecialistGear ? 4 : g.AdvancedGear ? 3 : g.Gear ? 2 : g.Melee ? 1 : 0
 const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1]
 
 // This controller owns all human steps. Job records keep their original
@@ -10,10 +13,35 @@ const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1]
 export function behaviour(sim, s, B, trees, road) {
   const map = terrain(B, trees)
   sim.sight = map.sight
+  sim.ground = { clear: map.clear, plan: map.plan, road }
   const d = sim.data,
     sites = s.sites
   const inRefuge = (i, j) =>
     j?.arrived && !outside(j) && (j === s.care[i] || j.op === 'hide' || protectedSite(sites[j.id]))
+  function armoury(i) {
+    if (!s.hp[i]) return null
+    const j = s.jobs[i]
+    if (j?.arrived) return sites[j.id]
+    const b = B.find((b) => sites[b.id].owned && Math.hypot(b.x - d[9 * i], b.y - d[9 * i + 1]) < 7)
+    return b ? sites[b.id] : null
+  }
+  function armed(i) {
+    const g = !s.care[i] && armoury(i)?.local
+    return !!g && (gearRank(g) > 0 || (g.Weapons > 0 && g.Ammo > 0))
+  }
+  // One armed survivor still runs. Two or more together hold their ground.
+  function backedUp(i) {
+    if (!armed(i)) return false
+    for (let k = 0; k < sim.people; k++)
+      if (
+        k !== i &&
+        sq(d[9 * k] - d[9 * i], d[9 * k + 1] - d[9 * i + 1]) < 10 * 10 &&
+        armed(k) &&
+        map.sight(d[9 * i], d[9 * i + 1], d[9 * k], d[9 * k + 1], armoury(i) ? sites.indexOf(armoury(i)) : -1)
+      )
+        return true
+    return false
+  }
   function observe(i, p, a, c) {
     const now = sim.tick
     c.known ??= []
@@ -26,7 +54,8 @@ export function behaviour(sim, s, B, trees, road) {
     // A survivor may remember a threat around a corner for a few seconds.
     // Only visible positions refresh that memory.
     const seen = []
-    let danger = false
+    let danger = false,
+      closing = false
     for (let z = sim.people; z < sim.count; z++) {
       const enemy = sim.agents[z]
       if (enemy.dead || enemy.riseUntil) continue
@@ -43,10 +72,11 @@ export function behaviour(sim, s, B, trees, road) {
       const id = z - sim.people
       const approach = (dx * vx + dy * vy) / Math.sqrt(r + 0.01)
       const heading = approach > Math.max(0.28, speed * 0.52)
-      // Outside crews scan every tick. A pursuer is a reason to break off
-      // work immediately, even while upgrading an intact wall.
-      const working = outside(s.jobs[i]) && s.jobs[i].arrived
-      if (r < 6.5 ** 2 || (r < (working ? 22 : 17) ** 2 && heading)) danger = true
+      // Any zombie in view this close is a reason to go the other way, whichever
+      // way it faces. Farther ones are avoided by the route planner.
+      if (r < 6.5 ** 2 || (r < 22 ** 2 && heading)) danger = closing = true
+      // Having just got away, slip past one that is not coming for them.
+      else if (r < 22 ** 2 && !a.escape && !(a.wary > now)) danger = true
       seen.push({ id, x, y, r, vx, vy, until: now + 36 })
     }
     for (const old of a.knownThreats || []) {
@@ -59,7 +89,13 @@ export function behaviour(sim, s, B, trees, road) {
     a.observeAt = now + 4
     if (a.travel && a.knownThreats.some((e) => e.r < 30 * 30 && !previous?.some((old) => old.id === e.id)))
       a.travel.refresh = a.travel.check = now
-    if (danger) a.alarmUntil = now + 25
+    const sheltering = a.escape?.id >= 0 && protectedSite(sites[a.escape.id])
+    const brave = danger && !sheltering && backedUp(i)
+    a.stand = brave && closing
+    if (brave) {
+      a.alarmUntil = 0
+      if (a.escape) a.escape = a.travel = null
+    } else if (danger) a.alarmUntil = now + 25
   }
   function prepare(i) {
     const a = sim.agents[i],
@@ -183,6 +219,14 @@ export function behaviour(sim, s, B, trees, road) {
       a.safe = true
       return false
     }
+    if (a.stand) {
+      // Hold position. The combat step swings or shoots when they come in range.
+      a.mode = 0
+      a.safe = false
+      d.fill(0, k + 2, k + 5)
+      c.intent = 'Standing ground'
+      return true
+    }
     if (t % 4 === i % 4) {
       const r = road(p)
       a.a = r.a
@@ -247,6 +291,7 @@ export function behaviour(sim, s, B, trees, road) {
       }
     }
     const flee = a.escape
+    if (flee) a.wary = t + 120
     a.mode = flee ? 1 : 0
     a.speed = flee ? (j ? Math.max(5.6, speed * 10) : 4.1) : speed * 10
     a.safe = false
@@ -337,5 +382,5 @@ export function behaviour(sim, s, B, trees, road) {
     if (j) j.pos = p
     return true
   }
-  return { path, walk, medical, map, prepare }
+  return { path, walk, medical, map, prepare, armoury }
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { buildBoard } from '../board.mjs'
+import { RUN } from '../sim.mjs'
 import { levels, daytime, populationLimit } from '../economy.mjs'
 global.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {} }) }) }
 const buildings = buildBoard().buildings
@@ -31,7 +32,7 @@ for (const [level, { people, zombies }] of Object.entries(levels)) {
       Math.round((100 - (t === 5999 ? 20 : 10) * mult * (t === 10199 ? 1.05 : 1)) * 100) / 100,
     )
     let cur = save()
-    assert(Math.abs(cur.agents[people].speed - 2.85 * mult * (t === 10199 ? 1.05 : 1)) < 1e-6)
+    assert(Math.abs(cur.agents[people].speed - RUN * mult * (t === 10199 ? 1.05 : 1)) < 1e-6)
     assert.equal(cur.agents[0].speed, 4.1)
   }
   start(level)

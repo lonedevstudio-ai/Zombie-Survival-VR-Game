@@ -12,7 +12,7 @@ In **Options**, use **Population growth** to change household requirements and *
 
 ## Survivor safety
 
-Each survivor learns the location of bases they see nearby or visit. They try to pass unseen, then run for a known refuge or nearby cover when threatened. **Settlement → Survivors** shows their activity and known bases. Explicit work orders still tell them where to go.
+Each survivor learns the location of bases they see nearby or visit. They go the other way when they see a zombie nearby, running for a known refuge or cover. Two or more survivors standing together at or beside a base with weapons hold their ground instead. Zombies run at anyone they can see, across open ground as well as roads, and return to a shamble when they lose sight. **Settlement → Survivors** shows their activity and known bases. Explicit work orders still tell them where to go.
 
 Barricade builders, repair crews and workers installing perimeter defences are exposed even when the site has an intact wall. If a zombie approaches, they leave the job. The red bar marks saved progress. They return when the danger passes and reuse the reserved materials. Couriers keep their loads while retreating.
 

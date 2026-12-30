@@ -58,7 +58,7 @@ section(
     card(
       '06 / Watch for danger',
       'Settlement → Survivors shows current activity and known bases.',
-      'Each survivor remembers nearby bases they have seen or visited. A survivor who spots a zombie tries to go around it. If it closes in, the survivor runs towards a known refuge or breaks sight behind cover. Outdoor crews pause barricade work, repairs and defence installations. A red progress bar shows the work they will resume when safe. Couriers keep their loads unless killed.',
+      'Each survivor remembers nearby bases they have seen or visited. A survivor who spots a zombie nearby goes the other way, towards a known refuge or out of sight behind cover. Two or more armed survivors together stand their ground. Weapons are kept at bases, so survivors count as armed only at or beside a base that stocks them. Zombies run at anyone they can see and drop back to a shamble as soon as they lose sight. Outdoor crews pause barricade work, repairs and defence installations. A red progress bar shows the work they will resume when safe. Couriers keep their loads unless killed.',
     ),
     card(
       'Quest controls',

@@ -1,5 +1,5 @@
 import { initialise, evolve, populationTick } from './chronicle.mjs'
-import { behaviour } from './behaviour.mjs'
+import { behaviour, gearRank } from './behaviour.mjs'
 import { VillageSim } from './sim.mjs'
 import { nodes, edges, SURVIVORS, ZOMBIES, randomSeed } from './layout.mjs'
 import {
@@ -284,13 +284,7 @@ function work() {
       if (u > 0 && u < 1 && (x - w.x - u * dx) ** 2 + (y - w.y - u * dy) ** 2 < 3.24) return w
     }
   }
-  const nearby = s.hp.map((hp, i) => {
-    if (!hp) return null
-    const j = s.jobs[i]
-    if (j?.arrived) return s.sites[j.id]
-    const b = B.find((b) => s.sites[b.id].owned && Math.hypot(b.x - d[9 * i], b.y - d[9 * i + 1]) < 7)
-    return b ? s.sites[b.id] : null
-  })
+  const nearby = s.hp.map((_, i) => ai.armoury(i))
   for (let z = sim.people; z < sim.count; z++) {
     const a = sim.agents[z],
       x = d[z * 9],
@@ -332,17 +326,7 @@ function work() {
       if (h.safe || !s.hp[i] || r >= 24 || !sim.sight(x, y, d[9 * i], d[9 * i + 1])) continue
       const site = nearby[i],
         gear = site?.local || {}
-      const bonus = gear.EliteGear
-        ? 5
-        : gear.SpecialistGear
-          ? 4
-          : gear.AdvancedGear
-            ? 3
-            : gear.Gear
-              ? 2
-              : gear.Melee
-                ? 1
-                : 0
+      const bonus = gearRank(gear)
       const extra = site && town.buff('patrol', s.jobs[i]?.id ?? s.cache) ? 2 : 0
       if (
         ((gear.Weapons || bonus >= 3) &&

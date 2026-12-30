@@ -80,7 +80,34 @@ function atlas(geometry, base) {
   cache.set(geometry, canvas)
   return canvas
 }
-function paintMap(c, camera, board, s, crowd, fort, light) {
+// Walls and signs are already boxes, so seen from above each one is a rectangle.
+let fence, fenceVersion
+function plan({ mesh, boxes }) {
+  if (fenceVersion === mesh.userData.version) return fence
+  fenceVersion = mesh.userData.version
+  fence ||= document.createElement('canvas')
+  fence.width = W * 8
+  fence.height = H * 8
+  const c = fence.getContext('2d'),
+    { count, spot, size, tint } = boxes,
+    col = new T.Color(),
+    order = Array.from({ length: count }, (_, i) => i).sort(
+      (a, b) => spot[a * 4 + 2] + size[a * 4 + 2] - spot[b * 4 + 2] - size[b * 4 + 2],
+    )
+  c.scale(8, 8)
+  for (const i of order) {
+    const [x, y, , angle] = spot.subarray(i * 4, i * 4 + 4),
+      [w, d] = size.subarray(i * 4, i * 4 + 2)
+    c.save()
+    c.translate(x, y)
+    c.rotate(angle)
+    c.fillStyle = '#' + col.fromArray(tint, i * 3).getHexString()
+    c.fillRect(-w / 2, -d / 2, w, d)
+    c.restore()
+  }
+  return fence
+}
+function paintMap(c, camera, board, s, crowd, walls, light, marks) {
   const { width: w, height: h } = c.canvas,
     { root, town, surface, buildings } = board
   const unit = (w * camera.zoom) / (camera.right - camera.left)
@@ -88,9 +115,12 @@ function paintMap(c, camera, board, s, crowd, fort, light) {
   c.setTransform(1, 0, 0, 1, 0, 0)
   c.clearRect(0, 0, w, h)
   c.save()
+  // A menu beside the map moves the middle of the picture.
+  const offX = (camera.left + camera.right) / 2,
+    offY = (camera.top + camera.bottom) / 2
   c.translate(
-    w / 2 + (root.position.x - camera.position.x) * unit,
-    h / 2 + (camera.position.y - root.position.y) * unit,
+    w / 2 + (root.position.x - camera.position.x - offX) * unit,
+    h / 2 + (camera.position.y + offY - root.position.y) * unit,
   )
   c.rotate(-root.rotation.z)
   c.scale(scale, scale)
@@ -108,11 +138,12 @@ function paintMap(c, camera, board, s, crowd, fort, light) {
   rect('#996e44', -1, -1, W + 2, H + 2)
   rect('#ffda96', -0.55, -0.55, W + 1.1, H + 1.1)
   c.drawImage(atlas(town.geometry, surface.material.map.image), 0, 0, W, H)
-  if (fort?.visible) c.drawImage(atlas(fort.geometry), 0, 0, W, H)
+  if (walls.mesh.visible) c.drawImage(plan(walls), 0, 0, W, H)
   c.fillStyle = 'rgba(14,28,68,' + Math.max(0, (1 - light.r) * 0.74) + ')'
   c.fillRect(0, 0, W, H)
   if (light.b < 0.7 && light.r > 0.45) rect('rgba(255,138,54,.12)', 0, 0, W, H)
   const room = root.getObjectByName('Facility interior')
+  const busyAt = new Set(s?.jobs.map((j) => (j && j.op !== 'trade' ? j.id : -1)))
   for (const b of buildings) {
     const q = s?.sites[b.id]
     c.save()
@@ -124,6 +155,7 @@ function paintMap(c, camera, board, s, crowd, fort, light) {
       rect(q.wall && !q.integrity ? '#ff493a' : '#46ffe3', -b.w * 0.46, -b.h * 0.61, b.w * 0.92, 0.46)
     }
     if (q?.threat) disc('#d54134', b.w * 0.45, -b.h * 0.42, 0.71)
+    if (q && !q.owned && busyAt.has(b.id)) rect('#ffb933', -1.4, -b.h * 0.5 - 1.6, 2.8, 1.1)
     if (q?.rank) for (let i = 0; i < q.rank; i++) rect('#ffe683', -1.5 + 0.65 * i, -0.24, 0.45, 0.48)
     c.restore()
   }
@@ -186,5 +218,15 @@ function paintMap(c, camera, board, s, crowd, fort, light) {
       }
     }
   }
+  if (!room)
+    for (const p of marks?.rings(performance.now()) || []) {
+      c.globalAlpha = p.light
+      c.lineWidth = 0.6
+      c.strokeStyle = '#' + p.color.toString(16).padStart(6, '0')
+      c.beginPath()
+      c.arc(p.x, p.y, p.r, 0, Math.PI * 2)
+      c.stroke()
+    }
+  c.globalAlpha = 1
   c.restore()
 }

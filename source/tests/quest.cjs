@@ -1,0 +1,379 @@
+// The whole game inside Meta's own headset emulator: a pretend Quest 3 with
+// controllers, bare hands and the headset cameras. Every step aims at something
+// real and presses it. Needs iwer, esbuild and playwright.
+const { chromium } = require('playwright'),
+  assert = require('node:assert/strict'),
+  { execFileSync } = require('node:child_process'),
+  fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path')
+const source = path.resolve(__dirname, '..')
+// Build the same game with its insides on show, so a test can ask where things are.
+function build() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alderwick-'))
+  for (const f of fs.readdirSync(source))
+    if (/\.(mjs|css|html|txt|json)$/.test(f)) fs.copyFileSync(path.join(source, f), path.join(dir, f))
+  const modules = path.dirname(path.dirname(require.resolve('esbuild/package.json')))
+  fs.symlinkSync(modules, path.join(dir, 'node_modules'), 'dir')
+  fs.appendFileSync(
+    path.join(dir, 'main.mjs'),
+    '\nglobalThis.lab = { T, scene, root, board, grab, hands, head, renderer, prefs, surroundings, get s() { return s }, get mode() { return mode }, get id() { return id }, get tick() { return tick }, get running() { return running }, get paused() { return paused } }\n',
+  )
+  execFileSync(process.execPath, ['build.mjs', 'game.html'], { cwd: dir, stdio: 'inherit' })
+  return dir
+}
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
+async function headset(browser, dir, { hands = false, prefs, stereo = false } = {}) {
+  const context = await browser.newContext({ viewport: { width: stereo ? 640 : 360, height: 400 } }),
+    p = await context.newPage()
+  p.errors = []
+  p.on('pageerror', (e) => p.errors.push(String(e.stack || e)))
+  p.on('console', (m) => m.type() === 'error' && p.errors.push(m.text()))
+  await p.route('https://game.test/**', (r) =>
+    r.fulfill({ path: path.join(dir, 'game.html'), contentType: 'text/html' }),
+  )
+  await p.addInitScript(
+    fs.readFileSync(
+      path.join(path.dirname(require.resolve('iwer/package.json')), 'build/iwer.min.js'),
+      'utf8',
+    ),
+  )
+  await p.addInitScript(
+    ({ hands, prefs, stereo }) => {
+      const d = (window.quest = new IWER.XRDevice(IWER.metaQuest3, { stereoEnabled: stereo }))
+      d.installRuntime({ forceInstall: true })
+      d.stereoEnabled = stereo
+      d.fovy = 1.6
+      d.position.set(0, 1.5, 0)
+      if (hands) d.primaryInputMode = 'hand'
+      if (prefs && !localStorage['alderwick-prefs']) localStorage['alderwick-prefs'] = JSON.stringify(prefs)
+    },
+    { hands, prefs, stereo },
+  )
+  await p.goto('https://game.test/')
+  const kind = hands ? 'hands' : 'controllers'
+  const q = {
+    p,
+    wait,
+    look: () =>
+      p.evaluate(() => ({
+        mode: lab.mode,
+        id: lab.id,
+        tick: lab.tick,
+        running: lab.running,
+        paused: lab.paused,
+        held: lab.grab.count,
+        scale: lab.root.scale.x,
+        map: lab.root.getWorldPosition(new lab.T.Vector3()).toArray(),
+        vr: lab.renderer.xr.isPresenting,
+      })),
+    until: (fn, arg) => p.waitForFunction(fn, arg, { timeout: 15000 }),
+    // Hold a hand somewhere and point it at a place in the world.
+    aim: (side, to, from = [side === 'left' ? -0.2 : 0.2, 1.15, -0.25], pose) =>
+      p.evaluate(
+        ([kind, side, to, from, pose]) => {
+          const { T } = lab,
+            c = quest[kind][side],
+            m = new T.Matrix4().lookAt(new T.Vector3(...from), new T.Vector3(...to), new T.Vector3(0, 1, 0)),
+            r = new T.Quaternion().setFromRotationMatrix(m)
+          c.position.set(...from)
+          c.quaternion.set(r.x, r.y, r.z, r.w)
+          if (pose) c.poseId = pose
+        },
+        [kind, side, to, from, pose],
+      ),
+    async rest() {
+      for (const [side, x] of [
+        ['left', -0.35],
+        ['right', 0.35],
+      ])
+        await q.aim(side, [x, 0.1, -0.5], [x, 0.9, -0.1], hands ? 'default' : undefined)
+      await wait(150)
+    },
+    set: (side, button, v) =>
+      p.evaluate(([side, b, v]) => quest.controllers[side].updateButtonValue(b, v), [side, button, v]),
+    async tap(side, button) {
+      await q.set(side, button, 1)
+      await wait(130)
+      await q.set(side, button, 0)
+      await wait(220)
+    },
+    stick: (side, x, y) =>
+      p.evaluate(([side, x, y]) => quest.controllers[side].updateAxes('thumbstick', x, y), [side, x, y]),
+    async pull(side) {
+      if (!hands) return q.tap(side, 'trigger')
+      await p.evaluate((side) => quest.hands[side].updatePinchValue(1), side)
+      await wait(180)
+      await p.evaluate((side) => quest.hands[side].updatePinchValue(0), side)
+      await wait(260)
+    },
+    spot: (label, part = null, on = 'Alderwick hologram') =>
+      p.evaluate(
+        ([label, part, on]) => {
+          const mesh = lab.scene.getObjectByName(on),
+            { rects, width, tall, pixels, height } = mesh.userData,
+            r =
+              mesh.visible &&
+              rects.find(
+                (r) =>
+                  (typeof r.row === 'string' ? r.row === label : r.row.label.includes(label)) &&
+                  (r.part ?? null) === part,
+              )
+          if (!r) return null
+          mesh.updateWorldMatrix(true, false)
+          return mesh
+            .localToWorld(
+              new lab.T.Vector3(
+                width * ((r.x + r.w / 2) / pixels - 0.5),
+                tall * (0.5 - (r.y + r.h / 2) / height),
+                0,
+              ),
+            )
+            .toArray()
+        },
+        [label, part, on],
+      ),
+    // Press a control by its words, turning pages to find it as a player would.
+    async press(label, { part, on, side = 'right', from } = {}) {
+      for (let page = 0; page < 8; page++) {
+        const at = await q.spot(label, part, on)
+        if (at) {
+          await q.aim(side, at, from, hands ? 'default' : undefined)
+          await wait(150)
+          return q.pull(side)
+        }
+        const next = !on && (await q.spot('later'))
+        if (!next) break
+        await q.aim(side, next, from)
+        await wait(120)
+        await q.pull(side)
+      }
+      throw Error('Nothing called ' + label)
+    },
+    roof: (id) =>
+      p.evaluate((id) => {
+        const b = lab.board.buildings[id]
+        lab.root.updateWorldMatrix(true, false)
+        return lab.root
+          .localToWorld(new lab.T.Vector3((b.x - 96) * 0.003, (64 - b.y) * 0.003, b.height * 0.0016))
+          .toArray()
+      }, id),
+    onMap: (x, y) =>
+      p.evaluate(
+        ([x, y]) => (
+          lab.root.updateWorldMatrix(true, false),
+          lab.root.localToWorld(new lab.T.Vector3(x, y, 0.005)).toArray()
+        ),
+        [x, y],
+      ),
+    // Move a hand until some part of it reaches a point.
+    async reach(side, to, part = 'indexTip', steps = 3) {
+      for (let n = 0; n < steps; n++) {
+        await p.evaluate(
+          ([kind, side, to, part]) => {
+            const h = lab.hands.hands[side === 'left' ? 0 : 1],
+              at = new lab.T.Vector3()
+            if (part === 'grip') at.copy(h.tip).applyMatrix4(h.hand.root.matrixWorld)
+            else h.hand[part](at)
+            const c = quest[kind][side].position
+            c.set(c.x + to[0] - at.x, c.y + to[1] - at.y, c.z + to[2] - at.z)
+          },
+          [kind, side, to, part],
+        )
+        await wait(130)
+      }
+    },
+    nudge: (side, d) =>
+      p.evaluate(
+        ([kind, side, d]) => {
+          const c = quest[kind][side].position
+          c.set(c.x + d[0], c.y + d[1], c.z + d[2])
+        },
+        [kind, side, d],
+      ),
+    async enter() {
+      await p.click('#enter')
+      await q.until(() => lab.renderer.xr.isPresenting)
+      await wait(700)
+      await q.rest()
+    },
+    async done() {
+      assert.deepEqual(p.errors, [])
+      await context.close()
+    },
+  }
+  return q
+}
+;(async () => {
+  const dir = build(),
+    browser = await chromium.launch({
+      args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+    })
+  try {
+    // ------------------------------------------------------------- controllers
+    let q = await headset(browser, dir)
+    await q.enter()
+    await q.press('New game')
+    await q.press('Easy')
+    await q.until(() => lab.s)
+    await q.rest()
+    let now = await q.look()
+    assert(now.running && now.mode === '')
+    await q.press('toggle', { on: 'Map sign' })
+    assert((await q.look()).paused)
+    await q.press('toggle', { on: 'Map sign' })
+    await q.press('menu', { on: 'Map sign' })
+    assert.equal((await q.look()).mode, 'overview')
+    await q.press('Buildings')
+    await q.tap('right', 'b-button')
+    await q.tap('right', 'b-button')
+    assert.equal((await q.look()).mode, '')
+    // Hold the dot on a roof to open it, close it, and it stays closed.
+    await q.rest()
+    const hand = [0.12, 1.35, -0.15],
+      chapel = await q.p.evaluate(() => lab.s.cache)
+    await q.aim('right', await q.roof(chapel), hand)
+    await q.until((id) => lab.mode === 'building' && lab.id === id, chapel)
+    await q.tap('right', 'b-button')
+    await wait(1100)
+    assert.equal((await q.look()).mode, '')
+    // Give an order, and see someone set off.
+    await q.tap('right', 'trigger')
+    assert.equal((await q.look()).id, chapel)
+    await q.press('Scavenge')
+    await q.until((id) => lab.s.jobs.some((j) => j?.id === id && j.op === 'scavenge'), chapel)
+    await q.press('close')
+    console.log('Controllers: start, sign, menus, roofs and a first order')
+
+    // One hand carries the map, two resize it, and sticks do both alone.
+    await q.rest()
+    await q.reach('right', await q.onMap(0.22, -0.05), 'grip')
+    await q.set('right', 'squeeze', 1)
+    await wait(250)
+    let before = await q.look()
+    assert.equal(before.held, 1)
+    await q.nudge('right', [0.08, 0.1, 0])
+    await wait(400)
+    now = await q.look()
+    assert(Math.abs(now.map[1] - before.map[1] - 0.1) < 0.02)
+    await q.reach('left', await q.onMap(-0.22, -0.05), 'grip')
+    await q.set('left', 'squeeze', 1)
+    await wait(250)
+    await q.nudge('left', [-0.25, 0, 0])
+    await wait(500)
+    now = await q.look()
+    assert(now.held === 2 && now.scale > 1.3)
+    await q.set('left', 'squeeze', 0)
+    await q.set('right', 'squeeze', 0)
+    await q.rest()
+    await q.tap('left', 'x-button')
+    assert.equal((await q.look()).scale, 1)
+    await q.stick('right', 0, -1)
+    await wait(500)
+    await q.stick('right', 0, 0)
+    now = await q.look()
+    assert(now.scale > 1.2 && now.mode === '')
+    await q.tap('left', 'x-button')
+    console.log('Controllers: carry, resize, thumbsticks and recentre')
+
+    // The system menu stops the clock. Saves keep coming while playing.
+    await q.p.evaluate(() => quest.updateVisibilityState('visible-blurred'))
+    await wait(400)
+    const still = (await q.look()).tick
+    await wait(500)
+    assert.equal((await q.look()).tick, still)
+    await q.p.evaluate(() => quest.updateVisibilityState('visible'))
+    const saved = () => q.p.evaluate(() => JSON.parse(localStorage['alderwick-v4-1']).tick)
+    // Taking the headset off saves at once, because no more frames will come.
+    await wait(2200)
+    const earlier = await saved()
+    await q.p.evaluate(() => quest.updateVisibilityState('hidden'))
+    await q.p.waitForFunction((t) => JSON.parse(localStorage['alderwick-v4-1']).tick > t, earlier, {
+      timeout: 4000,
+    })
+    await q.p.evaluate(() => quest.updateVisibilityState('visible'))
+    await wait(300)
+    const old = await saved()
+    await q.p.waitForFunction((t) => JSON.parse(localStorage['alderwick-v4-1']).tick > t, old, {
+      timeout: 25000,
+    })
+    await q.tap('right', 'b-button')
+    await q.press('Game menu')
+    await q.press('Leave VR')
+    await q.until(() => !lab.renderer.xr.isPresenting)
+    await q.p.locator('#rows button', { hasText: 'Resume' }).click()
+    await wait(300)
+    assert((await q.look()).running, 'carries on in the page')
+    await q.enter()
+    now = await q.look()
+    assert(now.running && now.map[1] > 1, 'and back in the headset')
+    await q.done()
+    console.log('Controllers: system menu, autosave, leaving and coming back')
+
+    // -------------------------------------------------------------- bare hands
+    q = await headset(browser, dir, { hands: true, prefs: { dwell: false } })
+    await q.enter()
+    await q.press('New game')
+    await q.press('Easy')
+    await q.until(() => lab.s)
+    await q.rest()
+    const roof = await q.roof(chapel)
+    await q.aim('right', roof, [0.1, 1.45, -0.25], 'point')
+    await wait(200)
+    await q.reach('right', [roof[0], roof[1] + 0.06, roof[2] + 0.02])
+    await q.reach('right', roof)
+    now = await q.look()
+    assert(now.mode === '' && !now.held, 'pointing neither grabs nor presses')
+    await q.reach('right', [roof[0], roof[1] + 0.03, roof[2]], 'indexTip', 1)
+    await q.reach('right', [roof[0], roof[1] + 0.07, roof[2]], 'indexTip', 1)
+    await q.until((id) => lab.id === id, chapel)
+    await q.press('close')
+    await q.rest()
+    const edge = await q.onMap(0.2, -0.1)
+    await q.aim('right', edge, [0.2, 1.4, -0.2], 'default')
+    await wait(150)
+    await q.reach('right', edge, 'grasp')
+    await q.p.evaluate(() => (quest.hands.right.poseId = 'fist'))
+    await wait(300)
+    before = await q.look()
+    assert.equal(before.held, 1, 'a fist picks the map up')
+    await q.nudge('right', [0, 0.12, 0])
+    await wait(400)
+    assert(Math.abs((await q.look()).map[1] - before.map[1] - 0.12) < 0.02)
+    await q.p.evaluate(() => (quest.hands.right.poseId = 'default'))
+    await wait(250)
+    assert.equal((await q.look()).held, 0)
+    await q.rest()
+    await q.p.evaluate(() => (quest.primaryInputMode = 'controller'))
+    await wait(500)
+    assert(await q.p.evaluate(() => lab.hands.hands.every((h) => h.tracked && !h.bare)))
+    await q.done()
+    console.log('Bare hands: pinch, point, tap, fist and picking up controllers')
+
+    // --------------------------------- your own room, menus in reach, both eyes
+    q = await headset(browser, dir, { prefs: { around: 'room', near: true }, stereo: true })
+    await q.enter()
+    const room = await q.p.evaluate(() => ({
+      blend: lab.renderer.xr.getSession().environmentBlendMode,
+      moor: lab.surroundings.group.visible,
+      far: lab.scene.getObjectByName('Alderwick hologram').position.distanceTo(new lab.T.Vector3(0, 1.5, 0)),
+    }))
+    assert.equal(room.blend, 'alpha-blend')
+    assert(!room.moor && room.far < 0.6, JSON.stringify(room))
+    // Touch the button instead of pointing at it.
+    const button = await q.spot('New game')
+    await q.aim('right', button, [0.1, 1.35, -0.15])
+    await wait(150)
+    await q.reach('right', [button[0], button[1], button[2] + 0.06])
+    await q.reach('right', button)
+    await q.until(() => lab.mode === 'new')
+    await q.done()
+    console.log('Your own room, menus within reach, and both eyes')
+  } finally {
+    await browser.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})().catch((e) => {
+  console.error(e)
+  process.exit(1)
+})

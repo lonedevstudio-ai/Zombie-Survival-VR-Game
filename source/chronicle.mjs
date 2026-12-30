@@ -1,4 +1,4 @@
-import { levels, gameMinutes, names } from './economy.mjs'
+import { levels, gameMinutes, names, title } from './economy.mjs'
 import { beds, population, protectedSite, skill } from './rules.mjs'
 import { professions } from './catalog.mjs'
 
@@ -87,16 +87,16 @@ function clinicFor(s) {
 export function suitability(s, id) {
   const q = s.sites[id],
     cfg = s.settings.family
-  if (!cfg.growth || !cfg.chance) return 'New pregnancies disabled'
-  if (!residential(q)) return 'Build housing or use Barracks'
-  if (!protectedSite(q) || q.integrity < 40) return 'Repair the perimeter to 40 integrity'
-  if (!q.nursery) return 'Build a nursery'
-  if (reservedPeople(s) >= capacity(s)) return 'Need spare beds and population capacity'
+  if (!cfg.growth || !cfg.chance) return 'Having children is disabled in Family settings'
+  if (!residential(q)) return 'Needs a residential wing, or a Barracks'
+  if (!protectedSite(q) || q.integrity < 40) return 'Repair the walls to at least 40 strength'
+  if (!q.nursery) return 'Needs a nursery'
+  if (reservedPeople(s) >= capacity(s)) return 'Not enough beds or population capacity'
   const occupied = [...s.young, ...s.pregnancies].filter((p) => p.id === id).length
-  if (space(q) < 2 + cfg.comfort + occupied) return 'Need ' + (2 + cfg.comfort + occupied) + ' local beds'
-  if (!(q.local.Food >= 4 && q.local.Water >= 4)) return 'Store 4 food and 4 water here'
+  if (space(q) < 2 + cfg.comfort + occupied) return 'Needs ' + (2 + cfg.comfort + occupied) + ' beds here'
+  if (!(q.local.Food >= 4 && q.local.Water >= 4)) return 'Needs 4 food and 4 water here'
   if (clinicFor(s) < 0)
-    return 'Staff a clinic with a nurse or doctor, bed rank ' + cfg.medical + ' and medicine'
+    return 'Needs a clinic with a nurse or doctor, medicine and a rank ' + cfg.medical + ' bed'
   return ''
 }
 export const adultAge = (c, time) => Math.max(18, Math.floor((time - c.born) / (365 * 1440)))
@@ -113,7 +113,7 @@ export function populationTick(s, sim, town, note) {
     if (now + 1e-8 < p.due) continue
     s.pregnancies.splice(i, 1)
     s.young.push({ uid: s.uid++, id: p.id, parents: p.parents, born: p.due, age: 0, last: p.due, lessons: 0 })
-    note('A newborn joined household ' + (p.id + 1))
+    note('A baby has been born at ' + title(p.id, s.sites[p.id]))
   }
   for (let k = s.young.length - 1; k >= 0; k--) {
     const child = s.young[k]
@@ -123,7 +123,7 @@ export function populationTick(s, sim, town, note) {
       const role = professions[child.uid % professions.length]
       if (town.recruit(child.id, child)) {
         s.young.splice(k, 1)
-        note('A new adult joined the crew · ' + role)
+        note('A child has grown up and joined the crew as a ' + role)
       }
     }
   }
@@ -204,6 +204,13 @@ export function populationTick(s, sim, town, note) {
     q.local.Food -= 2
     q.local.Water -= 2
     s.sites[clinic].local.Medicine--
-    note(names[i] + ' and ' + names[k] + ' are expecting in ' + Math.ceil((due - now) / 60) + ' game hours')
+    note(
+      names[i] +
+        ' and ' +
+        names[k] +
+        ' are expecting a baby in ' +
+        Math.ceil((due - now) / 60) +
+        ' game hours',
+    )
   }
 }

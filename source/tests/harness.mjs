@@ -4,8 +4,9 @@ import assert from 'node:assert/strict'
 global.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {} }) }) }
 export const { buildings, trees } = buildBoard()
 global.self = global
-export let m, step, enabled
-global.postMessage = (v) => (m = v)
+export let m, last, step, enabled
+// The full state is not in every message, so keep the last one, as the page does.
+global.postMessage = (v) => (m = { ...m, save: undefined, ...(last = v) })
 global.setInterval = (fn) => {
   enabled = true
   step = fn
@@ -16,11 +17,12 @@ global.clearInterval = () => {
 }
 await import('../worker.mjs')
 export const msg = (data) => onmessage({ data })
-export const start = (save, level = 'Easy') => msg({ start: true, active: true, level, save, buildings, trees })
+export const start = (save, level = 'Easy') =>
+  msg({ start: true, active: true, level, save, buildings, trees })
 export const order = (id, op, more = {}) => msg({ command: { id, op, ...more } })
 export const read = () => {
   msg({ save: true })
-  return structuredClone(m.save)
+  return JSON.parse(m.save)
 }
 export const advance = (n) => {
   for (let i = 0; i < n; i++) step()

@@ -1,7 +1,7 @@
 import * as T from './three.mjs'
 import { W, H, U, edges, nodes, river, randomSeed } from './layout.mjs'
 
-export const textures = { ground: [1024, 704], display: [512, 256], menu: [1024, 1024] }
+export const textures = { ground: [2048, 1408], display: [512, 256], menu: [1024, 1024] }
 export function limitedTexture(canvas, name) {
   const limit = textures[name]
   if (!limit || canvas.width > limit[0] || canvas.height > limit[1])
@@ -10,7 +10,7 @@ export function limitedTexture(canvas, name) {
   tex.colorSpace = T.SRGBColorSpace
   tex.generateMipmaps = name === 'ground'
   tex.minFilter = tex.generateMipmaps ? T.LinearMipmapLinearFilter : T.LinearFilter
-  tex.anisotropy = tex.generateMipmaps ? 2 : 1
+  tex.anisotropy = tex.generateMipmaps ? 4 : 1
   return tex
 }
 // Build vertex-coloured, pre-shaded miniatures once, independent of scene lights.
@@ -375,155 +375,264 @@ export function buildBoard() {
   }
 }
 
-// A single continuous curtain around each connected cluster.
-export function defencesMesh(board, groups, s) {
-  const batch = new Batch()
-  for (const {
-    pos: [x, y],
-  } of s.drops) {
-    batch.box(x, y, 0, 3, 2.5, 2, 0xfc8c21)
-    batch.box(x, y, 2, 3, 0.65, 0.2, 0xffefac)
-    batch.box(x, y, 2, 0.65, 2.5, 0.2, 0xffefac)
-    batch.cone(x, y, 6, 1.8, -2, 4, 0xffb532)
-  }
-  for (const ids of groups) {
-    for (const i of ids)
-      for (const j of ids)
-        if (i < j) {
-          const a = board.buildings[i],
-            b = board.buildings[j],
-            dx = b.x - a.x,
-            dy = b.y - a.y,
-            len = Math.hypot(dx, dy)
-          if (len <= 14.5)
-            batch.box((a.x + b.x) / 2, (a.y + b.y) / 2, 0.025, len, 1.8, 0.08, 0xb79668, Math.atan2(dy, dx))
-        }
-    const points = []
-    for (const id of ids) {
-      const b = board.buildings[id],
-        c = Math.cos(b.angle),
-        a = Math.sin(b.angle)
-      for (const i of [-1, 1])
-        for (const j of [-1, 1]) {
-          const x = i * (b.w / 2 + 1.45),
-            y = j * (b.h / 2 + 1.45)
-          points.push([b.x + c * x - a * y, b.y + a * x + c * y, id])
-        }
-    }
-    points.sort((a, b) => a[0] - b[0] || a[1] - b[1])
-    function chain(list) {
-      const out = []
-      for (const p of list) {
-        while (out.length > 1) {
-          const a = out.at(-2),
-            b = out.at(-1)
-          if ((b[0] - a[0]) * (p[1] - a[1]) > (b[1] - a[1]) * (p[0] - a[0])) break
-          out.pop()
-        }
-        out.push(p)
+// Boxes the graphics card shapes by itself: one line of numbers for each, not
+// ten triangles. A plank is cheap enough that every wall can be put up again
+// whenever one of them changes, without a headset missing a frame.
+class Blocks {
+  constructor(name, room = 1024) {
+    const g = (this.geometry = new T.InstancedBufferGeometry()),
+      pos = [],
+      face = []
+    // Four sides then the top. Nobody ever sees the underside.
+    const at = (i) => [((i + 1) % 4 > 1) - 0.5, (i % 4 > 1) - 0.5]
+    for (let i = 0; i < 4; i++)
+      for (const [k, z] of [
+        [i, 0],
+        [i + 1, 0],
+        [i + 1, 1],
+        [i, 1],
+      ]) {
+        pos.push(...at(k), z)
+        face.push(i)
       }
-      out.pop()
-      return out
+    for (let i = 0; i < 4; i++) {
+      pos.push(...at(i), 1)
+      face.push(4)
     }
-    const hull = chain(points).concat(chain(points.reverse()))
-    hull.forEach(([x, y, id], i) => {
-      const [u, v, o] = hull[(i + 1) % hull.length],
-        angle = Math.atan2(v - y, u - x),
-        len = Math.hypot(u - x, v - y),
-        n = Math.ceil(len / 0.85)
-      const gate = ids.length > 1 || s.sites[id].mods?.Gates || s.sites[id].mods?.PoweredGates
-      for (let k = 0; k < n; k++) {
-        if (gate && len > 6 && Math.abs(k + 0.5 - n / 2) < 1.65) {
+    g.setIndex([0, 4, 8, 12, 16].flatMap((k) => [k, k + 1, k + 2, k, k + 2, k + 3]))
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+    g.setAttribute('face', new T.Float32BufferAttribute(face, 1))
+    g.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.02), 0.42)
+    const light = { value: new T.Color(1, 1, 1) }
+    const material = new T.ShaderMaterial({
+      uniforms: { light },
+      side: T.DoubleSide,
+      vertexShader: `
+attribute vec4 spot,size;
+attribute vec3 tint;
+attribute float face;
+uniform vec3 light;
+varying vec3 col;
+void main(){
+  vec2 p=position.xy*size.xy*mix(size.w,1.,position.z);
+  float c=cos(spot.w),s=sin(spot.w);
+  vec3 at=vec3(spot.xy+vec2(p.x*c-p.y*s,p.y*c+p.x*s),spot.z+position.z*size.z);
+  col=tint*light*(face>3.5?1.:.64+.24*cos(spot.w+face*1.5707963+.5));
+  gl_Position=projectionMatrix*modelViewMatrix*vec4((at.x-${W / 2}.)*${U},(${H / 2}.-at.y)*${U},at.z*${U},1.);
+}`,
+      fragmentShader: `
+varying vec3 col;
+void main(){
+  gl_FragColor=vec4(col,1.);
+  #include <colorspace_fragment>
+}`,
+    })
+    // Night and day tint this the same way as every other part of the map.
+    material.color = light.value
+    this.mesh = new T.Mesh(g, material)
+    this.mesh.name = name
+    this.tints = new Map()
+    this.grow(room)
+    this.start()
+  }
+  grow(room) {
+    const old = this.spot
+    for (const [name, n] of [
+      ['spot', 4],
+      ['size', 4],
+      ['tint', 3],
+    ]) {
+      const array = new Float32Array(room * n)
+      if (old) array.set(this[name])
+      this[name] = array
+      this.geometry.setAttribute(name, new T.InstancedBufferAttribute(array, n).setUsage(T.DynamicDrawUsage))
+    }
+    // The graphics card keeps its own copy of the old size. Let that go.
+    if (old) this.geometry.dispatchEvent({ type: 'dispose' })
+    this.room = room
+  }
+  start() {
+    this.count = 0
+  }
+  box(x, y, z, w, d, h, color, angle = 0, foot = 1) {
+    if (this.count === this.room) this.grow(this.room * 2)
+    const i = this.count++
+    this.spot.set([x, y, z, angle], i * 4)
+    this.size.set([w, d, h, foot], i * 4)
+    let tint = this.tints.get(color)
+    if (!tint) this.tints.set(color, (tint = new T.Color(color).toArray()))
+    this.tint.set(tint, i * 3)
+  }
+  finish() {
+    const { geometry } = this
+    geometry.instanceCount = this.count
+    for (const name of ['spot', 'size', 'tint']) {
+      const a = geometry.getAttribute(name)
+      a.clearUpdateRanges()
+      a.addUpdateRange(0, this.count * a.itemSize)
+      a.needsUpdate = true
+    }
+    this.mesh.visible = this.count > 0
+    this.mesh.userData.version = (this.mesh.userData.version || 0) + 1
+  }
+}
+// A single continuous curtain around each connected cluster, with the signs,
+// towers, wings and vehicles of every building, and any loads left in the road.
+export function defences(board) {
+  const batch = new Blocks('Defences')
+  function update(groups, s) {
+    batch.start()
+    if (s) raise(groups, s)
+    batch.finish()
+  }
+  function raise(groups, s) {
+    for (const {
+      pos: [x, y],
+    } of s.drops) {
+      batch.box(x, y, 0, 3, 2.5, 2, 0xfc8c21)
+      batch.box(x, y, 2, 3, 0.65, 0.2, 0xffefac)
+      batch.box(x, y, 2, 0.65, 2.5, 0.2, 0xffefac)
+      batch.box(x, y, 4, 2.55, 2.55, 2, 0xffb532, Math.PI / 4, 0)
+    }
+    for (const ids of groups) {
+      for (const i of ids)
+        for (const j of ids)
+          if (i < j) {
+            const a = board.buildings[i],
+              b = board.buildings[j],
+              dx = b.x - a.x,
+              dy = b.y - a.y,
+              len = Math.hypot(dx, dy)
+            if (len <= 14.5)
+              batch.box((a.x + b.x) / 2, (a.y + b.y) / 2, 0.025, len, 1.8, 0.08, 0xb79668, Math.atan2(dy, dx))
+          }
+      const points = []
+      for (const id of ids) {
+        const b = board.buildings[id],
+          c = Math.cos(b.angle),
+          a = Math.sin(b.angle)
+        for (const i of [-1, 1])
+          for (const j of [-1, 1]) {
+            const x = i * (b.w / 2 + 1.45),
+              y = j * (b.h / 2 + 1.45)
+            points.push([b.x + c * x - a * y, b.y + a * x + c * y, id])
+          }
+      }
+      points.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      function chain(list) {
+        const out = []
+        for (const p of list) {
+          while (out.length > 1) {
+            const a = out.at(-2),
+              b = out.at(-1)
+            if ((b[0] - a[0]) * (p[1] - a[1]) > (b[1] - a[1]) * (p[0] - a[0])) break
+            out.pop()
+          }
+          out.push(p)
+        }
+        out.pop()
+        return out
+      }
+      const hull = chain(points).concat(chain(points.reverse()))
+      hull.forEach(([x, y, id], i) => {
+        const [u, v, o] = hull[(i + 1) % hull.length],
+          angle = Math.atan2(v - y, u - x),
+          len = Math.hypot(u - x, v - y),
+          n = Math.ceil(len / 0.85)
+        const gate = ids.length > 1 || s.sites[id].mods?.Gates || s.sites[id].mods?.PoweredGates
+        for (let k = 0; k < n; k++) {
+          if (gate && len > 6 && Math.abs(k + 0.5 - n / 2) < 1.65) {
+            batch.box(
+              x + ((u - x) * (k + 0.5)) / n,
+              y + ((v - y) * (k + 0.5)) / n,
+              0,
+              0.76,
+              0.32,
+              2.15,
+              s.sites[id].mods?.PoweredGates ? 0x67cac9 : 0x745641,
+              angle,
+            )
+            continue
+          }
+          const f = (k + 0.5) / n,
+            t = s.sites[f < 0.5 ? id : o].wall,
+            h = 1.65 + t * 0.47
+          const cx = x + (u - x) * f,
+            cy = y + (v - y) * f
+          batch.box(cx, cy, 0, len / n, 0.82, 0.56, 0x78695a, angle)
           batch.box(
-            x + ((u - x) * (k + 0.5)) / n,
-            y + ((v - y) * (k + 0.5)) / n,
-            0,
-            0.76,
-            0.32,
-            2.15,
-            s.sites[id].mods?.PoweredGates ? 0x67cac9 : 0x745641,
+            cx,
+            cy,
+            0.5,
+            (len / n) * 0.93,
+            0.48,
+            h + (k % 3 === 0 ? 0.36 : 0),
+            [0, 0xa9632d, 0xb2a79a, 0x596971, 0x334356][t],
             angle,
           )
-          continue
         }
-        const f = (k + 0.5) / n,
-          t = s.sites[f < 0.5 ? id : o].wall,
-          h = 1.65 + t * 0.47
-        const cx = x + (u - x) * f,
-          cy = y + (v - y) * f
-        batch.box(cx, cy, 0, len / n, 0.82, 0.56, 0x78695a, angle)
+        batch.box((x + u) / 2, (y + v) / 2, 1.4, len, 0.64, 0.24, 0x523728, angle)
+        batch.box(x, y, 0, 1, 1, 2.6 + s.sites[id].wall * 0.5, 0x584533, angle)
+      })
+    }
+    for (const b of board.buildings) {
+      const q = s.sites[b.id]
+      if (!q.owned) continue
+      const z = b.height + 2
+      const pos = (x, y, z) => [
+        b.x + x * Math.cos(b.angle) - y * Math.sin(b.angle),
+        b.y + x * Math.sin(b.angle) + y * Math.cos(b.angle),
+        z,
+      ]
+      if (q.sector >= 0) {
+        const col = paints[q.sector]
+        batch.box(...pos(0, -b.h * 0.54, 0.2), b.w, 0.36, 0.75, col, b.angle)
+        for (let k = 0; k < q.rank; k++)
+          batch.box(...pos(-1.6 + k * 0.78, -b.h * 0.62, 0.35), 0.48, 0.5, 1.1, 0xffdf95, b.angle)
+        if (q.sector === 2) {
+          batch.box(b.x, b.y, z + 1, 0.63, 2, 0.37, col)
+          batch.box(b.x, b.y, z + 1, 2, 0.63, 0.37, col)
+        }
+        if (q.sector === 11 || (q.turbine && q.sector === 8)) {
+          batch.box(...pos(0, 0, z), 0.25, 0.25, 3, 0x758789)
+          batch.box(...pos(0, 0, z + 2), 3.5, 0.2, 0.3, col, b.angle)
+        }
+        if (q.sector === 3)
+          for (let k = -1; k <= 1; k++)
+            batch.box(...pos(k * 1.3, b.h * 0.57, 0.25), 1, 0.68, 0.65, 0x86a93c, b.angle)
+        if (q.vehicle && q.sector === 10)
+          batch.box(...pos(0, b.h * 0.63, 0.25), 2.8, 1.1, 1.2, 0x3ca697, b.angle)
+      }
+      if (q.residence || q.nursery || q.school) {
+        const shade = q.school ? 0xefa953 : q.nursery ? 0xffb3cc : 0x4fb4ad
+        batch.box(...pos(b.w * 0.52, 0, 0.3), 1.6, 2.2, 1.45, 0xe7ce92, b.angle)
+        batch.box(...pos(b.w * 0.52, 0, 1.75), 1.9, 2.4, 0.45, shade, b.angle)
+      }
+      if (q.mods?.Towers || q.mods?.Lights) {
+        batch.box(...pos(-b.w * 0.6, b.h * 0.6, 0), 0.6, 0.6, 5, 0x885e3a, b.angle)
         batch.box(
-          cx,
-          cy,
-          0.5,
-          (len / n) * 0.93,
-          0.48,
-          h + (k % 3 === 0 ? 0.36 : 0),
-          [0, 0xa9632d, 0xb2a79a, 0x596971, 0x334356][t],
-          angle,
+          ...pos(-b.w * 0.6, b.h * 0.6, 5),
+          1.8,
+          1.8,
+          1,
+          q.mods.Lights && q.powered ? 0xfff8ab : 0x4b6862,
+          b.angle,
         )
       }
-      batch.box((x + u) / 2, (y + v) / 2, 1.4, len, 0.64, 0.24, 0x523728, angle)
-      batch.box(x, y, 0, 1, 1, 2.6 + s.sites[id].wall * 0.5, 0x584533, angle)
-    })
-  }
-  for (const b of board.buildings) {
-    const q = s.sites[b.id],
-      j = s.jobs.find((j) => j?.id === b.id)
-    if (!q.owned && !j) continue
-    const z = b.height + 2
-    const pos = (x, y, z) => [
-      b.x + x * Math.cos(b.angle) - y * Math.sin(b.angle),
-      b.y + x * Math.sin(b.angle) + y * Math.cos(b.angle),
-      z,
-    ]
-    if (q.sector >= 0) {
-      const col = paints[q.sector]
-      batch.box(...pos(0, -b.h * 0.54, 0.2), b.w, 0.36, 0.75, col, b.angle)
-      for (let k = 0; k < q.rank; k++)
-        batch.box(...pos(-1.6 + k * 0.78, -b.h * 0.62, 0.35), 0.48, 0.5, 1.1, 0xffdf95, b.angle)
-      if (q.sector === 2) {
-        batch.box(b.x, b.y, z + 1, 0.63, 2, 0.37, col)
-        batch.box(b.x, b.y, z + 1, 2, 0.63, 0.37, col)
-      }
-      if (q.sector === 11 || (q.turbine && q.sector === 8)) {
-        batch.box(...pos(0, 0, z), 0.25, 0.25, 3, 0x758789)
-        batch.box(...pos(0, 0, z + 2), 3.5, 0.2, 0.3, col, b.angle)
-      }
-      if (q.sector === 3)
-        for (let k = -1; k <= 1; k++)
-          batch.box(...pos(k * 1.3, b.h * 0.57, 0.25), 1, 0.68, 0.65, 0x86a93c, b.angle)
-      if (q.vehicle && q.sector === 10)
-        batch.box(...pos(0, b.h * 0.63, 0.25), 2.8, 1.1, 1.2, 0x3ca697, b.angle)
-    }
-    if (q.residence || q.nursery || q.school) {
-      const shade = q.school ? 0xefa953 : q.nursery ? 0xffb3cc : 0x4fb4ad
-      batch.box(...pos(b.w * 0.52, 0, 0.3), 1.6, 2.2, 1.45, 0xe7ce92, b.angle)
-      batch.box(...pos(b.w * 0.52, 0, 1.75), 1.9, 2.4, 0.45, shade, b.angle)
-    }
-    if (q.mods?.Towers || q.mods?.Lights) {
-      batch.box(...pos(-b.w * 0.6, b.h * 0.6, 0), 0.6, 0.6, 5, 0x885e3a, b.angle)
+      batch.box(b.x, b.y, b.height - 1, 0.3, 0.3, 5, 0x463d31)
       batch.box(
-        ...pos(-b.w * 0.6, b.h * 0.6, 5),
-        1.8,
-        1.8,
-        1,
-        q.mods.Lights && q.powered ? 0xfff8ab : 0x4b6862,
-        b.angle,
+        b.x + 1,
+        b.y,
+        z,
+        2,
+        0.45,
+        1.7,
+        q.wall && !q.integrity ? 0xd74824 : q.sector >= 0 ? paints[q.sector] : 0x13f5ce,
       )
     }
-    batch.box(b.x, b.y, b.height - 1, 0.3, 0.3, 5, 0x463d31)
-    batch.box(
-      b.x + 1,
-      b.y,
-      z,
-      2,
-      0.45,
-      1.7,
-      q.wall && !q.integrity ? 0xd74824 : q.sector >= 0 ? paints[q.sector] : j ? 0xffb933 : 0x13f5ce,
-    )
   }
-  return batch.finish()
+  update([], null)
+  return { mesh: batch.mesh, update, boxes: batch }
 }
 
 // Keep the static town batched. Reuse the actual triangles for a lit overlay
@@ -617,10 +726,7 @@ function buildingMarkers(root, town, buildings, first) {
 
 import { facilities } from './catalog.mjs'
 import { workPoint } from './town.mjs'
-const paints = [
-  0xe6ae5e, 0xc64b31, 0xc3ffec, 0x76b942, 0x56688a, 0x9d96e6, 0x44605a, 0x9f7246, 0xffd659, 0x32b4d8,
-  0x4d778d, 0xf49275, 0x12bb99,
-]
+import { paints } from './glyphs.mjs'
 // Swap only the selected building's drawing indices. Its hit surfaces stay
 // in the collision grid and its original roof is restored on leaving the room.
 export function interiors(board) {
@@ -630,7 +736,7 @@ export function interiors(board) {
     Uint32Array.from({ length: geom.attributes.position.count }, (_, i) => i),
     1,
   )
-  const highlight = root.getObjectByName('Selected building').children[0]
+  const [highlight, outline] = root.getObjectByName('Selected building').children
   let current = -1,
     model,
     key = ''
@@ -645,7 +751,7 @@ export function interiors(board) {
   function close() {
     if (current === -1) return
     drawRange(current, false)
-    highlight.visible = true
+    highlight.visible = outline.visible = true
     root.remove(model)
     model.geometry.dispose()
     model.material.dispose()
@@ -659,7 +765,7 @@ export function interiors(board) {
     current = id
     key = next
     drawRange(id, true)
-    highlight.visible = false
+    highlight.visible = outline.visible = false
     const b = buildings[id],
       batch = new Batch(),
       col = paints[q.sector],

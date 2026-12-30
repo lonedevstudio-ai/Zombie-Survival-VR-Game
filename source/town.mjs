@@ -1,5 +1,5 @@
-import { names, sectors, resources, shortage, describe, title, daytime, rations } from './economy.mjs'
-import { professions, thresholds, studies } from './catalog.mjs'
+import { names, sectors, resources, describe, title } from './economy.mjs'
+import { professions, thresholds, slug } from './catalog.mjs'
 import {
   spec,
   needs,
@@ -22,6 +22,7 @@ import {
   population,
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
+const plain = (good) => slug(good).toLowerCase()
 const free = (j) => !j || j.op === 'standby'
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const has = (q, k, n = 1) => (q.local[k] || 0) >= n
@@ -83,7 +84,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     if (!j) return
     if (j.op === 'trade' && j.cargo) {
       j.ending = true
-      return note('Cargo in transit · finishing this delivery')
+      return note(names[i] + ' will finish this delivery first')
     }
     if (j.pickup) {
       const d = s.drops.find((x) => x.key === j.pickup)
@@ -94,7 +95,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     }
     if (j.cost) credit(sites[j.id].local, j.cost)
     release(i)
-    note(names[i] + ' recalled')
+    note(names[i] + ' has been called back')
   }
   function command(c) {
     const { op, id, good, to, who } = c,
@@ -112,17 +113,17 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     }
     if (op === 'routePriority') {
       const r = s.routes.find((r) => r.key === c.key)
-      if (r) r.priority = (r.priority % 3) + 1
+      if (r) r.priority = [1, 2, 3].includes(c.priority) ? c.priority : (r.priority % 3) + 1
       return
     }
     if (op === 'assign') {
       if (!s.crew[who] || !s.hp[who] || (!q?.owned && id !== -1)) return
-      if (!free(s.jobs[who]) || s.care[who]) return note('Finish the current job or recall this survivor.')
-      if (id !== -1 && staff(s, id).length >= seats(q)) return note('No free workspaces here')
+      if (!free(s.jobs[who]) || s.care[who]) return note(names[who] + ' is busy. Call them back first')
+      if (id !== -1 && staff(s, id).length >= seats(q)) return note('No free places at ' + title(id, q))
       s.crew[who].home = id
       if (id < 0) release(who)
       else onSite(who, id)
-      return note(names[who] + (id < 0 ? ' released to field crew' : ' moving to ' + title(id, q)))
+      return note(names[who] + (id < 0 ? ' is back with the field crew' : ' is moving to ' + title(id, q)))
     }
     if (!q) return
     if (op === 'trade') {
@@ -133,7 +134,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
         !(q.owned || q.looted || id === s.cache) ||
         s.routes.length >= 96
       )
-        return note('Check source, destination and route limit')
+        return note('A route needs two different buildings you can use')
       const r = {
         key: s.nextRoute++,
         id,
@@ -146,16 +147,20 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
         who: c.who ?? -1,
       }
       if (s.routes.some((a) => a.id === id && a.to === to && a.good === good && !a.once && !r.once))
-        return note('Route already exists. Edit its target or remove it.')
+        return note('That route already exists')
       s.routes.push(r)
-      note('Route added · ' + good)
+      note('New route for ' + plain(good))
       schedule()
       return
     }
     if (op === 'minimum' && resources.includes(good)) {
       q.min[good] = Math.max(0, Math.min(cap(q), c.target | 0))
       q.priority[good] = c.priority || 2
-      return note(good + ' reserve set to ' + q.min[good])
+      return note(
+        q.min[good]
+          ? 'Keeping at least ' + q.min[good] + ' ' + plain(good) + ' at ' + title(id, q)
+          : 'No reserve of ' + plain(good) + ' at ' + title(id, q),
+      )
     }
     if (op === 'power') {
       q.off = !q.off
@@ -176,7 +181,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       if (a) {
         if (op === 'remove') q.queue.splice(q.queue.indexOf(a), 1)
         else {
-          a.priority = (a.priority % 3) + 1
+          a.priority = [1, 2, 3].includes(c.priority) ? c.priority : (a.priority % 3) + 1
           q.queue.sort(byPriority)
         }
       }
@@ -185,23 +190,23 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     const r = spec(s, id, op),
       l = lock(s, id, op, r)
     if (l) return note(l)
-    if (q.queue.length >= 16) return note('Queue full · 16 orders')
+    if (q.queue.length >= 16) return note('The queue is full at 16 orders')
     if (
       !op.startsWith('recipe') &&
       !op.startsWith('field') &&
       (q.queue.some((x) => x.op === op) || busy(s, id)?.op === op)
     )
-      return note('Order already scheduled')
+      return note('That is already on the list')
     if (op === 'guard') {
       const i = choose(id, r)
-      if (i < 0) return note('Assign an available guard')
+      if (i < 0) return note('Nobody is free to stand guard')
       onSite(i, id, 'guard')
-      return note(names[i] + ' assigned to guard')
+      return note(names[i] + ' is on guard at ' + title(id, q))
     }
     if (op.startsWith('sector') && (q.queue.length || busy(s, id)))
-      return note('Finish or cancel current orders before conversion')
+      return note('Finish or remove the queued work first')
     if (q.queue.some((j) => j.op.startsWith('sector')) || busy(s, id)?.op.startsWith('sector'))
-      return note('Wait for conversion')
+      return note('Wait until the building has changed over')
     const production = count(r.out) > 0 && op !== 'scavenge'
     q.queue.push({
       key: s.serial++,
@@ -212,7 +217,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       amount: production ? Math.max(1, Math.min(99, c.amount | 0)) : 1,
     })
     q.queue.sort(byPriority)
-    note('Queued · ' + r.label)
+    note(r.label + ' is on the list at ' + title(id, q))
     schedule()
   }
   function startOrder(id, o, r, i) {
@@ -222,7 +227,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
     q.queue.splice(q.queue.indexOf(o), 1)
     const j = { ...r, ...o, id, link, total: 10 * (r.sec + (link ? 4 : 0)), done: 0 }
     walk(i, j)
-    note(names[i] + ' → ' + title(id, q) + ' · ' + r.label)
+    note(names[i] + ' is off to ' + title(id, q) + ': ' + r.label.toLowerCase())
   }
   function demands(id) {
     const q = sites[id],
@@ -387,12 +392,12 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       return walk(i, j, id)
     } else if (j.cargo) {
       if (count(dest.local) + reservedOutput(s, to) + j.cargo > cap(dest)) {
-        j.label = 'Storage full · free space'
+        j.label = 'Waiting for space'
         return
       }
       dest.local[good] = (dest.local[good] || 0) + j.cargo
       award(s.crew[i], 'Supply runner', 4)
-      note(names[i] + ' delivered ' + j.cargo + ' ' + good + ' to ' + title(to, dest))
+      note(names[i] + ' delivered ' + j.cargo + ' ' + plain(good) + ' to ' + title(to, dest))
       j.cargo = 0
       release(i)
       return
@@ -528,7 +533,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       born: atTime(s, sim.tick) - 18 * 365 * 1440,
       happiness: 70,
     }
-    note(names[i] + ' joined at ' + title(id, b))
+    note(names[i] + ' has joined you at ' + title(id, sites[id]))
     return true
   }
   function complete(i, j, q) {
@@ -603,7 +608,11 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
               10,
         }
     }
-    note(title(id, q) + ' · ' + (describe(j.out || {}) || j.label + ' complete'))
+    note(
+      title(id, q) +
+        ': ' +
+        (count(j.out || {}) ? describe(j.out) + ' ready' : j.label.toLowerCase() + ' finished'),
+    )
     if (j.repeat || j.target || j.amount > 1)
       q.queue.push({
         key: s.serial++,
@@ -629,7 +638,7 @@ export function settlement(s, B, sim, near, { note, release, path, road }) {
       const left = Math.max(1, j.initialThreat - Math.floor(j.done / 40))
       if (q.threat > left) {
         q.threat = left
-        note('Clearing ' + title(j.id, q) + ' · ' + left + ' remaining')
+        note('Clearing ' + title(j.id, q) + ', ' + left + ' left')
       }
     }
     if (j.op === 'standby' || j.op === 'hide' || j.op === 'guard') {

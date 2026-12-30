@@ -1,0 +1,205 @@
+// What a player needs to know right now, worked out from the saved state alone.
+// The page, the headset sign and the menus all read the same answers.
+import { names, title, daytime, legacyOffset, shortage } from './economy.mjs'
+import { busy, spec, protectedSite, operational, population, wallHP } from './rules.mjs'
+import { trades, paints, css } from './glyphs.mjs'
+import { roman } from './catalog.mjs'
+
+export const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many)
+// One meal and one drink feed three people for a minute.
+export const minutesOf = (n, people) => (people ? n / Math.ceil(people / 3) : Infinity)
+const low = (n, people) => {
+  const left = minutesOf(n, people)
+  return left < 1 ? 'bad' : left < 4 ? 'warn' : ''
+}
+export function status(s, tick) {
+  const time = daytime(tick, s.clockOffset),
+    people = population(s),
+    { Wood, Stone, Metal, Food, Rations = 0, Water } = s.stock
+  return {
+    ...time,
+    // To the nearest ten minutes, for signs that should not flicker.
+    short: time.label.replace(/\d$/, '0'),
+    people,
+    zombies: s.alive,
+    free: s.jobs.filter((j, i) => !j && !s.care[i]?.route && s.hp[i]).length,
+    claimed: s.sites.filter((q) => q.owned).length,
+    goods: [
+      { key: 'Wood', icon: 'wood', n: Wood },
+      { key: 'Stone', icon: 'stone', n: Stone },
+      { key: 'Metal', icon: 'metal', n: Metal },
+      { key: 'Food', icon: 'food', n: Food + Rations, tone: low(Food + Rations, people) },
+      { key: 'Water', icon: 'water', n: Water, tone: low(Water, people) },
+    ],
+  }
+}
+// Worst first. Each entry says what is wrong and where to go about it.
+export function warnings(s, tick) {
+  const out = [],
+    people = population(s)
+  const add = (tone, icon, text, where = {}) => out.push({ tone, icon, text, ...where })
+  if (!people) return out
+  s.sites.forEach((q, id) => {
+    if (q.owned && q.wall && !q.integrity) add('bad', 'danger', 'Walls down at ' + title(id, q), { id })
+  })
+  s.hp.forEach((hp, who) => {
+    if (!hp) return
+    const care = s.care[who]
+    if (hp <= 35) add('bad', 'heart', names[who] + ' is badly hurt', { who })
+    else if (care && !care.route) add('warn', 'heart', names[who] + ' is hurt and knows no base', { who })
+    else if (care?.treating && !care.treated) add('warn', 'medical', names[who] + ' is infected', { who })
+  })
+  const food = s.stock.Food + (s.stock.Rations || 0)
+  for (const [n, icon, name] of [
+    [food, 'food', 'food'],
+    [s.stock.Water, 'water', 'water'],
+  ]) {
+    if (!n) add('bad', icon, 'No ' + name + ' left. Work has slowed down', { page: 'total' })
+    else if (minutesOf(n, people) < 4)
+      add(
+        'warn',
+        icon,
+        'Only ' + plural(Math.max(1, Math.round(minutesOf(n, people))), 'minute') + ' of ' + name + ' left',
+        { page: 'total' },
+      )
+  }
+  s.jobs.forEach((j, i) => {
+    if (j?.op === 'trade' && j.cargo && j.arrived)
+      add('warn', 'stores', title(j.to, s.sites[j.to]) + ' is full. ' + names[i] + ' cannot unload', {
+        id: j.to,
+      })
+    else if (j?.stalled) add('warn', 'power', title(j.id, s.sites[j.id]) + ' has no power', { id: j.id })
+  })
+  const time = daytime(tick, s.clockOffset)
+  if (!time.night && time.hour >= 19) add('warn', 'moon', 'Night is close. Zombies hit twice as hard')
+  return out.sort((a, b) => (a.tone === 'bad' ? 0 : 1) - (b.tone === 'bad' ? 0 : 1))
+}
+const wanted = [
+  [0, 'a Construction Workshop', 'It cuts timber, stone and planks for everything else.'],
+  [3, 'an Agricultural Facility', 'It grows the food your survivors eat every minute.'],
+  [9, 'a Water Treatment Plant', 'It keeps everyone in clean water.'],
+  [1, 'a Forge', 'It turns scrap into metal, nails and tools.'],
+  [5, 'a Research Laboratory', 'It unlocks better buildings, walls and gear.'],
+  [2, 'a Medical Facility', 'It heals bites and wounds much faster.'],
+  [8, 'a Power Station', 'Advanced workshops need its electricity.'],
+  [6, 'a Barracks', 'It adds beds and teaches new skills.'],
+]
+// A single next step for a player who is not sure what to do.
+export function nextStep(s, near, B) {
+  if (!population(s)) return null
+  const doing = (id, op) => busy(s, id)?.op === op || s.sites[id].queue.some((o) => o.op === op)
+  const step = (id, op, text, why, page) => {
+    const r = spec(s, id, op),
+      missing = r ? shortage(s.stock, r.cost) : {}
+    const [k] = Object.entries(missing)[0] || []
+    return {
+      id,
+      op,
+      page,
+      text,
+      busy: doing(id, op),
+      why: k ? 'You are short of ' + k.toLowerCase() + '. Gather some first.' : why,
+    }
+  }
+  // Take a building, one stage at a time.
+  const secure = (id, why) => {
+    const q = s.sites[id],
+      name = title(id, q)
+    if (q.threat) return step(id, 'clear', 'Clear the zombies out of ' + name, why)
+    if (!q.looted) return step(id, 'scavenge', 'Search ' + name + ' for supplies', why)
+    return step(id, 'claim', 'Take over ' + name, why)
+  }
+  const owned = s.sites.flatMap((q, i) => (q.owned ? [i] : []))
+  if (!owned.length)
+    return secure(s.cache, 'This will be your first base, where people run when zombies come.')
+  const breach = owned.find((i) => s.sites[i].wall && !s.sites[i].integrity)
+  if (breach !== undefined)
+    return step(
+      breach,
+      'repair',
+      'Repair the walls at ' + title(breach, s.sites[breach]),
+      'Zombies can walk straight in.',
+    )
+  const walled = owned.filter((i) => protectedSite(s.sites[i])),
+    bare = owned.find((i) => !s.sites[i].wall)
+  if (!walled.length || (bare !== undefined && doing(bare, 'wall')))
+    return step(
+      bare,
+      'wall',
+      'Build a barricade at ' + title(bare, s.sites[bare]),
+      'Walls keep zombies out and give people somewhere safe.',
+    )
+  const has = (k) => owned.some((i) => s.sites[i].sector === k || doing(i, 'sector' + k))
+  const next = wanted.find(([k]) => !has(k))
+  if (next) {
+    const [k, what, why] = next,
+      blank = walled.find((i) => s.sites[i].sector < 0)
+    const building = owned.find((i) => doing(i, 'sector' + k))
+    if (blank !== undefined || building !== undefined) {
+      const id = building ?? blank
+      return step(id, 'sector' + k, 'Turn ' + title(id, s.sites[id]) + ' into ' + what, why, 'convert')
+    }
+    if (bare !== undefined)
+      return step(
+        bare,
+        'wall',
+        'Build a barricade at ' + title(bare, s.sites[bare]),
+        'Then it can become ' + what + '.',
+      )
+    let best = Infinity,
+      pick
+    for (const q of B)
+      if (!s.sites[q.id].owned)
+        for (const i of owned) {
+          const away = Math.hypot(q.x - B[i].x, q.y - B[i].y) - (near[i].includes(q.id) ? 6 : 0)
+          if (away < best) {
+            best = away
+            pick = q.id
+          }
+        }
+    if (pick !== undefined) return secure(pick, 'It can become ' + what + '. ' + why)
+  }
+  const lab = owned.find((i) => s.sites[i].sector === 5)
+  if (lab !== undefined && !s.learned.construction2)
+    return step(
+      lab,
+      'study:construction2',
+      'Study Measured plans',
+      'It lets you upgrade buildings to rank II.',
+      'research',
+    )
+  return null
+}
+// The mark, colour and one-line state of any building, claimed or not.
+export function profile(s, id) {
+  const q = s.sites[id],
+    j = busy(s, id)
+  const line = !q.owned
+    ? q.threat
+      ? plural(q.threat, 'zombie') + ' inside'
+      : q.looted
+        ? 'Empty and unclaimed'
+        : 'Not searched yet'
+    : operational(q)
+  return {
+    title: title(id, q),
+    icon: q.sector >= 0 ? trades[q.sector] : q.owned ? 'shelter' : q.threat ? 'zombie' : 'site',
+    tint: q.sector >= 0 ? css(paints[q.sector]) : q.threat ? '#ff8a70' : q.owned ? '#61edce' : '#a7b6ae',
+    line: j ? j.label : line,
+    state: line,
+    tone: q.threat || (q.wall && !q.integrity) ? 'bad' : '',
+    rank: q.sector >= 0 ? roman[q.rank] : '',
+    job: j,
+    wall: q.wall ? q.integrity / wallHP(q) : 0,
+  }
+}
+// A few words about a saved game, small enough to keep beside it.
+export function summarise({ s, tick, time }) {
+  return {
+    level: s.level,
+    when: daytime(tick, s.clockOffset ?? legacyOffset(tick)).label.replace(' · ', ', '),
+    people: population(s),
+    claimed: s.sites.filter((q) => q.owned).length,
+    time,
+  }
+}

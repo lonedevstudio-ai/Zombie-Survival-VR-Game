@@ -217,8 +217,8 @@ export const loot = (id) => ({
 export const describe = (bag) =>
   Object.entries(bag)
     .filter(([, n]) => n > 0)
-    .map(([name, n]) => n + ' ' + slug(name).toLowerCase())
-    .join(' · ')
+    .map(([name, n]) => n + ' ' + (n === 1 ? slug(name).replace(/([^s])s$/, '$1') : slug(name)).toLowerCase())
+    .join(', ')
 export const shortage = (stock, cost) =>
   Object.fromEntries(
     Object.entries(cost)

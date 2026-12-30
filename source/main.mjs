@@ -1,50 +1,69 @@
-import { neutral } from './laser.mjs'
-import { axes, unit, setupPages } from './readout.mjs'
 import * as T from './three.mjs'
 import { MapGrab, SurfaceIndex } from './surface.mjs'
-import { buildBoard } from './board.mjs'
+import { buildBoard, interiors, defences } from './board.mjs'
+import { movingMarks } from './marks.mjs'
 import { Crowd } from './crowd.mjs'
 import { controllers, pointerControls } from './controls.mjs'
+import { immersive } from './xr.mjs'
+import { habitat } from './habitat.mjs'
+import { governor } from './quality.mjs'
+import { makeRenderer } from './flat.mjs'
+import { neutral } from './laser.mjs'
+import { setupPages } from './readout.mjs'
 import { soundscape, volumes } from './sound.mjs'
+import { daytime, neighbours, forts, names } from './economy.mjs'
+import { defaults as scenarioDefaults } from './chronicle.mjs'
+import { management } from './management.mjs'
+import { screens } from './screens.mjs'
+import { pagePanel } from './panel.mjs'
+import { status, warnings, nextStep, profile, plural } from './advice.mjs'
+import { svgGlyph } from './glyphs.mjs'
+import { vault } from './saves.mjs'
 
 const $ = (id) => document.getElementById(id),
-  params = new URLSearchParams(location.search)
-let noticeTimer
-function notice(msg, sticky = false) {
-  clearTimeout(noticeTimer)
-  $('notice').hidden = false
-  $('notice').textContent = msg
-  if (!sticky) noticeTimer = setTimeout(() => ($('notice').hidden = true), 4900)
-}
+  params = new URLSearchParams(location.search),
+  write = (node, value) => {
+    if (node.textContent !== value) node.textContent = value
+  }
+for (const b of document.querySelectorAll('[data-icon]'))
+  if (b.tagName === 'BUTTON') b.prepend(svgGlyph(b.dataset.icon))
+
+// ---------------------------------------------------------------- the picture
 const view = $('view'),
   scene = new T.Scene(),
   desktop = new T.OrthographicCamera(),
-  head = new T.PerspectiveCamera(65, 1, 0.016, 12)
-import { makeRenderer } from './flat.mjs'
-const renderer = makeRenderer(params.get('map') === '2d')
+  closeup = new T.OrthographicCamera(),
+  head = new T.PerspectiveCamera(65, 1, 0.03, 160)
+const renderer = makeRenderer(params.get('map') === '2d'),
+  presenting = () => renderer.xr.isPresenting
 view.append(renderer.domElement)
-if (renderer.flat) {
-  $('enter').textContent = '2D map'
-  $('enter').title = 'Canvas mode · WebGL is unavailable or switched off'
-} else {
+if (!renderer.flat) {
   renderer.xr.enabled = true
-  renderer.xr.setReferenceSpaceType('local')
-  renderer.xr.setFramebufferScaleFactor(0.92)
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   renderer.domElement.addEventListener('webglcontextlost', () =>
-    notice('Graphics paused. If the map stays blank, reload with ?map=2d.', true),
+    notice(
+      'The picture stopped. If the map stays blank, reload with ?map=2d on the end of the address.',
+      true,
+    ),
   )
-  renderer.domElement.addEventListener('webglcontextrestored', () => notice('Graphics restored.'))
+  renderer.domElement.addEventListener('webglcontextrestored', () => notice('The picture is back.'))
 }
 scene.add(head, new T.HemisphereLight(0xf6fbff, 0x879daa, 1.9))
 const sun = new T.DirectionalLight(0xffebdc, 2.3)
 sun.position.set(-2, 4, 1)
 scene.add(sun)
-const board = buildBoard()
-scene.add(board.root)
-const grab = new MapGrab(board.root)
-const index = new SurfaceIndex(board.root, board.colliders, 0.026)
-
+const board = buildBoard(),
+  root = board.root,
+  B = board.buildings,
+  near = neighbours(B),
+  interior = interiors(board),
+  marks = movingMarks(board),
+  walls = defences(board)
+root.add(walls.mesh)
+scene.add(root)
+const grab = new MapGrab(root),
+  index = new SurfaceIndex(root, board.colliders, 0.026),
+  surroundings = habitat(scene)
 const shadow = new T.Mesh(
   new T.PlaneGeometry(0.775, 0.585),
   new T.ShaderMaterial({
@@ -57,7 +76,72 @@ const shadow = new T.Mesh(
   }),
 )
 shadow.position.set(0.006, 0, -0.027)
-board.root.add(shadow)
+root.add(shadow)
+
+// ------------------------------------------------------------------ settings
+const saves = vault(
+  () => localStorage,
+  () =>
+    notice('This browser would not store your progress. Free some space, or save a copy as a file.', true),
+)
+const watchDefaults = () => ({ side: 0, v: [0, 0, 0, 0, 0, 0] })
+const prefs = {
+  speed: 1,
+  vibration: true,
+  dwell: true,
+  near: false,
+  around: 'moor',
+  picture: 'auto',
+  watch: watchDefaults(),
+  lasers: [neutral(), neutral()],
+  ...saves.prefs(),
+}
+prefs.scenario ??= scenarioDefaults()
+prefs.audio = { ...volumes, ...prefs.audio }
+const speeds = [
+  [0.5, '½×'],
+  [1, '1×'],
+  [2, '2×'],
+  [3, '3×'],
+]
+if (!speeds.some(([n]) => n === prefs.speed)) prefs.speed = 1
+
+// --------------------------------------------------------------------- state
+let worker,
+  crowd,
+  s = null,
+  tick = 0,
+  gameTime = daytime(0),
+  slot = '',
+  mode = 'home',
+  id = -1,
+  paused = false,
+  running = false,
+  fallen = false,
+  fortKey = '',
+  saved = '',
+  pendingSave = null,
+  chosenSlot = '',
+  lesson = 'start',
+  scenario = structuredClone(prefs.scenario),
+  setup = {
+    lasers: structuredClone(prefs.lasers),
+    watch: structuredClone(prefs.watch),
+    axis: 0,
+    side: 1,
+    fine: true,
+  },
+  support = { vr: false, room: false }
+const trail = []
+
+let noticeTimer
+function notice(text, sticky = false) {
+  clearTimeout(noticeTimer)
+  $('notice').hidden = false
+  $('notice').textContent = text
+  if (!sticky) noticeTimer = setTimeout(() => ($('notice').hidden = true), 5500)
+  vr?.say(text)
+}
 function embedded(code, name) {
   const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
   try {
@@ -66,271 +150,194 @@ function embedded(code, name) {
     URL.revokeObjectURL(url)
   }
 }
-function createWorker() {
-  return typeof EMBEDDED_AGENT_CODE !== 'undefined'
+const createWorker = () =>
+  typeof EMBEDDED_AGENT_CODE !== 'undefined'
     ? embedded(EMBEDDED_AGENT_CODE, 'Alderwick AI')
     : new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module', name: 'Alderwick AI' })
-}
-function createBank() {
-  return typeof EMBEDDED_SOUND_CODE !== 'undefined'
+const createBank = () =>
+  typeof EMBEDDED_SOUND_CODE !== 'undefined'
     ? embedded(EMBEDDED_SOUND_CODE, 'Village sounds')
     : new Worker(new URL('./synth.mjs', import.meta.url), { type: 'module', name: 'Village sounds' })
-}
-import {
-  levels,
-  tech,
-  resources,
-  neighbours,
-  forts,
-  names,
-  sectors,
-  title,
-  describe,
-  shortage,
-  researchFor,
-  wallNames,
-  clock,
-  rations,
-} from './economy.mjs'
-import { defaults as scenarioDefaults, modifiers } from './chronicle.mjs'
-import { management } from './management.mjs'
-import { interiors, defencesMesh } from './board.mjs'
-import { immersive } from './xr.mjs'
-const B = board.buildings,
-  near = neighbours(B),
-  root = board.root
-const interior = interiors(board)
-const closeup = new T.OrthographicCamera(),
-  focus = new T.Vector3()
-let inspect = false
-function inspectRoom(flag) {
-  if (inspect === flag) return
-  inspect = flag
-  pointer.clear()
-  renderer.domElement.style.pointerEvents = flag ? 'none' : ''
-}
-function inspectionCamera() {
-  const b = B[id],
-    dock = $('page').dataset.dock
-  closeup.copy(desktop)
-  const w = desktop.right - desktop.left,
-    h = desktop.top - desktop.bottom,
-    extent = Math.hypot(b.w, b.h) * 0.003 * root.scale.x
-  const narrow = dock === 'top' || dock === 'bottom'
-  closeup.zoom = (narrow ? Math.min(w * 0.69, h * 0.29) : Math.min(w * 0.36, h * 0.53)) / extent
-  closeup.position.add(root.localToWorld(focus.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, 0.003)))
-  if (narrow) closeup.translateY(((dock === 'top' ? 1 : -1) * 0.205 * h) / closeup.zoom)
-  else closeup.translateX(((dock === 'left' ? -1 : 1) * 0.21 * w) / closeup.zoom)
-  closeup.updateProjectionMatrix()
-  return closeup
-}
-const mgr = management(
-  (reset = true) => {
-    if (reset) {
-      offset = 0
-      $('page').scrollTop = 0
-      vr.reset()
-    }
-    lastMenu = ''
-    renderMenu()
-  },
-  select,
-  go,
-  (command) => {
-    worker.postMessage({ command })
-  },
-)
-let worker,
-  crowd,
-  s,
-  tick = 0,
-  gameTime = daytime(0),
-  slot = '',
-  mode = 'home',
-  id = -1,
-  paused = false,
-  repeat = false,
-  axis = 0,
-  selectedSlot,
-  offset = 0,
-  fortMesh,
-  fortKey = '',
-  rows = [],
-  lastMenu = '',
-  lastSave = '',
-  storageError = false,
-  watch
-const slots = [1, 2, 3, 4, 5].map((n) => 'alderwick-v4-' + n)
-function read(k) {
-  try {
-    return JSON.parse(localStorage.getItem(k))
-  } catch {
-    return null
-  }
-}
-function write(k, v) {
-  try {
-    localStorage.setItem(k, JSON.stringify(v))
-    storageError = false
-  } catch {
-    storageError = true
-    notice('Storage unavailable. Progress is temporary.', true)
-  }
-}
-const defaults = () => ({ side: 0, v: [0, 0, 0, 0, 0, 0] })
-const prefs = {
-  speed: 1,
-  vibration: true,
-  dwell: true,
-  watch: defaults(),
-  lasers: [neutral(), neutral()],
-  ...read('alderwick-prefs'),
-}
-prefs.scenario ??= scenarioDefaults()
-prefs.audio = { ...volumes, ...prefs.audio }
 const audio = soundscape(prefs.audio, B, createBank)
 // Unlock in the trusted event itself. Polled XR gamepad presses alone may
 // not grant autoplay permission once the immersive session has started.
 for (const event of ['pointerdown', 'touchend', 'click', 'keydown'])
   document.addEventListener(event, audio.wake, { capture: true, passive: true })
-let running = false
-let scenario = structuredClone(prefs.scenario)
-watch = structuredClone(prefs.watch)
-let lasers = structuredClone(prefs.lasers),
-  side = 1,
-  fine = true,
-  adjustFrom = 'home'
-function adjustments() {
-  if (setupPages.includes(mode)) return go(adjustFrom)
-  adjustFrom = ['options', 'pause', 'home', 'overview'].includes(mode) ? mode : s ? '' : 'home'
-  go('adjust')
-}
-function showSetup() {
-  if (!setupPages.includes(mode)) return null
-  const changed = JSON.stringify([lasers, watch]) !== JSON.stringify([prefs.lasers, prefs.watch])
-  return { mode, lasers, watch, axis, side, changed, failed: storageError }
-}
+
+// ------------------------------------------------------------- starting a game
 function start(level, key, save) {
   if (!key) return go('load')
   audio.wake()
   $('notice').hidden = true
-  repeat = false
   worker = createWorker()
   slot = key
-  paused = false
-  id = -1
+  paused = fallen = false
   fortKey = ''
-  lastSave = ''
-  worker.onerror = () => notice('Unable to run the village simulation.', true)
+  saved = ''
+  worker.onerror = () =>
+    notice('The village stopped working. Reload the page to carry on from your last save.', true)
   crowd = new Crowd(root, worker, report)
+  marks.attach(crowd)
   scenario = structuredClone(save?.s.settings || prefs.scenario)
   worker.postMessage({ start: true, level, trees: board.trees, buildings: B, save, settings: scenario })
   pointer.home()
   hands.start()
   document.body.classList.remove('opening')
-  resize()
   go('')
+  resize()
+  if (presenting() && !prefs.met) {
+    prefs.met = true
+    saves.keep(prefs)
+    vr.say(
+      hands.hands.some((h) => h.bare)
+        ? 'Pinch on a roof to open it. Tap your watch for the menu'
+        : 'Pull the trigger on a roof to open it. Press B for the menu',
+      15000,
+      'hand',
+    )
+  }
 }
+function load(k) {
+  const save = saves.load(k)
+  if (!save?.s) return notice('That game could not be opened.')
+  start(save.s.level, k, save)
+}
+// The simulation has news. Positions come every tick, the rest less often.
 function report(d) {
-  s = d.s
   tick = d.tick
+  const before = s?.hp
+  if (d.s) s = d.s
+  if (!s) return
+  if (d.save) keepSave(d)
+  if (d.exiting)
+    return saves.failed
+      ? notice('Not saved, so the game is still open. Save a copy as a file first.', true)
+      : close()
   gameTime = daytime(tick, s.clockOffset)
-  if (d.save) {
-    write(slot, { ...d.save, time: Date.now() })
-    lastSave = storageError ? 'Save failed' : 'Saved on this device'
-  }
-  if (d.exiting && !storageError) return quit()
   audio.update(d, gameTime.night)
-  if (d.frame) bars(d.frame.people)
-  if (!s.hp.some(Boolean) && !paused) {
-    paused = true
-    active()
-    notice('Settlement lost. Open Menu to return to the title.', true)
-  }
-  updateIndicators(d.frame?.people)
+  if (d.frame) marks.move(d.frame.people)
+  if (!d.s) return
+  marks.update(s)
+  if (!s.hp.some(Boolean) && !fallen) {
+    fallen = paused = true
+    go('lost')
+  } else if (before) mourn(before)
+  buildWalls()
+  headUp(d)
+  draw()
+}
+// Losing someone should never pass unnoticed.
+function mourn(before) {
+  const lost = s.hp.flatMap((hp, i) => (!hp && before[i] > 0 ? [names[i]] : []))
+  if (!lost.length) return
+  notice(
+    lost.length === 1
+      ? lost[0] + ' was killed'
+      : lost.slice(0, -1).join(', ') + ' and ' + lost.at(-1) + ' were killed',
+  )
+  audio.cue('alert')
+}
+const worn = () => renderer.xr.getSession()?.visibilityState === 'visible'
+function keepSave(d) {
+  // In a headset, wait for the gap after the next picture. Once it has been
+  // taken off there is no next picture, so write straight away.
+  if (presenting() && worn() && !d.exiting) pendingSave = d
+  else storeSave(d)
+}
+function storeSave(d) {
+  pendingSave = null
+  saved = saves.save(slot, d.save, d.meta) ? 'Saved' : 'Not saved'
+}
+function buildWalls() {
   const key = JSON.stringify([
     s.drops.map((v) => v.key),
-    s.sites.map((q) => [
-      q.owned,
-      q.wall,
-      q.integrity > 0,
-      q.sector,
-      q.rank,
-      q.mods,
-      q.turbine,
-      q.vehicle,
-      q.residence,
-      q.nursery,
-      q.school,
-      q.bench.join(''),
-      q.powered,
-    ]),
-    s.jobs.map((j) => j?.id),
+    s.sites.map((q) =>
+      q.owned
+        ? [
+            q.wall,
+            q.integrity > 0,
+            q.sector,
+            q.rank,
+            q.mods,
+            q.turbine,
+            q.vehicle,
+            q.residence,
+            q.nursery,
+            q.school,
+            q.powered,
+          ]
+        : 0,
+    ),
   ])
-  if (key !== fortKey) {
-    fortKey = key
-    if (fortMesh) {
-      root.remove(fortMesh)
-      fortMesh.geometry.dispose()
-      fortMesh.material.dispose()
-    }
-    fortMesh = defencesMesh(board, forts(s.sites, near), s)
-    fortMesh.material.color.copy(light)
-    root.add(fortMesh)
-  }
-  $('info').textContent =
-    gameTime.label +
-    (gameTime.night ? ' · NIGHT ×2 DAMAGE' : ' · ' + s.level) +
-    '   ' +
-    (paused ? 'PAUSED' : s.sleeping ? 'SLEEP · ' + 30 * prefs.speed + '×' : prefs.speed + '×') +
-    '\n' +
-    s.stock.Wood +
-    ' wood   ' +
-    s.stock.Stone +
-    ' stone   ' +
-    s.stock.Metal +
-    ' metal   ' +
-    s.stock.Food +
-    ' food · ' +
-    s.stock.Water +
-    ' water'
-  $('count').textContent =
-    s.hp.filter(Boolean).length +
-    ' survivors' +
-    (s.young.length ? ' + ' + s.young.length + ' young' : '') +
-    ' · ' +
-    s.alive +
-    ' / ' +
-    s.limit +
-    ' zombies\n' +
-    s.jobs.filter((j, i) => !j && !s.care[i]?.route && s.hp[i]).length +
-    ' free · ' +
-    s.sites.filter((q) => q.owned).length +
-    ' claimed'
-  $('hint').textContent =
-    s.stock.Food || s.stock.Rations ? s.log[0] : 'Out of food · Hungry workers slow down'
-  $('ring').textContent = d.bell ? 'Bell ' + Math.ceil(d.bell / 10) + 's' : 'Ring bell'
-  renderMenu()
+  if (key === fortKey) return
+  fortKey = key
+  walls.update(forts(s.sites, near), s)
 }
+// Leave the game and go back to the title.
+function close() {
+  if (pendingSave) storeSave(pendingSave)
+  audio.reset()
+  worker.onmessage = null
+  crowd.dispose()
+  worker = crowd = s = heard = null
+  walls.update([], null)
+  title()
+}
+function title() {
+  scenario = structuredClone(prefs.scenario)
+  marks.hide()
+  tick = 0
+  gameTime = daytime(0)
+  document.body.classList.add('opening')
+  pointer.home()
+  hands.start()
+  go('home')
+  resize()
+}
+
+// ---------------------------------------------------------------- time and play
+const still = [
+  'pause',
+  'options',
+  'headset',
+  'guide',
+  'lesson',
+  'difficulty',
+  'population',
+  'sound',
+  'lost',
+  ...setupPages,
+]
 function active() {
-  const hidden = renderer.xr.isPresenting
-    ? renderer.xr.getSession()?.visibilityState !== 'visible'
-    : document.hidden
+  const hidden = presenting() ? !worn() : document.hidden
+  if (hidden && pendingSave) storeSave(pendingSave)
   if (crowd) crowd.speed = prefs.speed
-  running =
-    !!worker &&
-    !paused &&
-    !hidden &&
-    !setupPages.includes(mode) &&
-    !['pause', 'options', 'guide', 'difficulty', 'population', 'sound'].includes(mode)
+  running = !!worker && !paused && !hidden && !still.includes(mode)
   worker?.postMessage({ active: running, speed: prefs.speed })
   audio.enable(running, hidden, mode === 'sound')
-  $('toggle').textContent = paused ? 'Resume' : 'Pause'
+  const b = $('toggle')
+  if (b.dataset.now !== String(paused)) {
+    b.dataset.now = paused
+    b.replaceChildren(svgGlyph(paused ? 'play' : 'pause'), paused ? 'Resume' : 'Pause')
+  }
+  write($('pace').lastChild, speeds.find(([n]) => n === prefs.speed)[1])
 }
 function toggle() {
+  if (!worker || fallen) return
   paused = !paused
   active()
-  renderMenu()
+  headUp()
+  draw()
+}
+function setSpeed(n) {
+  prefs.speed = n
+  keepPrefs()
+}
+function keepPrefs() {
+  saves.keep(prefs)
+  active()
+  headUp()
+  draw()
 }
 function bell() {
   if (mode === 'sound') return audio.bell(true)
@@ -338,513 +345,468 @@ function bell() {
   worker.postMessage({ bell: true })
   audio.bell()
 }
-$('ring').onclick = bell
-$('toggle').onclick = toggle
-document.addEventListener('visibilitychange', active)
-function go(m) {
-  if (setupPages.includes(mode) || setupPages.includes(m)) {
-    if (m === 'watch' || m === 'laser') axis = 0
+document.addEventListener('visibilitychange', () => {
+  active()
+  // The tab may never come back, so do not wait for the next autosave.
+  if (document.hidden) worker?.postMessage({ save: true })
+})
+
+// ---------------------------------------------------------------- finding a menu
+const settled = (m) => m === 'overview' || m === 'building'
+function arrive(next, returning = false) {
+  if (setupPages.includes(mode) || setupPages.includes(next)) {
     // Live edits are a preview until explicitly saved.
-    lasers = structuredClone(prefs.lasers)
-    watch = structuredClone(prefs.watch)
+    setup.lasers = structuredClone(prefs.lasers)
+    setup.watch = structuredClone(prefs.watch)
   }
-  mgr.reset()
-  inspectRoom(false)
+  mode = next
+  if (mode !== 'building' && !still.includes(mode)) id = -1
   interior.close()
-  mode = m
-  offset = 0
-  lastMenu = ''
+  inspectRoom(false)
+  board.highlight(mode === 'building' ? id : -1)
   pointer.clear()
   vr.reset()
-  if (!['building', 'convert', 'craft', 'research'].includes(mode)) {
-    id = -1
-  }
-  board.highlight(id)
-  positionBuildingMenu()
   active()
-  renderMenu()
+  draw(returning)
+  if (mode === 'building') reveal(id)
 }
-function back() {
-  if (mode === 'home') return
-  if (mode === 'delete') return go('slot')
-  if (mode === 'slot') return go('load')
-  if ((mode === 'overview' || mode === 'building') && mgr.back()) return
-  if (mode === 'difficulty' || mode === 'population' || mode === 'sound') return go('options')
-  if (['options', 'guide'].includes(mode)) return go(worker ? 'pause' : 'home')
-  if (mode === 'watch' || mode === 'laser') return go('adjust')
-  if (mode === 'adjust') return go(adjustFrom)
-  if (!mode) return go(s ? 'overview' : 'home')
-  go(worker ? '' : 'home')
-}
-function quit() {
-  audio.reset()
-  worker.onmessage = null
-  crowd.dispose()
-  worker = crowd = s = null
-  root.remove(fortMesh)
-  fortMesh.geometry.dispose()
-  fortMesh.material.dispose()
-  fortMesh = null
-  home()
-}
-function home() {
-  scenario = structuredClone(prefs.scenario)
-  hpBars.visible = indicators.visible = false
-  tick = 0
-  gameTime = daytime(0)
-  document.body.classList.add('opening')
-  pointer.home()
-  hands.start()
-  resize()
-  go('home')
+function go(next) {
+  if (!next || next === 'home') trail.length = 0
+  else if (mode) trail.push({ mode, id, pages: mgr.pages() })
+  mgr.reset()
+  arrive(next)
 }
 function select(i) {
   if (!s) return
+  if (mode) trail.push({ mode, id, pages: mgr.pages() })
+  mgr.reset()
   id = i
-  go('building')
+  arrive('building')
 }
-const hitPoint = new T.Vector3()
-function positionBuildingMenu() {
-  const panel = $('page')
-  const b = B[id]
-  if (!b || renderer.xr.isPresenting) {
-    delete panel.dataset.dock
+// Choosing a roof on the map starts afresh, so Back closes its menu instead of
+// touring every roof looked at before it.
+function choose(i) {
+  if (mode === 'building') {
+    if (id === i) return
+    trail.length = 0
+    mode = ''
+  }
+  select(i)
+}
+function visit(a) {
+  if (a.who !== undefined || a.id === undefined) {
+    go('overview')
+    mgr.open(a.who !== undefined ? 'person' : a.page, a.who !== undefined ? { who: a.who } : {})
+  } else {
+    select(a.id)
+    if (a.page) mgr.open(a.page)
+  }
+}
+function back() {
+  if (settled(mode) && mgr.back()) return
+  const last = trail.pop()
+  if (last) {
+    id = last.id
+    mgr.reset(last.pages)
+    return arrive(last.mode, true)
+  }
+  if (!mode) return s && go('overview')
+  go(worker ? '' : 'home')
+}
+function adjustments() {
+  if (setupPages.includes(mode)) {
+    while (setupPages.includes(mode)) back()
     return
   }
-  const pos = root
-    .localToWorld(hitPoint.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, b.height * 0.0015))
-    .project(desktop)
-  panel.dataset.dock = innerWidth <= 720 ? (pos.y > 0 ? 'bottom' : 'top') : pos.x > 0 ? 'left' : 'right'
+  go('adjust')
 }
+
+// ---------------------------------------------------------------- drawing a menu
+const mgr = management({
+  refresh: (returning = false) => {
+    vr.reset()
+    draw(returning)
+  },
+  select,
+  go,
+  send: (command) => worker?.postMessage({ command }),
+})
+const game = {
+  prefs,
+  saves,
+  go,
+  start,
+  load,
+  speeds,
+  setSpeed,
+  get s() {
+    return s
+  },
+  get slot() {
+    return chosenSlot
+  },
+  get lesson() {
+    return lesson
+  },
+  get scenario() {
+    return scenario
+  },
+  get setup() {
+    return setup
+  },
+  get setupChanged() {
+    return JSON.stringify([setup.lasers, setup.watch]) !== JSON.stringify([prefs.lasers, prefs.watch])
+  },
+  get presenting() {
+    return presenting()
+  },
+  get passthrough() {
+    return support.room
+  },
+  get headset() {
+    return support.vr
+  },
+  get when() {
+    return gameTime.label.replace(' · ', ', ')
+  },
+  get night() {
+    return gameTime.night
+  },
+  get saved() {
+    return saves.failed ? 'Your progress could not be saved.' : saved ? 'Your progress is saved.' : ''
+  },
+  inspect(k) {
+    chosenSlot = k
+    go('slot')
+  },
+  erase(k) {
+    if (!saves.remove(k)) return notice('That game could not be deleted.')
+    trail.length = 0
+    mode = 'home'
+    go('load')
+  },
+  exportSave(k) {
+    const text = saves.text(k),
+      v = saves.summary(k)
+    if (!text) return
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+    a.download =
+      'alderwick ' + v.level.toLowerCase() + ' ' + v.when.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + '.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000)
+    notice('Look for the file in your downloads.')
+  },
+  importSave: () => $('file').click(),
+  learn(k) {
+    lesson = k
+    go('lesson')
+  },
+  resume() {
+    paused = false
+    go('')
+  },
+  sleep() {
+    worker.postMessage({ command: { op: 'sleep' } })
+    paused = false
+    go('')
+  },
+  save() {
+    worker.postMessage({ save: true })
+    notice('Game saved.')
+  },
+  quit: () => worker.postMessage({ exiting: true }),
+  leave: () => renderer.xr.getSession()?.end(),
+  setVolume(k, v) {
+    // Muting remembers how loud it was.
+    if (k === 'master' && !v) prefs.audio.kept = prefs.audio.master
+    prefs.audio[k] = v
+    audio.previewSound(k)
+    keepPrefs()
+  },
+  testBell() {
+    audio.bell(true)
+    draw()
+  },
+  audioStatus: audio.status,
+  prefer(k, v) {
+    prefs[k] = v
+    if (k === 'near') vr.reset(true)
+    keepPrefs()
+  },
+  setScenario(obj, k, v) {
+    obj[k] = v
+    prefs.scenario = structuredClone(scenario)
+    worker?.postMessage({ settings: scenario })
+    keepPrefs()
+  },
+  tune(change) {
+    change(setup)
+    draw()
+  },
+  resetSetup(beam) {
+    if (beam) setup.lasers[setup.side] = neutral()
+    else setup.watch = watchDefaults()
+    draw()
+  },
+  keepSetup() {
+    prefs.lasers = structuredClone(setup.lasers)
+    prefs.watch = structuredClone(setup.watch)
+    if (saves.keep(prefs)) back()
+    else draw()
+  },
+}
+const system = screens(game)
+const page = pagePanel($('page'), {
+  back: () => {
+    audio.cue('back')
+    back()
+  },
+  close: () => {
+    audio.cue('back')
+    go(worker ? '' : 'home')
+  },
+  used: () => audio.cue('press'),
+})
+function health(i) {
+  if (!s.hp[i]) return 'Lost'
+  const a = s.care[i]
+  if (!a) return 'Healthy'
+  if (!a.route) return 'Hurt, and knows no base'
+  if (!a.arrived) return 'Hurt, going home'
+  return (
+    (a.treating ? (a.treated ? 'Being treated' : 'Infected') : 'Being checked') +
+    ', ' +
+    Math.max(0, Math.ceil((a.until - tick) / 10)) +
+    's'
+  )
+}
+function draw(returning = false) {
+  if (mode && settled(mode) && !s) return
+  let screen = null
+  if (settled(mode)) screen = mgr.render({ s, id, mode, tick, near, buildings: B, health, xr: presenting() })
+  else if (mode) screen = system(mode)
+  marks.follow(screen?.who ?? -1)
+  if (screen) {
+    inspectRoom(!!screen.inside)
+    if (screen.inside) interior.show(id, s.sites[id])
+    else interior.close()
+    screen.id = [mode, id, screen.page, screen.depth, mode === 'lesson' ? lesson : ''].join('/')
+    screen.name = mode
+    screen.canBack = trail.length > 0 || !!screen.depth
+    screen.canClose = !!worker
+    screen.returning = returning
+  }
+  // Nobody can see the page from inside the headset, so leave it alone.
+  if (!presenting()) {
+    document.body.classList.toggle('panel', !!screen)
+    page.draw(screen)
+  }
+  vr.draw(
+    screen,
+    setupPages.includes(mode) ? { ...setup, mode, changed: game.setupChanged, failed: saves.failed } : null,
+  )
+}
+
+// ----------------------------------------------------------- what is on the map
+const goods = new Map()
+let heard = null,
+  posted = ''
+function headUp(d) {
+  if (!s) return
+  const now = status(s, tick),
+    alerts = warnings(s, tick).slice(0, 3),
+    step = nextStep(s, near, B),
+    bell = d?.bell || 0
+  // Something new and serious is worth a sound, once.
+  const bad = alerts.filter((a) => a.tone === 'bad').map((a) => a.text)
+  if (heard && bad.some((text) => !heard.includes(text))) audio.cue('alert')
+  heard = bad
+  vr.status({
+    now,
+    alerts,
+    step,
+    log: s.log[0],
+    paused,
+    speed: speeds.find(([n]) => n === prefs.speed)[1],
+    sleeping: s.sleeping,
+    bell,
+  })
+  if (!presenting()) strip(now, alerts, step, bell)
+}
+// The readings around the edge of the page.
+function strip(now, alerts, step, bell) {
+  const info = $('info')
+  if (info.dataset.night !== String(now.night)) {
+    info.dataset.night = now.night
+    info.className = now.night ? 'night' : ''
+    info.replaceChildren(
+      svgGlyph(now.night ? 'moon' : 'sun'),
+      document.createElement('span'),
+      document.createElement('small'),
+    )
+  }
+  write(info.children[1], now.label.replace(' · ', ', '))
+  write(
+    info.children[2],
+    paused ? 'Paused' : s.sleeping ? 'Sleeping, 30× speed' : now.night ? 'Night, double damage' : '',
+  )
+  for (const g of now.goods) {
+    let li = goods.get(g.key)
+    if (!li) {
+      li = document.createElement('li')
+      li.title = g.key
+      li.append(svgGlyph(g.icon), document.createElement('span'))
+      goods.set(g.key, li)
+      $('goods').append(li)
+    }
+    li.className = g.tone || ''
+    write(li.lastChild, String(g.n))
+    li.setAttribute('aria-label', g.n + ' ' + g.key.toLowerCase())
+  }
+  const count = $('count')
+  if (!count.firstChild) count.append(document.createElement('b'), document.createElement('span'))
+  write(
+    count.firstChild,
+    plural(now.people, 'survivor') + (s.young.length ? ' and ' + s.young.length + ' young' : ''),
+  )
+  write(count.lastChild, now.free + ' free, ' + plural(now.zombies, 'zombie'))
+  const key = JSON.stringify(alerts)
+  if (key !== posted) {
+    posted = key
+    $('alerts').replaceChildren(
+      ...alerts.map((a) => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = a.tone
+        b.append(svgGlyph(a.icon), a.text)
+        b.onclick = () => {
+          audio.cue('press')
+          if (a.id !== undefined || a.who !== undefined || a.page) visit(a)
+        }
+        return b
+      }),
+    )
+  }
+  write($('ring').lastChild, bell ? 'Bell ' + Math.ceil(bell / 10) + 's' : 'Ring bell')
+  write($('hint'), mode ? '' : step && !step.busy ? 'Next: ' + step.text : s.log[0])
+}
+
+// ------------------------------------------------------------ pointing at the map
+const hitPoint = new T.Vector3()
 function target(ray) {
   const hit = index.trace(ray.ray, hitPoint)
   if (hit?.mesh === board.town) return board.buildingAt(hit.vertex)
 }
-function hover(ray) {
-  if (ray && s && (!mode || mode === 'building') && !renderer.xr.isPresenting) board.hover(0, target(ray)?.id)
-  else board.clearHover()
+function hover(ray, e) {
+  const b = ray && s && (!mode || mode === 'building') && !presenting() ? target(ray) : null,
+    label = $('label')
+  if (!b) {
+    board.clearHover()
+    label.hidden = true
+    return
+  }
+  board.hover(0, b.id)
+  // A finger covers what it points at, so only a mouse gets the name tag.
+  label.hidden = e?.pointerType !== 'mouse'
+  if (label.hidden) return
+  const p = profile(s, b.id)
+  if (label.dataset.for !== p.title + p.line) {
+    label.dataset.for = p.title + p.line
+    const name = document.createElement('b'),
+      line = document.createElement('span')
+    name.textContent = p.title
+    line.textContent = p.line
+    label.replaceChildren(name, line)
+  }
+  const r = view.getBoundingClientRect(),
+    x = Math.min(e.clientX - r.left + 16, r.width - label.offsetWidth - 8),
+    y = Math.max(8, e.clientY - r.top - label.offsetHeight - 14)
+  label.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)'
 }
 function pick(ray) {
   if (!s) return
   const b = target(ray)
-  if (b) select(b.id)
-  else if (mode === 'building') go('')
+  if (b) {
+    audio.cue('press')
+    choose(b.id)
+  } else if (mode === 'building') go('')
 }
-function health(i) {
-  if (!s.hp[i]) return 'Deceased'
-  const a = s.care[i]
-  if (!a) return 'Clear'
-  if (!a.route) return 'Injured · no known base'
-  if (!a.arrived) return 'Returning to base'
-  return (
-    (a.treating ? (a.treated ? 'In treatment' : 'Infected') : 'Quarantine') +
-    ' · ' +
-    Math.ceil((a.until - tick) / 10) +
-    's'
-  )
-}
-function renderMenu() {
-  $('page').hidden = !mode
-  if (!mode) return
-  let h = 'Alderwick',
-    desc = '',
-    foot = '',
-    list = []
-  const add = (label, fn, sub = '', style = '') => list.push({ label, fn, sub, style })
-  const link = (l, m, sub = '', style = '') => add(l, () => go(m), sub, style)
-  let deep = false
-  const savePrefs = () => {
-    write('alderwick-prefs', prefs)
-    active()
-    renderMenu()
+
+// ----------------------------------------------- keeping the map beside the menu
+// The camera slides and zooms so the map sits in whatever space is left.
+const lens = { x: 0, y: 0, zoom: 1, to: { x: 0, y: 0, zoom: 1 }, unit: 1, w: 1, h: 1, freeW: 1, freeH: 1 }
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+let glide = null
+function frameMap(now = false) {
+  const w = view.clientWidth || 1,
+    h = view.clientHeight || 1,
+    panel = $('page')
+  let right = w,
+    bottom = h
+  if (worker && !panel.hidden) {
+    const a = panel.getBoundingClientRect(),
+      v = view.getBoundingClientRect()
+    if (a.width > v.width * 0.8) bottom = Math.max(90, a.top - v.top)
+    else right = Math.max(120, a.left - v.left)
   }
-  switch (mode) {
-    case 'home':
-      desc = 'Village survival   /   West Country'
-      link('New game', 'new', '', 'primary')
-      link('Load game', 'load')
-      link('Options', 'options')
-      break
-    case 'new':
-      h = 'New game'
-      desc = 'Choose your difficulty'
-      if (slots.every((k) => read(k))) {
-        desc = 'All five slots are full.'
-        link('Manage saves', 'load')
-      } else
-        for (const [l, v] of Object.entries(levels))
-          add(
-            l,
-            () =>
-              start(
-                l,
-                slots.find((k) => !read(k)),
-              ),
-            v.people + ' survivors   ·   ' + v.zombies + ' zombies · ' + v.speed + '× speed & damage',
-          )
-      break
-    case 'load':
-      h = 'Load game'
-      slots.forEach((k, i) => {
-        const v = read(k)
-        if (v?.s)
-          add(
-            'Slot ' + (i + 1) + '   /   ' + v.s.level,
-            () => {
-              selectedSlot = k
-              go('slot')
-            },
-            clock(v.tick) + '  ·  ' + new Date(v.time).toLocaleString('en-GB'),
-          )
-      })
-      desc = list.length ? 'Select a saved settlement.' : 'No games saved on this device.'
-      break
-    case 'slot':
-    case 'delete': {
-      const v = read(selectedSlot)
-      if (!v) return go('load')
-      h = mode === 'slot' ? 'Slot ' + (slots.indexOf(selectedSlot) + 1) : 'Delete this game?'
-      desc = v.s.level + ' · ' + clock(v.tick) + ' · ' + v.s.sites.filter((a) => a.owned).length + ' claimed'
-      if (mode === 'slot') {
-        add('Load game', () => start(v.s.level, selectedSlot, v), '', 'primary')
-        link('Delete game', 'delete', '', 'danger')
-      } else
-        add(
-          'Confirm deletion',
-          () => {
-            try {
-              localStorage.removeItem(selectedSlot)
-              go('load')
-            } catch {
-              notice('Delete failed')
-            }
-          },
-          'This cannot be undone.',
-          'danger',
-        )
-      break
-    }
-    case 'pause':
-      h = 'Game paused'
-      desc = s.level + ' · ' + clock(tick) + ' · ' + lastSave
-      add(
-        'Resume',
-        () => {
-          paused = false
-          go('')
-        },
-        '',
-        'primary',
-      )
-      link('Settlement', 'overview')
-      if (s.sleeping || gameTime.night)
-        add(
-          s.sleeping ? 'Wake now' : 'Sleep until dawn',
-          () => {
-            worker.postMessage({ command: { op: 'sleep' } })
-            paused = false
-            go('')
-          },
-          '30× simulation · combat and jobs continue',
-        )
-      link('Options', 'options')
-      add('Save game', () => {
-        worker.postMessage({ save: true })
-        lastSave = 'Saving…'
-        renderMenu()
-      })
-      add('Save & return to title', () => {
-        if (!storageError) worker.postMessage({ exiting: true })
-        else notice('Save failed. Free storage first.')
-      })
-      break
-    case 'options':
-      h = 'Options'
-      desc =
-        'At 1× speed · 10 minutes of daylight, 7 minutes of night. The zombie limit rises by 5 at dawn, up to 300.'
-      add('Game speed   ·   ' + prefs.speed + '×', () => {
-        prefs.speed = prefs.speed === 1 ? 2 : prefs.speed === 2 ? 0.5 : 1
-        savePrefs()
-      })
-      add('Grip vibration   ·   ' + (prefs.vibration ? 'On' : 'Off'), () => {
-        prefs.vibration = !prefs.vibration
-        savePrefs()
-      })
-      link('Zombie Difficulty', 'difficulty', 'Daily increases and maximums')
-      link('Population growth', 'population', 'Housing, care, reproduction and ageing')
-      link('Sound', 'sound', 'Volume controls and test bell')
-      add('VR adjustments', adjustments, 'Aim dot and wristwatch · Y in VR')
-      add(
-        'VR building dwell   ·   ' + (prefs.dwell ? '0.6 seconds' : 'Off'),
-        () => {
-          prefs.dwell = !prefs.dwell
-          savePrefs()
-        },
-        'Trigger and direct touch are always available',
-      )
-      link('How to play', 'guide')
-      break
-    case 'sound': {
-      h = 'Sound'
-      desc = 'Tap a level to change it. 100% cycles to mute.\nVoices play at full map zoom.'
-      const controls = {
-        master: 'Master volume',
-        effects: 'Bell and actions',
-        people: 'Survivor chatter',
-        zombies: 'Zombie sounds',
-        ambience: 'Village ambience',
-      }
-      for (const [k, label] of Object.entries(controls))
-        add(label + ' · ' + (prefs.audio[k] ? prefs.audio[k] + '%' : 'Muted'), () => {
-          prefs.audio[k] = (prefs.audio[k] + 25) % 125
-          audio.previewSound(k)
-          savePrefs()
-        })
-      add(
-        'Test bell',
-        () => {
-          audio.bell(true)
-          renderMenu()
-        },
-        'Preview only · no zombie lure',
-        'primary',
-      )
-      foot = !prefs.audio.effects && prefs.audio.master ? 'Bell and actions muted' : audio.status()
-      break
-    }
-    case 'population':
-    case 'difficulty': {
-      const change = (obj, k, v) => {
-        obj[k] = v
-        prefs.scenario = structuredClone(scenario)
-        worker?.postMessage({ settings: scenario })
-        savePrefs()
-      }
-      function setting(label, obj, k, options, unit = '') {
-        const v = obj[k]
-        add(label + ' · ' + (typeof v === 'boolean' ? (v ? 'On' : 'Off') : v + unit), () =>
-          change(obj, k, options[(options.indexOf(v) + 1) % options.length]),
-        )
-      }
-      if (mode === 'difficulty') {
-        const e = scenario.evolution,
-          m = modifiers(e, s?.evolution?.days || 0)
-        h = 'Zombie Difficulty'
-        desc =
-          'Day ' +
-          (m.days + 1) +
-          ' · additive bonuses at dawn\nSpeed ×' +
-          m.speed.toFixed(2) +
-          ' · HP ×' +
-          m.health.toFixed(2) +
-          ' · Damage ×' +
-          m.damage.toFixed(2)
-        setting('Evolution', e, 'enabled', [true, false])
-        for (const [k, label] of [
-          ['speed', 'Speed'],
-          ['health', 'Health'],
-          ['damage', 'Damage'],
-        ]) {
-          setting(label + ' per day', e[k], 0, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25], '%')
-          setting(label + ' cap', e[k], 1, [0, 25, 50, 75, 100, 125, 150, 175, 200], '%')
-        }
-      } else {
-        const z = scenario.family
-        h = 'Population growth'
-        desc =
-          'Adult choice only · pregnancy 24–48 game hours.\nAges at 1× · newborn 24h, child 48h, teenager 48h.'
-        setting('New pregnancies', z, 'growth', [true, false])
-        setting('Chance per eligible household', z, 'chance', [0, 10, 20, 30, 40, 50, 60, 75, 90, 100], '%')
-        setting('Maturation speed', z, 'maturation', [0.5, 1, 1.5, 2, 3], '×')
-        setting('Population limit', z, 'capacity', [5, 8, 12, 16, 20, 24, 28, 32, 36])
-        setting('Spare beds required', z, 'comfort', [1, 2, 3, 4])
-        setting('Minimum clinic bed rank', z, 'medical', [1, 2, 3, 4, 5])
-        setting('Minimum happiness', z, 'happiness', [50, 55, 60, 65, 70, 75, 80, 85, 90], '%')
-      }
-      foot = 'Tap to change. Saved to this game and as new-game defaults.'
-      break
-    }
-    case 'guide':
-      h = 'Field guide'
-      desc =
-        'Aim for a turquoise glow. Selected buildings turn gold.\nTap to scavenge or claim a building. Build a barricade to convert it.\nNearby walls join. Starter cache at Chapel 01. Begin with Construction, then Agriculture.\n\nVR   /   Point either dot at a building. Hold still to open it.\nPress trigger or touch to select. B goes back.\nLeave the stick untouched and grip near the map to lift it.\nUse two grips to resize. Press B for supplies.\n\nA   Bell     B   Menu / back\nX   Recenter     Y   VR adjustments'
-      break
-    case 'adjust':
-      h = 'VR adjustments'
-      desc = 'Choose what to adjust. The reference panel shows both hands and the watch.'
-      link('Finger laser', 'laser', 'Aim dot · fingertip position, angles and roll', 'primary')
-      link('Wristwatch', 'watch', 'Wrist, position and angles')
-      foot = 'B goes back. Y closes adjustments.'
-      break
-    case 'laser':
-    case 'watch': {
-      const beam = mode === 'laser'
-      const values = beam ? lasers[side] : watch.v
-      const step = beam ? (fine ? 1 : 5) : axis < 3 ? 2 : 5
-      h = beam ? 'Finger laser' : 'Wristwatch'
-      desc = beam ? 'Adjust the preview dot with your other hand.' : 'Preview on your wrist in VR'
-      add((beam ? 'Hand' : 'Wrist') + '   ·   ' + ((beam ? side : watch.side) ? 'Right' : 'Left'), () => {
-        if (beam) side = 1 - side
-        else watch.side = 1 - watch.side
-        renderMenu()
-      })
-      add(
-        axes[axis] + '   ' + values[axis] + unit(axis),
-        () => {
-          axis = (axis + 1) % 6
-          renderMenu()
-        },
-        'Tap to change axis',
-      )
-      if (beam)
-        add('Step   ·   ' + step + unit(axis), () => {
-          fine = !fine
-          renderMenu()
-        })
-      for (const n of [-1, 1])
-        add((n > 0 ? 'Increase +' : 'Decrease −') + step + unit(axis), () => {
-          const cap = axis < 3 ? 90 : 180
-          values[axis] = T.MathUtils.clamp(values[axis] + n * step, -cap, cap)
-          renderMenu()
-        })
-      add(beam ? 'Reset this hand' : 'Reset position', () => {
-        if (beam) lasers[side] = neutral()
-        else watch = defaults()
-        renderMenu()
-      })
-      add(
-        'Save settings',
-        () => {
-          const next = { ...prefs, watch: structuredClone(watch), lasers: structuredClone(lasers) }
-          write('alderwick-prefs', next)
-          if (storageError) {
-            renderMenu()
-            return
-          }
-          Object.assign(prefs, next)
-          go('adjust')
-        },
-        '',
-        'primary',
-      )
-      break
-    }
-    case 'overview':
-    case 'building': {
-      if (!s) return
-      const screen = mgr.render({
-        s,
-        id,
-        mode,
-        tick,
-        near,
-        health,
-        xr: renderer.xr.isPresenting,
-        toggle,
-        paused,
-      })
-      h = screen.h
-      desc = screen.desc
-      foot = screen.foot
-      list = screen.rows
-      deep = screen.deep
-      inspectRoom(screen.inside && ['benches', 'station'].includes(screen.page))
-      if (screen.inside) interior.show(id, s.sites[id])
-      else interior.close()
-      if (renderer.xr.isPresenting) {
-        const size = 6
-        if (offset >= list.length) offset = 0
-        if (list.length > size) {
-          const total = list.length
-          list = list.slice(offset, offset + size)
-          add('Next page  ·  ' + (1 + offset / size) + ' / ' + Math.ceil(total / size), () => {
-            offset = offset + size >= total ? 0 : offset + size
-            lastMenu = ''
-            renderMenu()
-          })
-        }
-      }
-      break
+  lens.freeW = right
+  lens.freeH = bottom
+  const covered = worker && (right < w || bottom < h)
+  lens.to.x = right / 2 - w / 2
+  lens.to.y = h / 2 - bottom / 2
+  lens.to.zoom = covered
+    ? T.MathUtils.clamp(Math.min(right / (0.62 / lens.unit), bottom / (0.44 / lens.unit)), 0.5, 1)
+    : 1
+  if (now || calm.matches) Object.assign(lens, lens.to)
+}
+function aimCamera(camera, zoom) {
+  const cx = (-lens.x * lens.unit) / zoom,
+    cy = (-lens.y * lens.unit) / zoom,
+    hw = (lens.w * lens.unit) / 2,
+    hh = (lens.h * lens.unit) / 2
+  camera.left = cx - hw
+  camera.right = cx + hw
+  camera.top = cy + hh
+  camera.bottom = cy - hh
+  camera.zoom = zoom
+  camera.updateProjectionMatrix()
+}
+function slide(dt) {
+  const t = Math.min(1, 1 - Math.exp(-dt * 13))
+  const moving =
+    Math.abs(lens.to.x - lens.x) + Math.abs(lens.to.y - lens.y) + 400 * Math.abs(lens.to.zoom - lens.zoom) >
+    0.3
+  if (moving) for (const k of ['x', 'y', 'zoom']) lens[k] += (lens.to[k] - lens[k]) * t
+  if (moving) aimCamera(desktop, lens.zoom)
+  if (glide) {
+    if (grab.count) glide = null
+    else {
+      root.position.lerp(glide, t)
+      if (root.position.distanceTo(glide) < 0.0005) glide = null
     }
   }
-  if (mode !== 'home')
-    add(!deep && ['building', 'overview', 'pause'].includes(mode) ? 'Close' : 'Back', back, '', 'back')
-  if (storageError) foot = 'Storage unavailable · Changes are temporary'
-  rows = list
-  const key = JSON.stringify([mode, h, desc, list, foot, showSetup()])
-  if (key === lastMenu) return
-  lastMenu = key
-  if ($('page').className !== mode) $('page').scrollTop = 0
-  $('page').className = mode
-  $('heading').textContent = h
-  $('details').textContent = desc
-  $('foot').textContent = foot
-  $('manual').hidden = mode !== 'guide'
-  const target = $('rows')
-  list.forEach(({ label, sub, style }, i) => {
-    const b = target.children[i] || target.appendChild(document.createElement('button'))
-    b.className = style
-    b.style.background = style.startsWith('hp')
-      ? 'linear-gradient(to right,#206353 ' + style.slice(2) + '%,#663535 ' + style.slice(2) + '%)'
-      : ''
-    b.onclick = () => rows[i]?.fn()
-    if (b.dataset.key !== label + sub) {
-      b.dataset.key = label + sub
-      const span = document.createElement('span')
-      span.textContent = label
-      if (sub) {
-        const small = document.createElement('small')
-        small.textContent = sub
-        span.append(small)
-      }
-      b.replaceChildren(span)
-    }
-  })
-  while (target.children.length > list.length) target.lastChild.remove()
-  vr.draw(h, desc, list, foot)
 }
-import { daytime } from './economy.mjs'
-const pointer = pointerControls(renderer.domElement, desktop, root, grab, pick, hover)
-const vr = immersive(
-  scene,
-  board,
-  () => ({
-    mode,
-    id,
-    watch,
-    setup: showSetup(),
-    lasers: prefs.lasers,
-    dwell: prefs.dwell,
-    live: !!s,
-    xr: renderer.xr.isPresenting,
-    time: gameTime.label,
-    summary: s
-      ? gameTime.night
-        ? 'NIGHT · ×2 DMG'
-        : s.jobs.filter((j, i) => !j && !s.care[i]?.route && s.hp[i]).length +
-          ' FREE · ' +
-          s.stock.Food +
-          ' FOOD'
-      : 'FIELD MAP',
-  }),
-  { choose: (i) => rows[i]?.fn(), select },
-)
-const hands = controllers(scene, head, renderer, root, grab, index, bell, {
-  map: () => !!s && !mode,
-  vibrate: () => prefs.vibration,
-  recenter: () => vr.reset(true),
-  adjust: adjustments,
-  back,
-  frame: vr.frame,
-  hidePointers: vr.hidePointers,
-})
-$('base').onclick = () => go('overview')
-$('settings').onclick = () => go('pause')
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') back()
-})
+// Bring a building into view if a menu or the edge of the screen hides it.
+function reveal(i) {
+  const b = B[i]
+  if (!b || presenting()) return
+  frameMap()
+  root.updateMatrixWorld()
+  const p = root.localToWorld(hitPoint.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, b.height * 0.0015))
+  const inView = p.clone().applyMatrix4(desktop.matrixWorldInverse),
+    k = lens.to.zoom / lens.unit,
+    x = inView.x * k,
+    y = inView.y * k
+  if (Math.abs(x) < lens.freeW / 2 - 40 && Math.abs(y) < lens.freeH / 2 - 40) return
+  glide = root.position
+    .clone()
+    .sub(p.applyMatrix4(root.parent.matrixWorld.clone().invert()))
+    .setZ(root.position.z)
+  if (calm.matches) root.position.copy(glide)
+}
 function resize() {
-  if (renderer.xr.isPresenting) return
+  if (presenting()) return
   const w = view.clientWidth || 1,
     h = view.clientHeight || 1
   renderer.setSize(w, h)
@@ -853,73 +815,219 @@ function resize() {
     : w < 720
       ? 0.56
       : 0.51
-  desktop.left = (-span * w) / h / 2
-  desktop.right = -desktop.left
-  desktop.top = span / 2
-  desktop.bottom = -desktop.top
+  Object.assign(lens, { w, h, unit: span / h })
   desktop.near = 0.01
   desktop.far = 5
   desktop.position.set(0, renderer.flat ? 0 : -0.58, 1.12)
   desktop.up.set(0, renderer.flat ? 1 : 0, renderer.flat ? 0 : 1)
   desktop.lookAt(0, 0, 0)
-  desktop.updateProjectionMatrix()
+  frameMap(true)
+  aimCamera(desktop, lens.zoom)
   desktop.updateMatrixWorld()
-  positionBuildingMenu()
   if (!worker) {
     root.position.set(w < 720 ? 0 : (0.21 * span * w) / h, w < 720 ? 0.165 : 0, 0)
     root.rotation.z = -0.32
     root.scale.setScalar(w < 720 ? 0.86 : 1.26)
   }
 }
+let inspect = false
+function inspectRoom(flag) {
+  if (inspect === flag) return
+  inspect = flag
+  pointer.clear()
+  renderer.domElement.style.pointerEvents = flag ? 'none' : ''
+}
+const focus = new T.Vector3()
+function inspectionCamera() {
+  const b = B[id]
+  closeup.copy(desktop)
+  const extent = Math.hypot(b.w, b.h) * 0.003 * root.scale.x
+  aimCamera(closeup, (0.72 * Math.min(lens.freeW, lens.freeH) * lens.unit) / extent)
+  closeup.position.add(root.localToWorld(focus.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, 0.003)))
+  closeup.updateMatrixWorld()
+  return closeup
+}
+
+// ---------------------------------------------------------------------- controls
+const pointer = pointerControls(renderer.domElement, desktop, root, grab, pick, hover, () => [
+  lens.freeW / lens.w - 1,
+  1 - lens.freeH / lens.h,
+])
+const vr = immersive(scene, board, {
+  look: () => ({
+    mode,
+    id,
+    watch: setupPages.includes(mode) ? setup.watch : prefs.watch,
+    lasers: setupPages.includes(mode) ? setup.lasers : prefs.lasers,
+    setup: setupPages.includes(mode) ? { mode, side: setup.side } : null,
+    dwell: prefs.dwell,
+    near: prefs.near,
+    live: !!s,
+    xr: presenting(),
+    vibration: prefs.vibration,
+  }),
+  describe: (i) => (s ? profile(s, i) : null),
+  cue: audio.cue,
+  back,
+  close: () => go(worker ? '' : 'home'),
+  select: choose,
+  visit,
+  menu: () => (mode ? back() : go('overview')),
+  bell,
+  toggle,
+  faster() {
+    const i = speeds.findIndex(([n]) => n === prefs.speed)
+    setSpeed(speeds[(i + 1) % speeds.length][0])
+  },
+})
+const hands = controllers(scene, head, renderer, root, grab, index, bell, {
+  map: () => !!s && !setupPages.includes(mode),
+  menu: () => !!mode,
+  vibrate: () => prefs.vibration,
+  recenter: () => vr.reset(true),
+  aim: vr.aim,
+  adjust: adjustments,
+  back() {
+    audio.cue('back')
+    back()
+  },
+  turnPage: vr.turnPage,
+  carry: vr.carry,
+  frame: vr.frame,
+  hidePointers: vr.hidePointers,
+})
+$('ring').onclick = bell
+$('toggle').onclick = toggle
+$('pace').onclick = () => {
+  const i = speeds.findIndex(([n]) => n === prefs.speed)
+  setSpeed(speeds[(i + 1) % speeds.length][0])
+}
+$('base').onclick = () => (mode === 'overview' && !trail.length ? go('') : (go(''), go('overview')))
+$('settings').onclick = () => (mode === 'pause' ? go('') : (go(''), go('pause')))
+$('file').onchange = async (e) => {
+  const file = e.target.files[0]
+  e.target.value = ''
+  if (!file) return
+  if (file.size > 4e6) return notice('That file is too big to be an Alderwick save.')
+  const { k, error } = saves.restore(await file.text())
+  if (error) return notice(error)
+  notice('Added to slot ' + (saves.keys.indexOf(k) + 1) + '.')
+  draw()
+}
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  if (e.key === 'Escape') {
+    if (mode) back()
+    else if (worker) go('pause')
+    return
+  }
+  // Space and Enter already press whatever button has the focus.
+  if (!worker || (e.key === ' ' && document.activeElement?.closest?.('button'))) return
+  const key = e.key.toLowerCase(),
+    speed = speeds[+key - 1]
+  if (key === ' ') toggle()
+  else if (key === 'b') bell()
+  else if (key === 'm') $('base').click()
+  else if (speed) setSpeed(speed[0])
+  else if (key === '+' || key === '=') $('more').click()
+  else if (key === '-') $('less').click()
+  else if (key === '0') $('home').click()
+  else return
+  e.preventDefault()
+})
 new ResizeObserver(resize).observe(view)
-$('enter').onclick = async () => {
+new ResizeObserver(() => frameMap()).observe($('page'))
+
+// ---------------------------------------------------------------------- headset
+const quality = governor({
+  level({ foveation, scale }) {
+    renderer.xr.setFoveation(foveation)
+    vr.sharpness(scale)
+  },
+})
+async function supported(kind) {
+  try {
+    return !!navigator.xr && isSecureContext && (await navigator.xr.isSessionSupported(kind))
+  } catch {
+    return false
+  }
+}
+async function checkHeadset() {
+  if (renderer.flat) {
+    $('enter').hidden = false
+    $('enter').className = 'plain'
+    $('enter').replaceChildren('2D map')
+    $('enter').title = 'Drawing without 3D graphics'
+    return
+  }
+  support = { vr: await supported('immersive-vr'), room: await supported('immersive-ar') }
+  $('enter').hidden = !support.vr && !support.room
+  draw()
+}
+async function enterHeadset() {
   if (renderer.flat)
-    return notice('2D map active. For VR, open the standard link in a WebGL-capable headset browser.')
-  if (!navigator.xr || !isSecureContext)
-    return notice('Open this page over HTTPS in Quest Browser to enter VR.')
+    return notice('This is the 2D map. For VR, open the normal link in the Meta Quest Browser.')
+  const room = support.room && (prefs.around === 'room' || !support.vr),
+    wants = { optionalFeatures: ['local-floor', 'hand-tracking'] }
   let session
   try {
-    session = await navigator.xr.requestSession('immersive-vr')
-    await renderer.xr.setSession(session)
-    if (session.supportedFrameRates?.includes(72) && session.updateTargetFrameRate) {
-      try {
-        await session.updateTargetFrameRate(72)
-      } catch {
-        console.warn('Using headset refresh rate')
-      }
+    session = await navigator.xr.requestSession(room ? 'immersive-ar' : 'immersive-vr', wants)
+    let floor = true
+    try {
+      await session.requestReferenceSpace('local-floor')
+    } catch {
+      floor = false
     }
+    renderer.xr.setReferenceSpaceType(floor ? 'local-floor' : 'local')
+    renderer.xr.setFramebufferScaleFactor(quality.begin(prefs.picture, prefs.scale))
+    surroundings.show(room ? 'room' : 'moor', floor)
+    await renderer.xr.setSession(session)
+    // A steady 72 matters more than a higher number that slips.
+    if (session.supportedFrameRates?.includes(72)) await session.updateTargetFrameRate?.(72).catch(() => {})
   } catch (e) {
     if (session) await session.end().catch(() => {})
-    notice('VR could not start. Check headset permissions and HTTPS.')
+    notice('VR did not start. Check that this site is allowed to use the headset, then try again.')
     console.warn(e)
   }
 }
+$('enter').onclick = enterHeadset
+// A copy of the game opened as a file has no handbook beside it.
+if (location.protocol === 'file:')
+  $('manual').href = 'https://lonedevstudio-ai.github.io/the-last-county/alderwick/handbook.html'
 renderer.xr.addEventListener('sessionstart', () => {
+  const session = renderer.xr.getSession()
   pointer.clear()
   hands.start()
   shadow.visible = false
-  renderer.xr.setFoveation(0.42)
-  renderer.xr.getSession().addEventListener('visibilitychange', active)
-  renderer.xr.getSession().addEventListener('selectstart', audio.wake)
-  renderer.xr.getSession().addEventListener('squeezestart', audio.wake)
-  active()
-  board.root.visible = true
-  scene.background = sky.clone()
+  session.addEventListener('visibilitychange', active)
+  for (const event of ['selectstart', 'squeezestart']) session.addEventListener(event, audio.wake)
+  // Holding the Meta button moves the origin. Bring the table back with it.
+  renderer.xr.getReferenceSpace().addEventListener?.('reset', () => {
+    hands.start()
+    vr.reset(true)
+  })
+  quality.start()
   vr.clear()
-  lastMenu = ''
-  renderMenu()
+  active()
+  draw()
+  headUp()
 })
 renderer.xr.addEventListener('sessionend', () => {
-  scene.background = null
+  const learned = quality.end()
+  if (prefs.picture === 'auto') prefs.scale = learned
+  surroundings.show('')
   shadow.visible = true
+  root.visible = true
   hands.clear()
-  pointer.home()
-  resize()
   vr.clear()
-  lastMenu = ''
-  renderMenu()
-  active()
+  if (pendingSave) storeSave(pendingSave)
+  pointer.home()
+  worker?.postMessage({ save: true })
+  resize()
+  keepPrefs()
 })
+
+// ------------------------------------------------------------------- night and day
 const lamps = new T.InstancedMesh(
   new T.BoxGeometry(0.003, 0.001, 0.003),
   new T.MeshBasicMaterial({ color: 0xffcf74 }),
@@ -963,132 +1071,64 @@ for (const b of B)
 root.add(pools)
 const day = new T.Color(0xffffff),
   night = new T.Color(0x5876ac),
-  gold = new T.Color(0xffaa63),
+  gold = new T.Color(0xffc48e),
   light = new T.Color(),
-  sky = new T.Color()
-let prev = -1
+  sky = new T.Color(),
+  noon = new T.Color(0x2f4a4a),
+  dusk = new T.Color(0x8a5f4c)
+let lit = -1
 function lighting() {
   const hour = s ? gameTime.hour : 12
-  if (hour === prev) return
-  prev = hour
+  if (hour === lit) return
+  lit = hour
   const elevation = Math.cos(((hour - 13) * Math.PI) / 12),
-    bright = T.MathUtils.smoothstep(elevation, -0.32, 0.28)
+    bright = T.MathUtils.smoothstep(elevation, -0.32, 0.28),
+    glow = Math.max(0, 1 - Math.abs(elevation + 0.12) * 3.4)
   light
     .copy(night)
     .lerp(day, bright)
-    .lerp(gold, Math.max(0, 1 - Math.abs(elevation + 0.12) * 3) * 0.8)
-  for (const m of [board.surface, board.town, fortMesh]) if (m) m.material.color.copy(light)
+    .lerp(gold, glow * 0.6)
+  for (const m of [board.surface, board.town, walls.mesh]) m.material.color.copy(light)
   lamps.visible = pools.visible = bright < 0.55
-  pools.material.uniforms.intensity.value = (0.55 - bright) * 0.52
+  pools.material.uniforms.intensity.value = Math.max(0, 0.55 - bright) * 0.52
   sky
-    .setHex(0x040d22)
-    .lerp(new T.Color(0x233c3c), bright)
-    .lerp(new T.Color(0x944d36), Math.max(0, 1 - Math.abs(elevation + 0.12) * 4) * 0.6)
+    .setHex(0x050f24)
+    .lerp(noon, bright)
+    .lerp(dusk, glow * 0.42)
+  surroundings.light(bright, glow, elevation)
   view.style.background =
-    'radial-gradient(ellipse at 55% 45%,#' +
-    sky.clone().multiplyScalar(1.7).getHexString() +
+    'radial-gradient(ellipse at 50% 44%,#' +
+    sky.clone().multiplyScalar(1.5).getHexString() +
     ',#' +
     sky.getHexString() +
-    ',#081218)'
-  if (scene.background) scene.background.copy(sky)
+    ' 55%,#0c1719)'
 }
-const hpBars = new T.InstancedMesh(
-  new T.PlaneGeometry(1, 1),
-  new T.MeshBasicMaterial({ depthTest: false, depthWrite: false, transparent: true, side: T.DoubleSide }),
-  72,
-)
-hpBars.frustumCulled = false
-hpBars.renderOrder = 85
-hpBars.visible = false
-root.add(hpBars)
-const matrix = new T.Matrix4(),
-  tint = new T.Color()
-const indicators = new T.InstancedMesh(
-  new T.BoxGeometry(1, 1, 1),
-  new T.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false }),
-  164,
-)
-indicators.frustumCulled = false
-indicators.visible = false
-indicators.renderOrder = 88
-root.add(indicators)
-let previousPeople
-function updateIndicators(frame) {
-  if (frame) previousPeople = frame
-  indicators.visible = true
-  indicators.count = 0
-  function block(x, y, z, w, h, d, color) {
-    const i = indicators.count++
-    indicators.setMatrixAt(i, matrix.makeScale(w, h, d).setPosition(x, y, z))
-    indicators.setColorAt(i, tint.setHex(color))
-  }
-  for (const [i, j] of s.jobs.entries()) {
-    if (!j) continue
-    if (j.op === 'trade' && previousPeople?.length && (j.cargo || j.vehicle)) {
-      const x = (previousPeople[i * 4] - 96) * 0.003,
-        y = (64 - previousPeople[i * 4 + 1]) * 0.003
-      if (j.vehicle) block(x, y, 0.002, 0.011, 0.006, 0.004, 0x2b7184)
-      block(x, y, 0.006, 0.004, 0.004, 0.004, j.cargo ? 0xffb22b : 0xcde9e8)
-    } else if (j.total && (j.arrived || j.evacuated)) {
-      const b = B[j.id],
-        x = (b.x - 96) * 0.003,
-        y = (64 - b.y) * 0.003,
-        z = 0.003 * (b.height + 4),
-        t = Math.max(0.02, j.done / j.total)
-      block(x, y, z, 0.021, 0.0026, 0.0001, 0x142932)
-      block(
-        x - 0.01 * (1 - t),
-        y,
-        z + 0.0002,
-        0.02 * t,
-        0.0019,
-        0.0001,
-        j.evacuated || j.stalled ? 0xff6644 : 0xffd269,
-      )
-    }
-  }
-  if (indicators.count) {
-    indicators.instanceMatrix.needsUpdate = true
-    indicators.instanceColor.needsUpdate = true
-  }
-}
-function bars(data) {
-  hpBars.count = s.hp.length * 2
-  hpBars.visible = true
-  s.hp.forEach((hp, i) => {
-    const x = (data[i * 4] - 96) * 0.003,
-      y = (64 - data[i * 4 + 1]) * 0.003,
-      z = 0.014
-    hpBars.setMatrixAt(i, matrix.makeScale(hp ? 0.014 : 0, 0.0036, 1).setPosition(x, y, z))
-    hpBars.setColorAt(i, tint.setHex(0x301e21))
-    hpBars.setMatrixAt(
-      i + s.hp.length,
-      matrix.makeScale((0.013 * hp) / 100, 0.0024, 1).setPosition(x - 0.0065 * (1 - hp / 100), y, z + 0.0001),
-    )
-    hpBars.setColorAt(
-      i + s.hp.length,
-      tint.setHex(s.care[i]?.arrived ? 0x7abcff : hp > 70 ? 0x48ffc0 : hp > 35 ? 0xffad3b : 0xff5043),
-    )
-  })
-  hpBars.instanceMatrix.needsUpdate = true
-  hpBars.instanceColor.needsUpdate = true
-}
-home()
+
+// ------------------------------------------------------------------------ go
+title()
+checkHeadset()
 let last = 0
 renderer.setAnimationLoop((now, frame) => {
-  const xr = !!frame && renderer.xr.isPresenting
-  if (xr) hands.xr(frame, now, (now - last) / 1000)
+  const xr = !!frame && presenting(),
+    dt = Math.min(0.25, (now - last) / 1000)
+  if (xr) {
+    quality.sample(now - last)
+    hands.xr(frame, now, dt)
+    surroundings.follow(head)
+  } else slide(dt)
+  last = now
   audio.setFullZoom(grab.fullyZoomed)
   root.visible = !(xr && setupPages.includes(mode))
-  last = now
   lighting()
-  crowd?.draw(performance.now())
+  const clock = performance.now()
+  crowd?.draw(clock)
   const detailed = inspect && !xr
-  hpBars.visible = !!s && !detailed
-  indicators.visible = !!s && !detailed
-  if (fortMesh) fortMesh.visible = !detailed
+  marks.draw(clock, !!s && !detailed)
+  walls.mesh.visible = !detailed && walls.boxes.count > 0
   const camera = xr ? head : detailed ? inspectionCamera() : desktop
-  if (renderer.flat) renderer.draw(camera, board, s, crowd, fortMesh, light)
+  if (renderer.flat) renderer.draw(camera, board, s, crowd, walls, light, marks)
   else renderer.render(scene, camera)
   audio.orient(root, camera, xr, now)
+  // Writing a save takes a few milliseconds, so it goes after the picture.
+  if (pendingSave) storeSave(pendingSave)
 })

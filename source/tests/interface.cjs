@@ -1,32 +1,115 @@
+// The real page in a real browser: a phone, a computer, the keyboard, saved
+// games, and the plain 2D map for browsers without 3D graphics.
 const { chromium } = require('playwright'),
   assert = require('node:assert/strict'),
+  fs = require('node:fs'),
   path = require('node:path')
+const base = path.resolve(__dirname, '../..'),
+  game = process.env.GAME_FILE || path.join(base, 'index.html'),
+  book = process.env.GAME_FILE
+    ? path.join(path.dirname(game), 'handbook.html')
+    : path.join(base, 'handbook.html')
+async function open(browser, options, before) {
+  const context = await browser.newContext(options),
+    p = await context.newPage()
+  p.errors = []
+  p.on('pageerror', (e) => p.errors.push(String(e.stack || e)))
+  p.on('console', (m) => m.type() === 'error' && p.errors.push(m.text()))
+  await p.route('http://game.test/**', (r) =>
+    r.fulfill({ path: r.request().url().includes('handbook') ? book : game, contentType: 'text/html' }),
+  )
+  await p.addInitScript(() => {
+    const Old = window.Worker
+    window.Worker = class extends Old {
+      constructor(...a) {
+        super(...a)
+        this.addEventListener('message', ({ data: d }) => {
+          if (d.tick !== undefined) window.tick = d.tick
+          if (d.s) window.state = d.s
+        })
+      }
+    }
+  })
+  if (before) await p.addInitScript(before)
+  await p.goto('http://game.test/')
+  // Everything below uses the words a player sees.
+  const rows = p.locator('#rows .row')
+  Object.assign(p, {
+    press: (t) => p.locator('#rows button').filter({ hasText: t }).first().click({ timeout: 15000 }),
+    row: (t) => rows.filter({ hasText: t }).first(),
+    raise: (t) => rows.filter({ hasText: t }).first().locator('.dial button').last().click(),
+    lower: (t) => rows.filter({ hasText: t }).first().locator('.dial button').first().click(),
+    choose: (t, o) => rows.filter({ hasText: t }).first().locator('.choices button', { hasText: o }).click(),
+    back: () => p.click('#back'),
+    title: () => p.textContent('#heading'),
+    text: () => p.locator('#page').innerText(),
+    slot: (n = 1) => p.evaluate((n) => JSON.parse(localStorage.getItem('alderwick-v4-' + n)), n),
+    edit: (fn, n = 1) =>
+      p.evaluate(
+        ([code, n]) => {
+          const k = 'alderwick-v4-' + n,
+            v = JSON.parse(localStorage[k])
+          new Function('v', code)(v)
+          v.time++
+          localStorage[k] = JSON.stringify(v)
+        },
+        [fn, n],
+      ),
+    started: () => p.waitForFunction(() => window.state),
+    quit: async () => {
+      if ((await p.locator('#page').isHidden()) || (await p.title()) !== 'Paused') {
+        if (await p.locator('#page').isVisible()) await p.click('#close')
+        await p.click('#settings')
+      }
+      await p.press('Save and quit')
+      await p.waitForSelector('#page.home')
+      await p.evaluate(() => (window.state = undefined))
+    },
+  })
+  return p
+}
+// Nothing may be cut off, covered or too small to press.
+async function tidy(p, name) {
+  const found = await p.evaluate(() => {
+    const out = [],
+      seen = (e) => e.offsetParent && getComputedStyle(e).visibility !== 'hidden'
+    if (document.body.scrollWidth > innerWidth) out.push('page wider than the screen')
+    const panel = document.querySelector('#page'),
+      scroll = document.querySelector('#scroll').getBoundingClientRect()
+    for (const b of document.querySelectorAll('button')) {
+      if (!seen(b) || b.disabled) continue
+      const r = b.getBoundingClientRect(),
+        name = (b.textContent || b.getAttribute('aria-label')).slice(0, 30)
+      if (r.height < 38 || r.width < 38)
+        out.push(name + ' is ' + Math.round(r.width) + ' by ' + Math.round(r.height))
+      if (!name.trim()) out.push('a button has no name')
+      if (r.left < -1 || r.right > innerWidth + 1) out.push(name + ' runs off the side')
+      const x = r.left + r.width / 2,
+        y = r.top + r.height / 2
+      if (panel.contains(b) && b.closest('#scroll') && (y < scroll.top || y > scroll.bottom)) continue
+      if (y < 0 || y > innerHeight) {
+        out.push(name + ' is off the screen')
+        continue
+      }
+      const top = document.elementFromPoint(x, y)
+      if (!b.contains(top)) out.push(name + ' is covered by ' + (top?.id || top?.className || top?.tagName))
+    }
+    for (const e of document.querySelectorAll('#rows .words b, #heading'))
+      if (seen(e) && e.scrollWidth > e.clientWidth + 2) out.push('"' + e.textContent + '" is cut off')
+    return out
+  })
+  assert.deepEqual(found, [], name)
+}
 ;(async () => {
-  const base = path.resolve(__dirname, '../..')
-  let launchOptions = {}
+  let launch = {}
   if (process.env.TEST_CHROMIUM === 'server') {
     const chrome = require('@sparticuz/chromium')
-    launchOptions = { executablePath: await chrome.executablePath(), args: chrome.args }
+    launch = { executablePath: await chrome.executablePath(), args: chrome.args }
   }
-  const browser = await chromium.launch(launchOptions)
+  const browser = await chromium.launch(launch)
   try {
-    const p = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
-    const errors = []
-    p.on('pageerror', (e) => {
-      errors.push(e)
-      console.error(e)
-    })
-    p.on('console', (m) => {
-      if (m.type() === 'error') errors.push(m.text())
-    })
-    await p.route('http://game.test/**', (r) =>
-      r.fulfill({
-        path: r.request().url().includes('handbook')
-          ? path.join(base, 'handbook.html')
-          : process.env.GAME_FILE || path.join(base, 'index.html'),
-        contentType: 'text/html',
-      }),
-    )
+    const phone = { viewport: { width: 390, height: 844 }, hasTouch: true }
+    let p = await open(browser, phone)
     await p.goto('http://game.test/handbook.html')
     assert.equal(await p.locator('section[id^="facility-"]').count(), 13)
     assert.equal(await p.locator('#stores article').count(), 66)
@@ -37,137 +120,286 @@ const { chromium } = require('playwright'),
     await p.selectOption('select', 'facility-2')
     assert(await p.locator('#facility-2 h2').isVisible())
     assert(await p.evaluate(() => document.body.scrollWidth <= innerWidth))
-    console.log('Mobile handbook navigation, resource, facility and research directories OK')
-    await p.addInitScript(() => {
-      const Old = window.Worker
-      window.Worker = class extends Old {
-        constructor(...a) {
-          super(...a)
-          window.game = this
-          this.addEventListener('message', ({ data: d }) => {
-            if (d.s) {
-              window.state = d.s
-              window.tick = d.tick
-            }
-          })
-        }
-      }
-    })
+    console.log('Handbook on a phone')
+
+    // ------------------------------------------------------- settings on a phone
     await p.goto('http://game.test/')
-    const click = async (t) =>
-      p.locator('#rows button').filter({ hasText: t }).first().tap({ timeout: 19000 })
-    const back = async () => click('Back')
-    const page = async () => p.locator('#page').innerText()
-    const ss = async (name) => {
-      assert(await p.evaluate(() => document.body.scrollWidth <= innerWidth), name)
-    }
-    const slot = () => p.evaluate(() => JSON.parse(localStorage.getItem('alderwick-v4-1')))
-    await click('Options')
-    await click('Zombie Difficulty')
-    await click('Speed per day')
-    await click('Health cap')
-    await click('Damage per day')
-    await ss('difficulty')
-    await back()
-    await click('Population growth')
-    await click('Minimum happiness')
-    await click('Maturation speed')
-    await ss('population')
-    await back()
-    await back()
-    await click('New game')
-    await click('Easy')
-    await p.waitForFunction(() => window.state)
-    await p.tap('#settings')
-    await click('Options')
-    await click('Zombie Difficulty')
-    assert((await page()).includes('6%'))
-    assert((await page()).includes('125%'))
-    const a = await p.evaluate(() => window.tick)
+    await tidy(p, 'title')
+    assert.equal(await p.locator('#rows button', { hasText: 'Continue' }).count(), 0)
+    await p.press('Options')
+    await tidy(p, 'options')
+    await p.press('Zombie strength')
+    await p.raise('Speed each day')
+    await p.raise('Health at most')
+    await p.raise('Damage each day')
+    await p.lower('Damage each day')
+    await tidy(p, 'zombie strength')
+    await p.back()
+    await p.press('Families')
+    await p.raise('Happiness needed')
+    await p.raise('Growing up')
+    await tidy(p, 'families')
+    await p.back()
+    await p.back()
+    await p.press('New game')
+    await tidy(p, 'new game')
+    await p.press('Easy')
+    await p.started()
+    await tidy(p, 'playing')
+    await p.click('#settings')
+    await p.press('Options')
+    await p.press('Zombie strength')
+    assert.match(await p.text(), /\+6%/)
+    assert.match(await p.text(), /\+125%/)
+    const stopped = await p.evaluate(() => window.tick)
     await p.waitForTimeout(500)
-    assert.equal(await p.evaluate(() => window.tick), a)
-    await back()
-    await click('Population growth')
-    assert((await page()).includes('1.5×'))
-    await back()
-    await back()
-    await click('Save & return')
-    await p.waitForSelector('#page.home')
-    const v = await slot()
+    assert.equal(await p.evaluate(() => window.tick), stopped, 'time stops in the menus')
+    await p.back()
+    await p.press('Families')
+    assert.match(await p.text(), /1\.5×/)
+    await p.quit()
+    let v = await p.slot()
     assert.equal(v.s.settings.family.happiness, 70)
     assert.equal(v.s.settings.evolution.speed[0], 6)
-    console.log('Saved settings, touch input, paused clock OK')
-    await p.evaluate(() => {
-      const key = 'alderwick-v4-1'
-      let v = JSON.parse(localStorage[key])
-      v.tick = 10190
-      localStorage[key] = JSON.stringify(v)
-    })
-    await click('Load game')
-    await click('Slot')
-    await click('Load game')
-    await p.waitForFunction(() => window.state.evolution.days === 1)
-    await p.tap('#base')
-    await click('Outbreak')
-    const text = await page()
-    assert(text.includes('1.06'))
-    await ss('outbreak')
-    await back()
-    await click('Population')
-    await click('Households')
-    await back()
-    await back()
-    await click('Close')
-    await p.tap('#settings')
-    await click('Save & return')
-    await p.waitForSelector('#page.home')
-    await p.evaluate(() => {
-      const key = 'alderwick-v4-1'
-      let v = JSON.parse(localStorage[key])
-      v.tick = 6000
-      localStorage[key] = JSON.stringify(v)
-    })
-    await click('Load game')
-    await click('Slot')
-    await click('Load game')
-    await p.waitForFunction(() => window.tick > 6000 && window.tick < 7200)
-    await p.tap('#settings')
-    await click('Sleep until dawn')
+    assert.equal(v.s.settings.evolution.damage[0], 5)
+    console.log('Settings go both ways, carry into a game, and are saved with it')
+
+    // --------------------------------------------------- continue, dawn and sleep
+    await p.edit('v.tick = 10190')
+    await p.reload()
+    await p.press('Continue')
+    await p.waitForFunction(() => window.state?.evolution.days === 1)
+    await p.click('#base')
+    assert.equal(await p.title(), 'Settlement')
+    await tidy(p, 'settlement')
+    await p.press('Outbreak')
+    assert.match(await p.text(), /×1\.06/)
+    await tidy(p, 'outbreak')
+    await p.back()
+    await p.press('Families')
+    await p.press('Homes')
+    assert.match(await p.text(), /Take over a building first/)
+    await p.back()
+    await p.back()
+    assert.equal(await p.title(), 'Settlement')
+    await p.click('#close')
+    assert(await p.locator('#page').isHidden())
+    await p.quit()
+    await p.edit('v.tick = 6000')
+    await p.press('Load game')
+    await p.press('Slot 1')
+    await p.press('Load game')
+    await p.waitForFunction(() => window.state && window.tick > 6000 && window.tick < 7200)
+    await p.click('#settings')
+    await p.press('Sleep until dawn')
     await p.waitForFunction(() => window.state.sleeping)
-    await p.tap('#settings')
-    await click('Wake now')
+    await p.click('#settings')
+    await p.press('Wake up')
     await p.waitForFunction(() => !window.state.sleeping)
-    console.log('Outbreak and households, dawn load, sleep and wake OK')
-    await p.tap('#settings')
-    await click('Save & return')
-    await p.waitForSelector('#page.home')
-    const prior = await slot()
-    // Simulate a browser where WebGL cannot start. Re-open the very same
-    // campaign, on the same origin, using the automatic 2D rendering path.
-    await p.addInitScript(() => {
+    console.log('Continue, dawn, sleep and wake')
+
+    // --------------------------------------------- a real building, start to finish
+    await p.click('#base')
+    await p.press('Search')
+    assert.match(await p.title(), /./)
+    const chapel = await p.evaluate(() => window.state.cache)
+    await tidy(p, 'building')
+    await p.press('Scavenge')
+    await p.waitForFunction(
+      (i) => state.jobs.some((j) => j?.id === i && j.op === 'scavenge') || state.sites[i].looted,
+      chapel,
+    )
+    // The same button is still there while the work ticks along beneath it.
+    await p.evaluate(() => (window.kept = document.querySelector('#rows button')))
+    await p.waitForTimeout(1500)
+    assert(await p.evaluate(() => document.contains(window.kept)), 'live menus keep their buttons')
+    assert((await p.locator('#rows .fill').count()) > 0, 'progress is shown')
+    await p.click('#close')
+    await p.quit()
+    console.log('A building can be searched and watched')
+
+    // ------------------------------------------------------------- 2D fallback
+    v = await p.slot()
+    const flat = await open(browser, { ...phone, storageState: await p.context().storageState() }, () => {
       const original = HTMLCanvasElement.prototype.getContext
       HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
         return kind === 'webgl2' ? null : original.call(this, kind, ...args)
       }
     })
-    await p.reload()
-    await p.waitForSelector('#page.home')
-    assert.equal(await p.locator('#enter').innerText(), '2D map')
-    await click('Load game')
-    await click('Slot')
-    await click('Load game')
-    await p.waitForFunction((t) => window.tick > t, prior.tick)
-    assert.equal(await p.evaluate(() => state.settings.evolution.speed[0]), 6)
-    await p.waitForFunction(() => {
+    assert.equal(await flat.locator('#enter').innerText(), '2D map')
+    await flat.press('Continue')
+    await flat.waitForFunction((t) => window.tick > t, v.tick)
+    assert.equal(await flat.evaluate(() => state.settings.evolution.speed[0]), 6)
+    await flat.waitForFunction(() => {
       const canvas = document.querySelector('#view canvas')
       return canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3] > 0
     })
-    await p.tap('#base')
-    await click('Logistics')
-    await ss('logistics')
-    console.log('Automatic Canvas fallback, village render, same-origin save load and mobile menu OK')
-    assert.equal(errors.length, 0)
+    await flat.click('#base')
+    await flat.press('Supply routes')
+    await tidy(flat, '2D map')
+    assert.deepEqual(flat.errors, [])
+    await flat.context().close()
+    console.log('The 2D map opens the same saved game')
+    assert.deepEqual(p.errors, [])
+
+    // ---------------------------------------------------- copies, and full slots
+    const c = await open(browser, {
+      viewport: { width: 1280, height: 760 },
+      acceptDownloads: true,
+      storageState: await p.context().storageState(),
+    })
+    await p.context().close()
+    await c.press('Load game')
+    await c.press('Slot 1')
+    const [download] = await Promise.all([c.waitForEvent('download'), c.press('Save a copy')])
+    assert.match(download.suggestedFilename(), /^alderwick easy day \d+ \d\d \d\d\.json$/)
+    const copy = await download.path(),
+      bring = async (file) => c.setInputFiles('#file', file)
+    await c.back()
+    for (let n = 2; n <= 5; n++) {
+      await bring({ name: 'copy.json', mimeType: 'application/json', buffer: fs.readFileSync(copy) })
+      await c.row('Slot ' + n).waitFor()
+    }
+    assert.deepEqual((await c.slot(4)).s, (await c.slot(1)).s)
+    await bring({ name: 'copy.json', mimeType: 'application/json', buffer: fs.readFileSync(copy) })
+    const told = (words) => c.locator('#notice', { hasText: words }).waitFor({ timeout: 5000 })
+    await told('full')
+    await bring({ name: 'holiday.json', mimeType: 'application/json', buffer: Buffer.from('{"beach":true}') })
+    await told('not an Alderwick save')
+    await c.back()
+    await c.press('New game')
+    assert.match(await c.text(), /All five save slots are full/)
+    await c.press('Manage saved games')
+    await c.press('Slot 5')
+    await c.press('Delete game')
+    await c.press('Keep it')
+    assert(await c.slot(5), 'nothing is deleted by accident')
+    await c.press('Delete game')
+    await c.press('Delete it')
+    assert.equal(await c.slot(5), null)
+    console.log('Copies out and in, five slots, and deleting')
+
+    // -------------------------------------------------- a computer and a keyboard
+    await c.reload()
+    await tidy(c, 'title on a computer')
+    await c.press('Continue')
+    await c.started()
+    const key = (k) => c.keyboard.press(k)
+    await key('m')
+    assert.equal(await c.title(), 'Settlement')
+    await tidy(c, 'settlement on a computer')
+    // The menu sits beside the map. The map moves over to stay in view.
+    const beside = await c.evaluate(() => {
+      const a = document.querySelector('#page').getBoundingClientRect(),
+        b = document.querySelector('nav').getBoundingClientRect(),
+        r = document.querySelector('#readings').getBoundingClientRect()
+      return b.right < a.left && r.right < a.left
+    })
+    assert(beside, 'nothing is under the menu')
+    await key('Escape')
+    assert(await c.locator('#page').isHidden())
+    await key('Escape')
+    assert.equal(await c.title(), 'Paused')
+    await key('Escape')
+    await c.evaluate(() => document.activeElement.blur())
+    await key(' ')
+    assert.equal(await c.locator('#toggle').innerText(), 'Resume')
+    await key(' ')
+    assert.equal(await c.locator('#toggle').innerText(), 'Pause')
+    for (const [k, label] of [
+      ['3', '2×'],
+      ['4', '3×'],
+      ['1', '½×'],
+      ['2', '1×'],
+    ]) {
+      await key(k)
+      assert.equal(await c.locator('#pace').innerText(), label)
+    }
+    await key('+')
+    assert.equal(await c.textContent('#scale'), '120%')
+    await key('0')
+    assert.equal(await c.textContent('#scale'), '100%')
+    await key('b')
+    await c.waitForFunction(() => /Bell \d+s/.test(document.querySelector('#ring').textContent))
+    // Tab reaches the menu, and Enter presses it, without the mouse.
+    await c.click('#settings')
+    await c.locator('#rows button', { hasText: 'Options' }).focus()
+    await key('Enter')
+    assert.equal(await c.title(), 'Options')
+    await key('Escape')
+    assert.equal(await c.title(), 'Paused')
+    await key('Escape')
+    // Point at a roof with the mouse for its name, and click to open it.
+    const spot = await c.evaluate(() => {
+      const r = document.querySelector('#view').getBoundingClientRect()
+      return { x: r.left, y: r.top, w: r.width, h: r.height }
+    })
+    let name = ''
+    for (let y = 0.3; y < 0.72 && !name; y += 0.02)
+      for (let x = 0.35; x < 0.66 && !name; x += 0.012) {
+        await c.mouse.move(spot.x + spot.w * x, spot.y + spot.h * y)
+        if (await c.locator('#label').isVisible()) name = await c.locator('#label b').innerText()
+      }
+    assert(name, 'roofs say what they are')
+    await c.mouse.down()
+    await c.mouse.up()
+    assert.equal(await c.title(), name)
+    await key('Escape')
+    console.log('Keyboard, mouse, name tags, and a menu that never covers the map')
+
+    // ------------------------------------------------------------ trouble, and loss
+    await c.quit()
+    await c.edit(
+      'v.s.hp = v.s.hp.map((h, i) => i ? 0 : 1); v.agents.forEach((a, i) => { if (i && i < v.s.hp.length) a.dead = true }); v.s.stock.Water = 0',
+    )
+    await c.reload()
+    await c.press('Load game')
+    await c.press('Slot 1')
+    await c.press('Load game')
+    await c.locator('#alerts button', { hasText: 'badly hurt' }).click()
+    assert.match(await c.text(), /1 HP/)
+    await c.quit()
+    await c.edit('v.s.hp = v.s.hp.map(() => 0)')
+    await c.press('Load game')
+    assert.match(await c.text(), /Everyone was lost/)
+    await c.press('Slot 1')
+    await c.press('Load game')
+    await c.waitForFunction(() => document.querySelector('#heading').textContent === 'Alderwick has fallen')
+    await c.press('Return to title')
+    await c.waitForSelector('#page.home')
+    assert.deepEqual(c.errors, [])
+    console.log('Warnings lead to the person in trouble, and a lost village ends properly')
+    await c.context().close()
+
+    // ------------------------------------------------- every shape of screen
+    for (const [w, h] of [
+      [320, 568],
+      [844, 390],
+      [768, 1024],
+      [1920, 1080],
+    ]) {
+      const s = await open(browser, { viewport: { width: w, height: h }, hasTouch: w < 900 })
+      await tidy(s, 'title ' + w)
+      await s.press('New game')
+      await s.press('Normal')
+      await s.started()
+      await tidy(s, 'playing ' + w)
+      await s.click('#base')
+      await tidy(s, 'settlement ' + w)
+      await s.press('Survivors')
+      await tidy(s, 'survivors ' + w)
+      await s.click('#settings')
+      await s.press('Options')
+      await s.press('Sound')
+      await tidy(s, 'sound ' + w)
+      assert.deepEqual(s.errors, [])
+      await s.context().close()
+    }
+    console.log('Small phones, sideways phones, tablets and large screens')
   } finally {
     await browser.close()
   }
-})()
+})().catch((e) => {
+  console.error(e)
+  process.exit(1)
+})

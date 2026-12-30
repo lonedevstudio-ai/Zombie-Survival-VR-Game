@@ -76,7 +76,11 @@ let post
 for (let k = 0; k < 64 && !post; k++) {
   const a = (k * Math.PI) / 32,
     p = [door[0] + 13 * Math.cos(a), door[1] + 13 * Math.sin(a)]
-  if (map.clear(...p, ...door, true) && map.sight(...p, ...door) && map.clear(...door, door[0] + 1.5, door[1], true))
+  if (
+    map.clear(...p, ...door, true) &&
+    map.sight(...p, ...door) &&
+    map.clear(...door, door[0] + 1.5, door[1], true)
+  )
     post = p
 }
 assert(post)

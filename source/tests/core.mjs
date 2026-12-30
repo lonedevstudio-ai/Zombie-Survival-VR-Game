@@ -173,7 +173,7 @@ test('no CPU copies on handoff, recycle only the inactive bank', () => {
     assert.equal(crowd.zombies.geometry.instanceCount, 300)
   }
   assert.equal(recycled.length, 42)
-  assert.throws(() => limitedTexture({ width: 2048, height: 768 }, 'ground'))
+  assert.throws(() => limitedTexture({ width: 4096, height: 1408 }, 'ground'))
 })
 test('simulated Quest inputs grip with both hands, then survive loss of tracking without snapping', async () => {
   const { controllers } = await import('../controls.mjs')

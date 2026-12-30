@@ -1,0 +1,317 @@
+// Walk through every menu there is and press everything on it. Words must make
+// sense, every button must do something, and the village must accept each order.
+import assert from 'node:assert/strict'
+import { m, step, start, advance, fixture, read, site, msg, buildings } from './harness.mjs'
+import { management } from '../management.mjs'
+import { screens } from '../screens.mjs'
+import { neighbours, sectors, names } from '../economy.mjs'
+import { defaults } from '../chronicle.mjs'
+import { glyphs } from '../glyphs.mjs'
+import { spans, visible } from '../rows.mjs'
+import { pages } from '../hologram.mjs'
+import { neutral } from '../laser.mjs'
+import { vault } from '../saves.mjs'
+
+const near = neighbours(buildings),
+  canvas = { measureText: (t) => ({ width: t.length * 15 }) }
+const kinds = {
+  link: ['fn'],
+  act: ['fn'],
+  tile: ['fn'],
+  toggle: ['fn'],
+  stat: [],
+  head: [],
+  note: [],
+  chips: [],
+  pick: [],
+  step: [],
+}
+const strange = /undefined|NaN|null|\[object|Infinity|·|—| ,|\.\.|  |,\.|^\s|\s$/
+function check(screen, where) {
+  const text = (t, what) => {
+    assert.equal(typeof t, 'string', where + ' ' + what + ' ' + t)
+    assert(!strange.test(t), where + ' ' + what + ': ' + t)
+  }
+  text(screen.title, 'title')
+  assert(screen.title, where + ' has a title')
+  text(screen.desc, 'desc')
+  text(screen.foot, 'foot')
+  assert(!screen.icon || glyphs[screen.icon], where + ' icon ' + screen.icon)
+  for (const r of screen.rows) {
+    assert(kinds[r.kind], where + ' kind ' + r.kind)
+    text(r.label, 'label')
+    text(r.sub, 'sub')
+    if (r.tag !== undefined) text(r.tag, 'tag')
+    if (r.icon) assert(glyphs[r.icon], where + ' icon ' + r.icon)
+    for (const k of kinds[r.kind]) assert.equal(typeof r[k], 'function', where + ' ' + r.label)
+    if (r.kind !== 'chips') assert(r.label, where + ' row without words')
+    if (r.fill !== undefined) assert(r.fill >= 0 && r.fill <= 1.0001, where + ' ' + r.label + ' ' + r.fill)
+    r.items?.forEach((i) => (text(i.text, 'chip'), assert(glyphs[i.icon], where + ' chip ' + i.icon)))
+    if (r.options) {
+      r.options.forEach((o) => text(o.text, 'choice'))
+      assert(r.options.filter((o) => o.on).length <= 1)
+    }
+    if (r.kind === 'step') assert(r.less || r.more, where + ' ' + r.label + ' cannot move')
+  }
+  assert.equal(spans(screen.rows).length, screen.rows.length)
+  JSON.stringify(visible(screen.rows))
+  // In the headset every page has to fit on the glass.
+  for (const page of pages(canvas, screen.rows, 760)) {
+    const end = page.at(-1)
+    if (page.length > 1) assert(end.y + end.h <= 760, where + ' overflows')
+  }
+}
+
+// ------------------------------------------------------------ settlement menus
+const orders = new Map()
+function crawl(state, xr, label) {
+  const seen = new Set()
+  let mode, id, at
+  const mgr = management({
+    refresh() {},
+    select(i) {
+      mode = 'building'
+      id = i
+      mgr.reset()
+    },
+    go(next) {
+      mode = next
+    },
+    send: (command) => orders.set(JSON.stringify(command), command),
+  })
+  const tick = state.tick
+  const render = () =>
+    mgr.render({ s: state.s, id, mode, tick, near, buildings, health: () => 'Healthy', xr })
+  // A page is known by how it was reached: a start, then a stack of pages.
+  const queue = [{ mode: 'overview', id: -1, stack: [] }]
+  for (const b of buildings) queue.push({ mode: 'building', id: b.id, stack: [] })
+  while (queue.length) {
+    at = queue.shift()
+    const visit = () => {
+      ;({ mode, id } = at)
+      mgr.reset(structuredClone(at.stack))
+    }
+    visit()
+    const screen = render(),
+      count = screen.rows.length
+    check(screen, [label, at.mode, at.id, screen.page, screen.title].join(' / '))
+    for (let n = 0; n < count; n++) {
+      const row = screen.rows[n]
+      for (const part of ['fn', 'quick', 'less', 'more', ...(row.options || []).keys()]) {
+        visit()
+        const live = render().rows[n]
+        const fn =
+          part === 'fn'
+            ? live.fn
+            : part === 'quick'
+              ? live.quick?.fn
+              : typeof part === 'number'
+                ? live.options[part].fn
+                : live[part]
+        if (!fn || (part === 'fn' && live.kind === 'step')) continue
+        fn()
+        if (!['overview', 'building'].includes(mode)) continue
+        const stack = mgr.pages(),
+          top = stack.at(-1)
+        // Going round in circles is allowed for people, not for this test.
+        const { op, who, good, key: item, k, n: bench, branch, lens, from } = top?.data || {}
+        const key = JSON.stringify([mode, id, top?.page, op, who, good, item, k, bench, branch, lens, from])
+        if (stack.length > 6 || seen.has(key)) continue
+        seen.add(key)
+        queue.push({ mode, id, stack: structuredClone(stack) })
+        if (seen.size > 40000) throw Error('Menus never end')
+      }
+    }
+  }
+  return seen.size
+}
+// A new village, a grown one with every kind of workplace, and one in trouble.
+start()
+const fresh = { s: structuredClone(m.s), tick: m.tick }
+const v = fixture()
+sectors.forEach((f, k) => {
+  const q = site(v, 5 + k * 3, k, 1 + (k % 4), {
+    Wood: 9,
+    Stone: 4,
+    Food: 12,
+    Water: 6,
+    Medicine: 2,
+    Fuel: 1,
+  })
+  if (k % 3 === 0) Object.assign(q, { residence: true, nursery: true })
+  if (k === 5) q.school = true
+})
+site(v, 4, -1, 1, { Wood: 30, Stone: 8 })
+v.s.crew[1].home = 5
+v.s.learned.construction2 = true
+v.s.routes.push({
+  key: 901,
+  id: 5,
+  to: 8,
+  good: 'Wood',
+  target: 6,
+  priority: 2,
+  once: false,
+  vehicle: true,
+  who: -1,
+})
+start(v)
+msg({ command: { id: 5, op: 'recipe0', amount: 3, priority: 3 } })
+msg({ command: { id: 8, op: 'recipe1', repeat: true } })
+advance(60)
+const grown = { s: structuredClone(m.s), tick: m.tick }
+const w = read()
+w.s.hp = w.s.hp.map((hp, i) => [0, 22, 60, 100, 100][i] ?? 100)
+w.s.care[1] = { infected: true }
+w.s.sites[5].integrity = 0
+for (const q of w.s.sites) for (const k of ['Food', 'Water', 'Rations']) if (q.local[k]) q.local[k] = 0
+w.s.drops = [{ key: 77, pos: [40, 40], good: 'Wood', cargo: 3, to: 8, t: 0 }]
+start(w)
+advance(30)
+const trouble = { s: structuredClone(m.s), tick: 5700 }
+for (const [label, state] of Object.entries({ fresh, grown, trouble }))
+  for (const xr of [false, true]) {
+    const n = crawl(state, xr, label + (xr ? ' headset' : ''))
+    assert(n > 200, label + ' only ' + n)
+    console.log(label.padEnd(8), xr ? 'headset' : 'page   ', n, 'menus')
+  }
+// Everything those menus can ask for is understood by the village.
+let run = 0
+for (const command of orders.values()) {
+  assert(command.op, JSON.stringify(command))
+  if (run++ % 60 === 0) start(structuredClone(v))
+  msg({ command })
+  if (run % 7 === 0) step()
+}
+advance(200)
+assert(m.frame.people.every(Number.isFinite))
+console.log(orders.size, 'different orders accepted')
+
+// ---------------------------------------------------------------- system menus
+const store = new Map(),
+  saves = vault(() => ({
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, t) => store.set(k, t),
+    removeItem: (k) => store.delete(k),
+  }))
+start()
+msg({ save: true })
+for (const filled of [0, 1, 5])
+  for (const presenting of [false, true])
+    for (const s of [null, grown.s]) {
+      store.clear()
+      const vaulted = vault(() => ({
+        getItem: (k) => store.get(k) ?? null,
+        setItem: (k, t) => store.set(k, t),
+        removeItem: (k) => store.delete(k),
+      }))
+      for (const k of vaulted.keys.slice(0, filled)) vaulted.save(k, m.save || '{}', m.meta)
+      const went = [],
+        done = []
+      const nothing =
+        (name) =>
+        (...a) =>
+          done.push([name, ...a])
+      const game = {
+        prefs: {
+          speed: 1,
+          near: false,
+          around: 'moor',
+          picture: 'auto',
+          dwell: true,
+          vibration: true,
+          audio: { master: 75, effects: 0, people: 100, zombies: 50, ambience: 50 },
+        },
+        saves: vaulted,
+        go: (mode) => went.push(mode),
+        speeds: [
+          [0.5, '½×'],
+          [1, '1×'],
+          [2, '2×'],
+          [3, '3×'],
+        ],
+        s,
+        slot: vaulted.keys[0],
+        lesson: 'start',
+        scenario: defaults(),
+        setup: {
+          lasers: [neutral(), neutral()],
+          watch: { side: 0, v: neutral() },
+          axis: 0,
+          side: 1,
+          fine: true,
+        },
+        setupChanged: true,
+        presenting,
+        passthrough: true,
+        headset: true,
+        when: 'Day 2, 09:14',
+        night: true,
+        saved: 'Your progress is saved.',
+        audioStatus: () => 'Sound is on.',
+        tune: (change) => change(game.setup),
+      }
+      for (const name of [
+        'start',
+        'load',
+        'setSpeed',
+        'inspect',
+        'erase',
+        'exportSave',
+        'importSave',
+        'learn',
+        'resume',
+        'sleep',
+        'save',
+        'quit',
+        'leave',
+        'setVolume',
+        'testBell',
+        'prefer',
+        'setScenario',
+        'resetSetup',
+        'keepSetup',
+      ])
+        game[name] = nothing(name)
+      const render = screens(game)
+      const modes = [
+        'home',
+        'new',
+        'load',
+        'slot',
+        'delete',
+        'options',
+        'sound',
+        'headset',
+        'difficulty',
+        'population',
+        'guide',
+        'adjust',
+        'laser',
+        'watch',
+        ...(s ? ['pause', 'lost'] : []),
+      ]
+      for (const mode of modes) {
+        const screen = render(mode)
+        check(screen, [filled, presenting, mode].join(' / '))
+        for (const r of screen.rows)
+          for (const fn of [r.fn, r.less, r.more, ...(r.options || []).map((o) => o.fn)]) {
+            const n = went.length + done.length
+            fn?.()
+            // Steppers for the dot and watch change the setup in place.
+            if (fn && !['laser', 'watch'].includes(mode))
+              assert(went.length + done.length > n, mode + ' ' + r.label + ' does nothing')
+          }
+      }
+      for (const lesson of ['start', 'zombies', 'supplies', 'controllers', 'hands', 'screen']) {
+        game.lesson = lesson
+        const screen = render('lesson')
+        check(screen, 'lesson ' + lesson)
+        assert(screen.rows.length > 2)
+      }
+      for (const mode of went)
+        assert([...modes, 'pause', 'lost', 'lesson', ''].includes(mode), 'unknown menu ' + mode)
+    }
+assert(names.length >= 36)
+console.log('Every title, option, save, help and alignment menu reads well and responds')
+process.exit(0)

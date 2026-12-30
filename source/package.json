@@ -4,10 +4,11 @@
   "scripts": {
     "test": "node --test tests/*.mjs",
     "bundle": "node build.mjs ../index.html && node handbook.mjs ../handbook.html",
-    "browser": "node tests/interface.cjs && node tests/audio.cjs"
+    "browser": "node tests/interface.cjs && node tests/audio.cjs && node tests/quest.cjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
+    "iwer": "2.10.0",
     "playwright": "1.62.1"
   }
 }

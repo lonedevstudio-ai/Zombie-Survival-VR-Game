@@ -1,31 +1,55 @@
-# Alderwick
+# Alderwick technical notes
 
-The browser build is one self-contained HTML file. The handbook reads the same catalogue as the worker. To regenerate both from this directory, run `npm install` and `npm run bundle`. Serve the parent directory over HTTPS for immersive WebXR or use a local server for a desktop test. The game does not need npm or a network connection after loading.
+The game is one self-contained HTML file with no network requests after it loads. To rebuild it and the handbook, run `npm install` and `npm run bundle` in this folder. Always rebuild the two together, because both read the same catalogue. Immersive sessions need HTTPS.
 
-## Display modes
+## How it fits together
 
-The default page uses WebGL 2 for 3D and immersive VR. If the browser cannot initialise WebGL, `flat.mjs` projects the same village geometry and moving agents onto a 2D canvas. Open `?map=2d` to force the overhead map. Both modes use the same simulation, menus and local saves. Use the default page on a WebXR headset to enter VR.
+The village runs in a worker. The page only draws and listens.
 
-## Simulation
+- `worker.mjs` owns the clock (100 ms a tick), combat, care, waves and saves. `sim.mjs`, `layout.mjs` and `motion.mjs` move the crowd along the road graph.
+- `behaviour.mjs` and `navigation.mjs` decide where survivors and zombies go. Survivors see 34 m and turn away from any zombie within 22 m. For 12 s after an escape only a zombie that is approaching, or within 6.5 m, sets them off again. Two armed survivors within 10 m of each other stand and fight (`backedUp`). Zombies see 21 m ahead, or 6 m all round, move at `RUN` with someone in sight and `SHAMBLE` otherwise, and walk back to the nearest street after a chase. A job that is interrupted keeps its progress, materials and cargo.
+- `town.mjs`, `rules.mjs`, `economy.mjs`, `catalog.mjs` and `chronicle.mjs` hold the settlement: jobs, stores, studies, power, routes and families. Goods live in buildings. The town totals are worked out from them, so never spend from the totals.
+- A new village never starts with a zombie within 26 m of a survivor when there is room to avoid it (`SAFE_START`).
 
-- `layout.mjs`, `sim.mjs`, `motion.mjs` and `worker.mjs` drive the road graph, agent simulation, combat, quarantine and save messages. The worker clock advances in 100 ms steps. Sleeping accelerates the same loop, with at most 30 ticks per callback.
-- `navigation.mjs` builds a reusable 2 m graph over a 0.5 m collision mask using the rendered village. Roads cost less to traverse. Houses block vision. Routes price exposure to observed threats and cross the river at bridges.
-- `behaviour.mjs` controls movement for all survivors, including couriers, builders, idle scouts and patients. Each remembers bases visited or seen within 16 m. Orders give a destination without adding it to personal refuge memory. Sight reaches 34 m and last sightings expire after 3.6 simulation seconds. Exposed perimeter workers check every tick, other survivors every 0.4 s. All flee from any visible zombie within 22 m. For 12 s after an escape only approaching zombies, or any within 6.5 m, trigger another. Two armed survivors within 10 m of each other hold position instead (`backedUp`). Zombies see 21 m ahead, or 6 m all round. They move at `RUN` while a survivor is in sight and `SHAMBLE` otherwise, leave the road to chase, then walk back to the nearest street. The bell and post-attack dispersal are unchanged. Recovery starts after 2.5 s without another alarm. Retreats retain the active job, progress, materials and cargo.
-- `economy.mjs` retains the original resource identifiers, difficulty presets, fortification research, time conversion and legacy data. `catalog.mjs` appends specialist definitions. Preserve numeric sector and recipe order when extending an existing save. Add a schema migration if any saved identifier changes.
-- `rules.mjs` manages migration, local inventory capacity, job prerequisites and staff skills. `town.mjs` schedules independent site queues, physically moves workers, dispatches cargo and advances upgrades. The town stock summary is derived. Never spend it. Input reservations live on the active job, shipments on a courier or a dropped load.
-- `chronicle.mjs` converts the shared clock into continuous game minutes, governs households, reserves beds and computes evolution from each zombie’s original statistics.
-- `management.mjs` builds the same menus for the phone, desktop and headset. `board.mjs` handles maps, perimeter meshes, facility interiors and highlighting. `crowd.mjs` handles instanced agents. `controls.mjs`, `xr.mjs`, `hands.mjs`, `laser.mjs`, `hologram.mjs`, `readout.mjs` and `surface.mjs` handle controller input and interaction.
+## Messages from the village
 
-## Audio
+A headset draws a frame every 14 ms, so what crosses to the page stays small.
 
-Select **Options → Sound** for saved volume levels and an isolated bell test. On the live map A or Ring bell triggers the chapel strike and the existing 18-second lure. Muting the sound does not change zombie behaviour.
+- Positions come every tick in two buffers that the page hands back to be filled again.
+- The full state `s` comes a few times a second, and at once after an order or an event.
+- A save is a finished JSON string, made in the worker every 12 seconds, when asked, and when play stops. In a headset the page writes it to storage after the picture has been drawn.
 
-Survivor conversations and zombie moans play only at maximum map zoom (260%). Zooming out fades active voices and cancels pending replies. Bell, work, combat and environmental sounds stay available at every scale. The Sound menu can preview each volume independently.
+## Menus
 
-`synth.mjs` generates a bank of short, wordless sounds in a temporary worker after the first gesture. `sound.mjs` handles mixing, the resonant bell, and stereo placement relative to the camera and map. It reads the existing simulation snapshots. It never modifies them or uses the simulation's random number generator. No external sound assets are required.
+`management.mjs` (the settlement) and `screens.mjs` (title, saves, options, help) describe each menu as plain rows, defined in `rows.mjs`. `panel.mjs` draws them on the page and `hologram.mjs` paints them on glass, so both always offer the same controls. `advice.mjs` works out the warnings and the next step. `glyphs.mjs` holds every icon once.
+
+To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, press everything on it and check that the village accepts the orders.
+
+## In the headset
+
+- `xr.mjs` places the menu, the sign beyond the map's far edge, the name tag and the watch. The menu sits 1 m away, or 0.45 m with **Within reach**. Both follow Meta's guidance, which advises against 0.5 to 0.8 m. It lowers the map whenever the map would cover the menu.
+- `laser.mjs` turns a hand into a dot. One intersection serves the dot, the highlight, the trigger, touch and holding still.
+- A held-still dot opens a building only after the hand itself has moved. A tap on a roof counts when the finger lifts straight off, so reaching in to grab the map opens nothing.
+- `controls.mjs` reads controllers and bare hands. `hands.mjs` draws the gloves and tells a fist from a pointing hand by the index finger.
+- `quality.mjs` watches frame times. When more than one in ten is late it raises foveation, then lowers the viewport scale. It climbs back slowly, and remembers a lighter starting point for next time.
+- `habitat.mjs` is the moor, in three draws. `marks.mjs` draws health, work and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.
+- While a session is running, the hidden page is left alone.
+
+## The 2D map
+
+If the browser cannot start WebGL 2, `flat.mjs` draws the same village on a 2D canvas, with the same menus and saves. Add `?map=2d` to the address to force it. The 2D map cannot enter VR.
+
+## Sound
+
+`synth.mjs` makes a bank of short sounds in a worker after the first press. `sound.mjs` mixes them, places them around the listener and rings the chapel bell. Voices and groans play only when the map is fully zoomed in. Sound never changes the village.
+
+## Saves
+
+Five slots, `alderwick-v4-1` to `-5`, keep their names and contents from earlier versions, and older saves still open. `alderwick-v4-index` holds a line about each for the load menu, and is rebuilt whenever it is missing or out of date. `alderwick-prefs` holds options. Keep the order of workplaces and recipes in `catalog.mjs`, because saves refer to them by number.
 
 ## Checks
 
-Run `npm test` with Node 24. For a browser smoke test, build both files, run `npx playwright install chromium`, then run `npm run browser`. The browser check uses an isolated origin. It cannot read a player's saves. Automated controller tests use synthetic poses. Device-specific tracking accuracy and frame rate require a physical headset.
+- `npm test` runs the village, the menus, pointing, hands, saves and picture control in Node 22 or later.
+- `npm run browser` needs `npm run bundle` and `npx playwright install chromium` first. It plays the real page on several screen sizes, listens to the sound mix, and plays through a pretend Quest 3 in Meta's emulator with controllers, bare hands and passthrough.
 
-The five original browser keys retain their names. Game progress stays in browser storage on that device and origin. The version 5 migration preserves claimed sites, existing inventory, cargo, job reservations, skills, equipment and population. Former shared stock goes to the first claimed building, falling back to the chapel. Existing oversized caches keep enough capacity for their contents. A browser that blocks or clears local storage cannot retain progress.
+The emulator checks that everything can be reached and pressed. It cannot show how a real headset feels, how well it tracks, or its true frame rate.

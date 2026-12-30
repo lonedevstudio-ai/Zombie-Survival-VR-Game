@@ -1,134 +1,176 @@
-// Generate the player handbook from the simulation catalogue.
+// Generate the player handbook from the same lists the game runs on, so its
+// costs, ranks and names can never drift away from the game itself.
 import { writeFileSync } from 'node:fs'
 import { resources, sectors, tech, wallNames, defences, describe, levels } from './economy.mjs'
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
 import { nextCosts, benchCosts, result, field } from './rules.mjs'
+
 const sections = []
 const section = (id, title, lead, items = []) => sections.push({ id, title, lead, items })
-const text = (bag) => describe(bag) || 'None'
-const card = (title, sub, body, tag = '') => ({ title, sub, body, tag })
-const techList = (a) => a.map((k) => studies[k].label).join(' + ') || 'None'
-const rows = sectors.flatMap((f) => f.recipes.map((r) => ({ ...r, f })))
+// facts is a list of [name, value]. Empty ones are left out.
+const card = (title, body, facts = [], tag = '') => ({
+  title,
+  body,
+  tag,
+  facts: facts.filter(([, value]) => value),
+})
+const bag = (b) => describe(b) || 'Nothing'
+const seconds = (n) => n + ' seconds'
+const list = (words) =>
+  words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words.at(-1)
+const studyNames = (keys) => list(keys.map((k) => studies[k].label))
+const recipes = sectors.flatMap((f) => f.recipes.map((r) => ({ ...r, f })))
 const rank = (n) => roman[n] + ' ' + ranks[n]
-const buildingNotes = [
-  'Process timber, supply wall kits and build beds and storage. This workshop also hosts the three structural studies.',
-  'Supply fittings and plates for construction, then steel, reinforcement and advanced armour. Leave some metal for the power station.',
-  'Injured workers travel here for isolation. Treatment beds, diagnostics, trained staff and supplies shorten recovery. A staffed clinic with medicine supports households.',
-  'Keep a food reserve. Ship food to homes, clinics and barracks. Process rations for consumption and training.',
-  'Build melee and ranged gear, maintain stocks of abstract ammunition and research longer patrol ranges. Local patrols and guards need deliveries.',
-  'Make notes, circuits and data. This is the only site that can complete general research. Look up all 56 studies in the research section.',
-  'Assign the trainee here first. Bunks add beds. Enrol for a profession, train on the yard or post a sentry.',
-  'Expand bulk storage, sort scrap and move freight. Loading bay ranks add one cargo unit per additional rank.',
-  'Deliver fuel. A generator supplies four kW per generator rank. A turbine adds four kW and removes fuel dependence. A battery stores up to 200 units per rack rank. Switchboards reach 26 + 14 metres per rank. The regional grid removes the distance restriction.',
-  'Collect rain, purify it and send clean water to workers by route. Each clean tank rank adds 30 storage.',
-  'Couriers collect an available vehicle here before visiting their source. Carts lose 3 condition per trip. Vans and trucks lose 6 and consume one local fuel. Service before condition reaches zero.',
-  'Use radio recruitment to fill beds. Detect a distress signal before a two-person rescue. Recon shows nearby enemies. A powered relay shares intelligence and extends coordination across town.',
-  'Open the settlement dashboard here. Issue timed orders affecting sites within 48 m or the entire settlement with a powered communications relay.',
-]
+const lower = (s) => s[0].toLowerCase() + s.slice(1)
+
 section(
   'start',
-  'Your first street',
-  'Daylight runs from 06:00 to 20:00 in ten minutes at normal speed. Night runs until 06:00 in seven minutes. Each dawn raises the map limit by five zombies, up to 300.',
+  'Your first days',
+  'Daylight runs from 06:00 to 20:00 and lasts ten minutes at normal speed. Night lasts seven. Five more zombies may roam after every dawn, up to 300.',
   [
     card(
-      '01 / Secure a foothold',
-      'Chapel 01 holds the starter supplies.',
-      'Tap a roof, clear any indoor threats, scavenge, take over and build the timber barricade. Scavenged goods remain on site. Keep one survivor free to carry supplies.',
+      'Make a first base',
+      'Your starter supplies are in Chapel 01. Choose its roof, clear out any zombies, scavenge, take it over and build the barricade. Whenever you are not sure what to do, open Settlement. It always shows the next step.',
     ),
     card(
-      '02 / Build a supply chain',
-      'Choose a Construction Workshop first.',
-      'Gather timber and stone, mill planks, claim a neighbour and ship materials. Add agriculture and water production before expanding. Crew & jobs also offers gathering at any claimed site.',
+      'Start a workshop',
+      'Turn the chapel into a Construction Workshop. It cuts timber, stone and planks for everything else. Add farming and clean water before you grow. Any base can also send someone out to gather, under Crew and errands.',
     ),
     card(
-      '03 / Unlock technology',
-      'Add a Forge, Research Laboratory and Power Station.',
-      'Use the lab to make notes. Study Measured plans to raise buildings to II. Each workstation has its own research branch. For higher skill requirements, repeat an easier job or train at Barracks.',
+      'Learn new things',
+      'Add a Forge, a Research Laboratory and a Power Station. Make notes in the laboratory, then study Measured plans to raise buildings to rank II. Each kind of workstation has its own line of research. If a job needs more skill than anyone has, repeat an easier one or train at a Barracks.',
     ),
     card(
-      '04 / Find shortages',
-      'Settlement → Logistics',
-      'The totals screen counts goods on shelves. It excludes cargo and materials already reserved for jobs. A missing item generates a request. A request waits if no stock, free worker, storage space or route is available.',
+      'When something is missing',
+      'Settlement, then Resources, counts the goods on your shelves. It leaves out loads on the road and materials set aside for jobs. If a job is short of something, a courier is sent for it. The courier waits when there is no stock, nobody free, no space or no safe way through.',
     ),
     card(
-      '05 / Keep your place',
-      'Game menu → Save game',
-      'The same five browser slots retain progress, including interrupted work and journeys. An older shared inventory moves once to the first claimed site, or the chapel if there are no claims. The page pauses when hidden or closed. Sleep runs the whole simulation at 30× until dawn.',
+      'Saving',
+      'The game saves itself every few seconds, when you pause and when you leave. There are five slots, kept by this browser on this device. From Load game you can save a copy as a file, or bring one in from another device. Time stops while the page is hidden or closed. Sleeping runs everything 30 times faster until dawn.',
     ),
     card(
-      '06 / Watch for danger',
-      'Settlement → Survivors shows current activity and known bases.',
-      'Each survivor remembers nearby bases they have seen or visited. A survivor who spots a zombie nearby goes the other way, towards a known refuge or out of sight behind cover. Two or more armed survivors together stand their ground. Weapons are kept at bases, so survivors count as armed only at or beside a base that stocks them. Zombies run at anyone they can see and drop back to a shamble as soon as they lose sight. Outdoor crews pause barricade work, repairs and defence installations. A red progress bar shows the work they will resume when safe. Couriers keep their loads unless killed.',
-    ),
-    card(
-      'Quest controls',
-      'B opens Settlement or goes back. Y opens VR adjustments.',
-      'Point either hand at a building. The dot highlights the target. Hold it there for 0.6 seconds, touch the building or press the trigger to open its floating panel. Only a trigger press or touch activates panel controls. Options → VR building dwell turns automatic opening off. Lift your thumb off the stick and squeeze the grip near the map to move it. X recentres. A rings the bell. The watch displays time. Save the watch and both laser offsets on the alignment screen.',
+      'Zombies and survivors',
+      'Zombies run at anyone they can see and drop to a shamble as soon as they lose sight. A survivor who sees one goes the other way, towards a base they know or out of sight behind cover. Two or more armed survivors together stand their ground. Weapons are kept at bases, so people count as armed only at or beside a base that stocks them. Anyone working outdoors stops when a zombie comes close, and carries on where they left off once it is safe. Couriers keep hold of their loads.',
     ),
   ],
 )
 section(
+  'controls',
+  'Controls',
+  'The game plays the same on a Meta Quest, a phone and a computer, and a saved copy opens on any of them.',
+  [
+    card('Quest controllers', 'Point with either hand. A dot shows where you are aiming.', [
+      ['Trigger', 'Choose what the dot is on. You can also touch it with a fingertip'],
+      ['Hold still', 'Keep the dot on a roof for 0.6 seconds to open it. Options can turn this off'],
+      ['Grip', 'Squeeze near the map to pick it up. Use both hands to resize it'],
+      ['Grip on a menu', 'Point at a menu and squeeze to move it'],
+      ['Right stick', 'Turn and zoom the map, or turn the pages of a menu'],
+      ['Left stick', 'Slide the map'],
+      ['A', 'Ring the bell'],
+      ['B', 'Open Settlement, or go back'],
+      ['X', 'Bring the map and menu back in front of you'],
+      ['Y', 'Line up the dot and the watch with your own hands'],
+    ]),
+    card('Bare hands', 'Put the controllers down and the headset follows your hands instead.', [
+      ['Pinch', 'Choose what the dot is on'],
+      ['Fingertip', 'Tap a roof or a button'],
+      ['Fist', 'Close your hand beside the map to pick it up. Use both to resize it'],
+      ['Watch', 'Tap your wrist to open the menu'],
+    ]),
+    card(
+      'The sign above the map',
+      'It shows the time, your people, the zombies and your stores. Below that is the most important thing to deal with. Press it to go there. The buttons beside it open the menu, ring the bell, pause, and change the speed.',
+    ),
+    card('Headset options', 'Find these under Options, then Headset.', [
+      ['Menus', 'Further away is easier on the eyes. Within reach lets you touch the buttons'],
+      ['Around you', 'Open moorland, or your own room through the headset cameras'],
+      ['Picture', 'Automatic lowers the detail for a moment whenever frames would be late'],
+      ['Vibration', 'A small tap in the controller for each thing you point at or press'],
+    ]),
+    card('Phone', 'Choose any roof to see what you can do there.', [
+      ['Drag', 'Move the map'],
+      ['Pinch', 'Zoom, and twist to turn it'],
+    ]),
+    card('Mouse and keyboard', 'Point at a roof for its name, and click to open it.', [
+      ['Drag', 'Move the map. Hold Shift to turn it'],
+      ['Wheel', 'Zoom. The + and - keys do the same, and 0 puts it back'],
+      ['Space', 'Pause'],
+      ['1 to 4', 'Game speed'],
+      ['M', 'Settlement'],
+      ['B', 'Ring the bell'],
+      ['Escape', 'Go back, or open the game menu'],
+    ]),
+  ],
+)
+section(
   'stores',
-  'Resource directory',
+  'Everything you can store',
   resources.length +
-    ' resources. The first 15 retain their previous save keys. For each resource the list shows its production sources and the recipes that consume it. Construction, research, meals, healthcare and equipment also draw on these stores.',
-  resources.map((k, i) => {
-    const sources = [
-      ...field.filter(([, out]) => out[k]).map(([l]) => 'Field · ' + l),
-      ...rows.filter((r) => r.out[k]).map((r) => r.f.title + ' · ' + r.label),
-    ]
-    const uses = rows.filter((r) => r.cost[k]).map((r) => r.label)
-    const study = Object.values(studies)
-      .filter((r) => r.cost[k])
-      .map((r) => r.label)
+    ' kinds of goods, where they come from and what uses them. Meals, medicine, building work and equipment draw on them too.',
+  resources.map((k) => {
     const fit = installations[k]
-    return card(
-      slug(k),
-      sources.join(' / '),
+    return card(slug(k), '', [
       [
-        uses.length ? 'Used for ' + uses.join(', ') : '',
-        study.length ? 'Studies include ' + study.join(', ') : '',
-        fit ? 'Install ' + fit[0] : '',
-      ]
-        .filter(Boolean)
-        .join('. ') || 'Finished supplies for local use.',
-      i < 15 ? 'Original' : 'Expansion',
-    )
+        'From',
+        list([
+          ...field.filter(([, out]) => out[k]).map(([l]) => l + ' (gathering)'),
+          ...recipes.filter((r) => r.out[k]).map((r) => r.label + ' (' + r.f.title + ')'),
+        ]),
+      ],
+      ['Used for', list(recipes.filter((r) => r.cost[k]).map((r) => r.label))],
+      [
+        'Studies',
+        list(
+          Object.values(studies)
+            .filter((r) => r.cost[k])
+            .map((r) => r.label),
+        ),
+      ],
+      ['Fits', fit && fit[0]],
+    ])
   }),
 )
 section(
   'jobs',
   'Survivors and supplies',
-  'The eleven professions are ' +
-    professions.join(', ') +
-    '. All active adults can learn a skill through level I work. The simulator chooses a qualified available worker, preferring local specialists. Dependants cannot be assigned.',
+  'The eleven trades are ' +
+    lower(list(professions)) +
+    '. Any adult can learn a trade by doing rank I work. The game picks someone free with enough skill, and prefers people who live there. Children do not work.',
   [
     card(
       'Skills and training',
-      'Ranks I to V require ' + thresholds.join(', ') + ' XP.',
-      'Train a stationed survivor in Barracks with 2 food and 1 water. The training yard and Barracks must match the current skill tier up to IV. Training takes 10 seconds per tier before bonuses and teaches the next tier. Beyond tier I, study the matching training technology first.',
+      'Skill grows with work. To teach someone faster, post them to a Barracks and choose a course. Training takes 10 seconds for each rank it teaches. Past rank I it needs a study first.',
+      [
+        ['Experience', 'Ranks I to V need ' + list(thresholds.map(String))],
+        ['Uses', '2 food and 1 water'],
+      ],
     ),
     card(
       'Food, water and health',
-      'One food or ration and one clean water per group of up to three every minute of simulation.',
-      'Groups draw from their own site or field cache. Hunger halves work rate. Thirst removes another 20%. A zombie hit carries a 65% infection risk before screening research. A survivor returning injured goes to quarantine. Without a clinic, a claimed building can provide slower isolation.',
+      'Every minute, each group of up to three people needs one meal and one clean water from the place they live. Hungry people work at half speed, and thirst slows them by a fifth more. A bite has about two chances in three of passing on the infection. Anyone hurt goes home to be checked. A clinic heals them much faster than an ordinary base.',
     ),
     card(
-      'Production and transport',
-      'Up to 16 queued orders at a site. One production or construction team works there at a time.',
-      'Choose a batch, repeat order or local stock target. Eligible Essential orders precede Normal and Low. Couriers carry three units plus experience, warehouse and vehicle bonuses. Protect supplies with Local stockpile → Set reserve. A loaded courier finishes before a route closes. If a runner dies the cargo stays at the death location for manual or automatic recovery.',
+      'Work and deliveries',
+      'One team works in a building at a time, and up to 16 jobs can wait there. Ask for a number of batches, a job that repeats, or a level to keep in stock. Essential work goes first. Couriers carry three units, and more with experience, a better warehouse or a vehicle. Keep something in reserve to stop the last of it being sent away. If a courier is killed, the load stays in the road until someone fetches it.',
     ),
-    card(
-      'Stock and electricity',
-      'Base storage is 100 units plus 60 per facility rank.',
-      'Warehouses add 220 per building rank and 60 per rack rank. A crate adds 40 units. A site at III, IV or V needs 1, 2 or 3 kW respectively for advanced production. Powered gates and floodlights each add 1 kW. Power stations generate their own power.',
-    ),
+    card('Storage and electricity', 'Advanced work needs power as well as space.', [
+      ['Base storage', '100, and 60 more for each building rank'],
+      ['Warehouse', '220 more for each building rank, and 60 for each rack rank'],
+      ['Storage crate', '40 more'],
+      ['Power', 'Ranks III, IV and V need 1, 2 and 3 kW'],
+      ['Gates and lights', '1 kW each'],
+    ]),
     ...field.map(([name, out]) =>
       card(
         name,
-        'Claimed site · Supply runner I · 14s',
-        'No inputs. Produces ' + text(out) + '.',
-        'Fieldwork',
+        '',
+        [
+          ['Where', 'Any building you hold, under Crew and errands'],
+          ['Brings back', bag(out)],
+          ['Takes', seconds(14)],
+          ['Needs', 'Supply runner I'],
+        ],
+        'Gathering',
       ),
     ),
   ],
@@ -136,266 +178,341 @@ section(
 section(
   'upgrades',
   'Buildings and workstations',
-  'A facility begins at I with each workstation at I. Every upgrade advances one rank. A workstation cannot exceed its building. Listed times are base simulation seconds at 1× before travel, hunger, equipment, skills and command bonuses.',
+  'A new workplace starts at rank I, and so does every workstation in it. Each upgrade raises one of them by one rank. A workstation can never outrank its building. Times are at normal speed, before travel, hunger, skill and tools.',
   ranks.slice(1).map((name, i) => {
     const n = i + 1
-    return card(
-      rank(n),
-      i
-        ? 'Building · ' +
-            text(nextCosts[n]) +
-            ' · ' +
-            [0, 0, 14, 24, 40, 65][n] +
-            's · Builder ' +
-            roman[i] +
-            ' · ' +
-            studies['construction' + n].label
-        : 'Convert a secured building with the materials in its facility entry. Builder I · 10s.',
-      i
-        ? 'Each workstation · ' +
-            text(benchCosts[n]) +
-            ' · ' +
-            6 * n +
-            's · facility profession ' +
-            roman[i] +
-            ' · study the facility’s workstation project for rank ' +
-            roman[n] +
-            '.'
-        : 'Starting stations are included with conversion. Choose Workstations to view a cutaway of the building.',
-    )
+    if (!i)
+      return card(
+        rank(n),
+        'Choose what a walled building becomes. The materials are listed with each kind of workplace. It takes 10 seconds, and the workstations are included.',
+      )
+    return card(rank(n), '', [
+      ['Building uses', bag(nextCosts[n])],
+      [
+        'Building takes',
+        seconds([0, 0, 14, 24, 40, 65][n]) +
+          ', by a Builder ' +
+          roman[i] +
+          ', after studying ' +
+          studies['construction' + n].label,
+      ],
+      ['Workstation uses', bag(benchCosts[n])],
+      ['Workstation takes', seconds(6 * n) + ', by someone of the right trade at rank ' + roman[i]],
+    ])
   }),
 )
-for (const f of sectors) {
-  const progression = f.tiers.map((v, i) => roman[i + 1] + ' ' + v).join(' · ')
-  const tech = f.tiers.slice(1).map((_, i) => roman[i + 2] + ' ' + studies[f.branch + (i + 2)].label)
-  const items = [
-    card('Facility plan', text(f.cost) + ' · 10s · Builder I', progression, 'Conversion'),
+const about = [
+  'Cuts timber, makes walls, beds and storage, and hosts the three studies that unlock stronger walls.',
+  'Makes fittings and plates, then steel, reinforcement and heavy armour. Leave some metal for a Power Station.',
+  'Hurt people come here to be treated. Better beds, trained staff and medicine all shorten the wait. Families need one with a doctor or nurse.',
+  'Grows the food your survivors eat. Send some to homes, clinics and barracks, and turn the rest into rations.',
+  'Makes weapons and ammunition, and studies longer patrol ranges. Guards and patrols need them delivered.',
+  'Makes notes, circuits and data, and is the only place for general studies. All 56 are listed further down.',
+  'Adds beds and teaches trades. Post someone here before choosing their course.',
+  'Holds bulk goods, sorts scrap and speeds up deliveries. Each loading bay rank lets couriers carry one more.',
+  'A generator makes 4 kW for each rank and burns fuel. A turbine adds 4 kW and needs none. Batteries hold up to 200 for each rack rank. Power reaches 26 metres, and 14 more for each switchboard rank, until a regional grid removes the limit.',
+  'Collects rain and cleans it. Send the water where people live and work. Each clean tank rank adds 30 storage.',
+  'Couriers pick up a vehicle here before a trip. Carts lose 3 condition a trip. Vans and trucks lose 6 and use one fuel. Service them before they reach zero.',
+  'Radio brings new survivors when you have beds. Find a distress signal before sending a rescue. Reconnaissance shows zombies nearby, and a powered relay shares it across town.',
+  'Gives timed orders that speed up everything within 48 metres, or the whole settlement with a powered relay.',
+]
+for (const f of sectors)
+  section('facility-' + f.id, f.title, about[f.id], [
+    card(
+      'Setting one up',
+      '',
+      [
+        ['Uses', bag(f.cost)],
+        ['Takes', seconds(10) + ', by a Builder I'],
+        ['Ranks', f.tiers.map((v, i) => roman[i + 1] + ' ' + v).join(', ')],
+      ],
+      'Building',
+    ),
     card(
       'Workstations',
-      f.stations.join(' · '),
-      'Upgrade skill · ' +
-        f.role +
-        '. Projects · ' +
-        tech.join(' / ') +
-        '. Each station has independent ranks I–V.',
+      '',
+      [
+        ['Has', list(f.stations)],
+        ['Improved by', f.role],
+        [
+          'Studies',
+          f.tiers
+            .slice(1)
+            .map((_, i) => roman[i + 2] + ' ' + studies[f.branch + (i + 2)].label)
+            .join(', '),
+        ],
+      ],
       'Equipment',
     ),
-    ...f.recipes
-      .slice()
+    ...[...f.recipes]
       .sort((a, b) => a.rank - b.rank)
       .map((r) =>
         card(
           r.label,
-          'Facility ' +
-            roman[r.rank] +
-            ' · ' +
-            f.stations[r.station] +
-            ' ' +
-            roman[r.rank] +
-            ' · ' +
-            r.role +
-            ' ' +
-            roman[r.level] +
-            ' · ' +
-            r.sec +
-            's',
-          'Inputs · ' + text(r.cost) + '<br>Result · ' + result(r) + '<br>Research · ' + techList(r.tech),
+          '',
+          [
+            ['Uses', bag(r.cost)],
+            [describe(r.out) ? 'Makes' : 'Result', result(r)],
+            ['Takes', seconds(r.sec)],
+            ['At', f.stations[r.station] + ' ' + roman[r.rank]],
+            ['Needs', r.role + ' ' + roman[r.level]],
+            ['Study first', studyNames(r.tech)],
+          ],
           'Rank ' + roman[r.rank],
         ),
       ),
-  ]
-  section('facility-' + f.id, f.title, buildingNotes[f.id], items)
-}
+  ])
 section(
   'forts',
-  'Takeover and defence',
-  'Each site progresses from unclaimed to claimed, secured, specialised, operational and upgraded. Secured neighbours within 14.5 m combine into a fortress during construction. Perimeters defend the connecting path. Once integrity reaches zero, bring a repair kit or 3 wood and 1 stone.',
+  'Taking over and defending',
+  'Walled buildings within 14.5 metres of each other join into one fort, and the wall protects the path between them. When a wall falls to nothing, repair it with a repair kit, or 3 wood and 1 stone.',
   [
-    card(
-      'Clear the building',
-      'Guard I · 4s plus 4s per indoor threat',
-      'Scavenge once for local materials in 5s. Take over in 6s. Hideaway shelters a survivor until recalled.',
-    ),
+    card('Taking a building', 'Clear it, search it once for supplies, then make it yours.', [
+      ['Clear', '4 seconds, and 4 more for each zombie inside, by a Guard I'],
+      ['Scavenge', seconds(5)],
+      ['Take over', seconds(6)],
+      ['Hide', 'Anyone can shelter in a cleared building until you call them back'],
+    ]),
     ...defences.map(([name, cost, , sec], i) =>
       card(
         name,
-        text(cost) + ' · ' + sec + 's · Builder ' + roman[Math.max(i, 1)],
-        [150, 350, 700, 1250][i] +
-          ' integrity · ' +
-          (i ? 'Research ' + tech.walls[i - 1][0] : 'Add 4s to join existing walls') +
-          '.',
-        wallNames[i + 1],
+        i ? '' : 'Joining the walls next door takes 4 seconds more.',
+        [
+          ['Strength', String([150, 350, 700, 1250][i])],
+          ['Uses', bag(cost)],
+          ['Takes', seconds(sec) + ', by a Builder ' + roman[Math.max(i, 1)]],
+          ['Study first', i && tech.walls[i - 1][0]],
+        ],
+        wallNames[i + 1] + ' walls',
       ),
     ),
     ...Object.entries(installations).map(([k, [label, r, hp]]) =>
       card(
         label,
-        '1 ' + slug(k) + ' · ' + 6 * r + 's · Builder ' + roman[Math.max(1, r - 1)],
-        'Adds ' +
-          hp +
-          ' integrity. ' +
-          (r > 1 ? 'Requires ' + studies['fortification' + r].label + '.' : 'No research required.'),
-        'Install',
+        '',
+        [
+          ['Adds', hp + ' strength'],
+          ['Uses', describe({ [k]: 1 })],
+          ['Takes', seconds(6 * r) + ', by a Builder ' + roman[Math.max(1, r - 1)]],
+          ['Study first', r > 1 && studies['fortification' + r].label],
+        ],
+        'Defences',
       ),
     ),
     card(
-      'Guard duty',
-      'Guard I · until recalled',
-      'Guards reduce wall damage. Towers, alarms, occupied guard posts and powered defences improve coverage. Deliver weapons and ammunition to let guards fire.',
+      'Standing guard',
+      'A guard halves the damage to a wall. Towers, alarms, guard positions and powered defences widen what they can cover. Send weapons and ammunition so they can shoot. They stay until you stand them down.',
     ),
   ],
 )
-for (const [key, labels] of Object.entries(branches)) {
-  const items = Object.values(studies)
-    .filter((r) => r.branch === key)
-    .map((r) => {
-      const unlocks = rows.filter((a) => a.tech.includes(r.key)).map((a) => a.label)
-      for (const f of sectors) if (f.branch === key) unlocks.push(f.title + ' stations ' + roman[r.rank + 1])
-      if (key === 'construction') unlocks.push('Building rank ' + roman[r.rank + 1])
+for (const [key, [title]] of Object.entries(branches)) {
+  const items = Object.values(studies).filter((r) => r.branch === key)
+  section(
+    'tech-' + key,
+    title,
+    items.length + ' studies at a Research Laboratory, one after another.',
+    items.map((r) => {
+      const unlocks = recipes.filter((a) => a.tech.includes(r.key)).map((a) => a.label)
+      for (const f of sectors)
+        if (f.branch === key) unlocks.push(f.title + ' workstations to ' + roman[r.rank + 1])
+      if (key === 'construction') unlocks.push('Buildings to rank ' + roman[r.rank + 1])
       if (key === 'fortification')
         unlocks.push(
           ...Object.values(installations)
             .filter(([, n]) => n === r.rank + 1)
             .map((a) => a[0]),
         )
-      if (key === 'training') unlocks.push('Barracks specialist development')
-      if (key === 'infection' && r.rank === 1) unlocks.push('Lower infection risk')
-      const next = Object.values(studies)
-        .filter((a) => a.tech.includes(r.key))
-        .map((a) => a.label)
+      if (key === 'training') unlocks.push('Training to rank ' + roman[r.rank + 1])
+      if (key === 'infection' && r.rank === 1) unlocks.push('A lower chance of infection')
       return card(
         r.label,
-        'Lab ' +
-          roman[r.rank] +
-          ' · ' +
-          sectors[5].stations[r.station] +
-          ' ' +
-          roman[r.rank] +
-          ' · Researcher ' +
-          roman[r.level] +
-          ' · ' +
-          r.sec +
-          's',
-        'Cost · ' +
-          text(r.cost) +
-          '<br>Prerequisites · ' +
-          techList(r.tech) +
-          '<br>Unlocks · ' +
-          unlocks.join(', ') +
-          (next.length ? '<br>Next studies · ' + next.join(', ') : ''),
-        'Tier ' + roman[r.rank + 1],
+        '',
+        [
+          ['Uses', bag(r.cost)],
+          ['Takes', seconds(r.sec)],
+          ['At', sectors[5].stations[r.station] + ' ' + roman[r.rank]],
+          ['Needs', 'Researcher ' + roman[r.level]],
+          ['Study first', studyNames(r.tech)],
+          ['Unlocks', list(unlocks)],
+          [
+            'Leads to',
+            list(
+              Object.values(studies)
+                .filter((a) => a.tech.includes(r.key))
+                .map((a) => a.label),
+            ),
+          ],
+        ],
+        'Rank ' + roman[r.rank + 1],
       )
-    })
-  section('tech-' + key, labels[0], 'Research Laboratory · ' + items.length + ' projects', items)
+    }),
+  )
 }
 section(
   'specialist',
-  'Specialist research',
-  'Complete each branch in order at the named workshop. The previous workshop study and the listed laboratory project are required.',
-  Object.entries(tech).flatMap(([k, arr]) => {
+  'Workshop studies',
+  'Six studies are carried out where the work is done, each one after the last.',
+  Object.entries(tech).flatMap(([k, all]) => {
     const f = sectors[k === 'arms' ? 4 : 0]
-    return arr.map(([name, cost, time, benefit], i) =>
+    return all.map(([name, cost, time, benefit], i) =>
       card(
         name,
-        f.title +
-          ' ' +
-          roman[i + 1] +
-          ' · ' +
-          f.stations[0] +
-          ' ' +
-          roman[i + 1] +
-          ' · ' +
-          f.role +
-          ' ' +
-          roman[i + 1] +
-          ' · ' +
-          time +
-          's',
-        'Cost · ' +
-          text(cost) +
-          '<br>Prerequisites · ' +
-          (i ? arr[i - 1][0] + ' + ' : '') +
-          studies[(k === 'arms' ? 'equipment' : 'fortification') + (i + 2)].label +
-          '<br>' +
-          benefit,
+        benefit,
+        [
+          ['At', f.title + ' ' + roman[i + 1] + ', ' + f.stations[0].toLowerCase() + ' ' + roman[i + 1]],
+          ['Uses', bag(cost)],
+          ['Takes', seconds(time)],
+          ['Needs', f.role + ' ' + roman[i + 1]],
+          [
+            'Study first',
+            list(
+              [
+                i && all[i - 1][0],
+                studies[(k === 'arms' ? 'equipment' : 'fortification') + (i + 2)].label,
+              ].filter(Boolean),
+            ),
+          ],
+        ],
+        k === 'arms' ? 'Weapons' : 'Walls',
       ),
     )
   }),
 )
 section(
   'families',
-  'Population and families',
-  'Reproduction is voluntary, adult-only and simulated in the background. The clock measures every interval in game time. New residents and expected births share the same capacity as radio recruits.',
+  'Families',
+  'Adults decide for themselves whether to have children. Everything is measured in game time, and newcomers and births share the same beds.',
   [
+    card('A home', 'Use a Barracks, or add a residential wing to any walled building.', [
+      ['Residential wing', '6 wood and 2 cloth, 14 seconds'],
+      ['Nursery', '1 bed, 2 cloth and 4 wood, 18 seconds, by a Nurse I'],
+      ['Schoolroom', '3 planks and 3 notes, 20 seconds, by a Researcher I'],
+      ['Extra beds', 'Up to three in each building, 6 seconds each'],
+    ]),
     card(
-      'Secure housing',
-      'Build a residential wing with 6 wood and 2 cloth in 14s or use Barracks.',
-      'Install up to three beds per secured site using one bed and 6s each. A nursery uses one bed, 2 cloth and 4 wood and takes a Nurse I 18s. A schoolroom uses 3 planks, 3 notes and a Researcher I for 20s.',
+      'Safe and well',
+      'Homes are looked at every six game hours. Each needs spare beds, walls of at least 40 strength, and 4 food and 4 water in store. There must also be a Medical Facility with walls, medicine and a doctor or nurse. A pregnancy uses 2 food and 2 water from the home, and 1 medicine from the clinic.',
     ),
     card(
-      'Health and happiness',
-      'Households are evaluated every 6 game hours.',
-      'Meet the housing threshold, maintain at least 40 integrity, keep 4 food and 4 water locally and assign a doctor or nurse to a secure Medical Facility with medicine. Each accepted pregnancy uses 2 local food, 2 water and 1 medicine at the clinic. Healthy, happy, unrelated adults independently choose whether to participate.',
+      'Growing up',
+      'Pregnancy lasts one to two game days. A newborn becomes a child after a day, a teenager after two more, and an adult two days after that. The nursery uses food and water. Lessons in a schoolroom give a new adult a head start in their trade.',
     ),
     card(
-      'Ageing',
-      'Pregnancy lasts 24–48 game hours.',
-      'At normal maturation a newborn becomes a child after 24h, a teenager after another 48h and an adult 48h later. The nursery uses food and water. School attendance improves the new adult’s starting profession XP.',
-    ),
-    card(
-      'Population settings',
-      'Options → Population growth',
-      'Adjust new pregnancies, chance, maturation speed, total population, spare beds, minimum clinic bed rank and happiness. The maximum is 36 residents. Lowering a limit preserves existing people and pregnancies.',
+      'Settings',
+      'Options, then Families, sets whether there are children at all, how likely they are, how fast they grow up, and how many people can live here, up to 36. Lowering a limit never removes anyone.',
     ),
   ],
 )
 section(
   'outbreak',
-  'Outbreak settings',
-  'Every dawn adds a percentage of the original statistic, without compounding. With default settings the multipliers on Days 1, 2, 11 and 21 are 1.00, 1.05, 1.50 and 2.00. Wounded zombies retain current health unless a new lower maximum forces a clamp.',
+  'How zombies get stronger',
+  'Each dawn adds a share of the strength they started with. With the usual settings that is ×1.00 on day 1, ×1.05 on day 2, ×1.50 on day 11 and ×2.00 from day 21.',
   [
     ...Object.entries(levels).map(([k, a]) =>
-      card(
-        k,
-        a.people + ' survivors · ' + a.zombies + ' starting zombies',
-        'Base speed ×' +
-          a.speed +
-          ' · attack damage ×' +
-          a.damage +
-          '. Night doubles attack damage after other modifiers.',
-      ),
+      card(k, '', [
+        ['Survivors', String(a.people)],
+        ['Zombies at the start', String(a.zombies)],
+        ['Speed', '×' + a.speed],
+        ['Damage', '×' + a.damage],
+      ]),
     ),
+    card('At night', 'From 20:00 to 06:00 every hit does twice the damage, on top of everything else.'),
     card(
-      'Daily evolution',
-      'Options → Zombie Difficulty',
-      'Speed, maximum health and damage each default to +5% daily and a +100% ceiling. Each stat has separate settings. The settlement Outbreak panel shows the current game day, modifiers and caps. The population cap continues to increase independently.',
+      'Settings',
+      'Options, then Zombie strength, changes how much faster, tougher and stronger they get each day, and where it stops. Settlement, then Outbreak, shows how strong they are today.',
     ),
   ],
 )
-const style = `*{box-sizing:border-box}html{scroll-padding-top:98px}body{margin:0;background:#0b191c;color:#e4f1ed;font:16px/1.56 system-ui,sans-serif}main,header,nav>div{width:min(1120px,94vw);margin:auto}header{padding:56px 10px 25px}h1,h2{font:normal clamp(30px,5vw,50px)/1.06 Georgia,serif;margin:.3em 0}h2{font-size:32px}p{color:#b6cdca;margin:8px 0 19px;max-width:80ch}b,a{color:#78f0d7}small{color:#ffc071;font-weight:700;letter-spacing:.055em}nav{position:sticky;top:0;background:#0c1b1ff7;padding:10px 0;border-block:1px solid #315355;z-index:2}nav>div{display:flex;gap:7px}input,select{background:#193034;color:inherit;border:1px solid #507071;border-radius:8px;min-width:0;padding:12px;font:inherit;flex:1}section{padding:25px 8px 12px}section>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr));gap:12px}article{background:#12272b;padding:18px;border-radius:10px;border:1px solid #274345;overflow-wrap:anywhere;font-size:14px}h3{margin:3px 0 9px;font-size:18px;color:#8ff2dc}article p{font-size:14px;margin:0 0 10px}a{float:right}footer{text-align:center;padding:48px}#empty{margin:38px} @media print{nav,a{display:none}article{break-inside:avoid}*{color:#111!important;background:white!important}}`
-const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Alderwick · Settlement handbook</title><style>${style}</style>
-<header><a href="./">Play Alderwick</a><small>ALDERWICK &nbsp; / &nbsp; FIELD GUIDE</small><h1>Settlement handbook</h1>
-<p>13 facilities · 41 workstations · 66 resources · 121 facility orders · 62 research projects</p></header>
-<nav><div><input type="search" aria-label="Search the handbook" placeholder="Search items, jobs or research"><select aria-label="Go to chapter"><option value="">Chapters</option>${sections.map((x) => '<option value="' + x.id + '">' + x.title + '</option>').join('')}</select></div></nav>
-<main><p id="empty" hidden>No matching entries. Try a resource or building name.</p>${sections.map((x) => '<section id="' + x.id + '"><h2>' + x.title + '</h2><p>' + x.lead + '</p><div>' + x.items.map((a) => '<article><small>' + a.tag + '</small><h3>' + a.title + '</h3><p>' + a.sub + '</p>' + a.body + '</article>').join('') + '</div></section>').join('')}</main><footer>ALDERWICK &nbsp; / &nbsp; THE LAST COUNTY</footer>
+
+const escape = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const style = `
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:92px}
+body{margin:0;background:#0b181a;color:#eef2ea;font:16px/1.55 system-ui,sans-serif}
+header,main,nav>div,footer{width:min(1160px,100% - 32px);margin:auto}
+header{padding:52px 0 26px}
+h1,h2{font:400 clamp(36px,6vw,60px)/1.05 Georgia,'Times New Roman',serif;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h2{font-size:clamp(27px,3.4vw,36px);margin:0 0 6px}
+p{margin:0;max-width:70ch;color:#bccfc8;text-wrap:pretty}
+header p{font-size:18px;margin-bottom:20px}
+a{color:#0a2622;background:#61edce;font-weight:650;text-decoration:none;padding:11px 18px;border-radius:9px;display:inline-block}
+nav{position:sticky;top:0;background:#0b181af5;padding:12px 0;border-block:1px solid #2a4042;z-index:2}
+nav>div{display:flex;gap:9px}
+input,select{background:#152c2d;color:inherit;border:1px solid #47666a;border-radius:9px;min-width:0;height:48px;padding:0 14px;font:inherit;flex:1}
+:focus-visible{outline:3px solid #61edce;outline-offset:2px}
+section{padding:38px 0 6px}
+section>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:12px;margin-top:18px}
+article{background:#10262a;padding:17px 18px 18px;border-radius:11px;overflow-wrap:anywhere;font-size:15px}
+article p{font-size:15px}
+h3{margin:0 0 7px;font-size:17px;line-height:1.3;color:#fff;display:flex;gap:12px;justify-content:space-between}
+h3 span{color:#f5bf70;font-size:13px;font-weight:600;white-space:nowrap;padding-top:2px}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
+p+dl{margin-top:11px}
+dt{color:#8fb3ab}
+dd{margin:0}
+#empty{padding:44px 0}
+footer{padding:60px 0;color:#8fb3ab}
+@media(max-width:480px){dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:7px}}
+@media print{nav,header a{display:none}article{break-inside:avoid;border:1px solid #999}*{color:#111!important;background:#fff!important}}`
+const draw = ({ title, body, facts, tag }) =>
+  `<article><h3>${escape(title)}${tag ? `<span>${escape(tag)}</span>` : ''}</h3>${body ? `<p>${escape(body)}</p>` : ''}${
+    facts.length
+      ? `<dl>${facts.map(([k, v]) => `<dt>${escape(k)}</dt><dd>${escape(v)}</dd>`).join('')}</dl>`
+      : ''
+  }</article>`
+const workstations = sectors.reduce((n, f) => n + f.stations.length, 0),
+  projects = Object.keys(studies).length + Object.values(tech).flat().length
+const page = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b181a">
+<title>Alderwick settlement handbook</title>
+<style>${style}</style>
+</head>
+<body>
+<header>
+<h1>Settlement handbook</h1>
+<p>Everything in Alderwick: ${sectors.length} workplaces, ${workstations} workstations, ${resources.length} kinds of goods, ${recipes.length} jobs and ${projects} studies.</p>
+<a href="./">Play Alderwick</a>
+</header>
+<nav aria-label="Handbook"><div><input type="search" aria-label="Search the handbook" placeholder="Search"><select aria-label="Go to a chapter"><option value="">Chapters</option>${sections
+  .map((x) => `<option value="${x.id}">${escape(x.title)}</option>`)
+  .join('')}</select></div></nav>
+<main>
+<p id="empty" hidden>Nothing matches that. Try the name of a building, a job or something you need.</p>
+${sections
+  .map(
+    (x) =>
+      `<section id="${x.id}"><h2>${escape(x.title)}</h2><p>${escape(x.lead)}</p><div>${x.items.map(draw).join('')}</div></section>`,
+  )
+  .join('\n')}
+</main>
+<footer>Alderwick, village survival in the West Country</footer>
 <script>
 const input=document.querySelector('input'),select=document.querySelector('select')
+const chapters=[...document.querySelectorAll('section')].map(s=>({s,title:s.querySelector('h2').textContent.toLowerCase(),cards:[...s.querySelectorAll('article')].map(a=>({a,words:a.textContent.toLowerCase()}))}))
 function search(){
+ const words=input.value.trim().toLowerCase()
  let found=false
- const q=input.value.trim().toLowerCase()
- for(const s of document.querySelectorAll('section')){
-  const all=s.querySelector('h2').textContent.toLowerCase().includes(q)
-  let show=false
-  for(const a of s.querySelectorAll('article')){
-    a.hidden=!all&&!a.textContent.toLowerCase().includes(q)
-    if(!a.hidden)show=true
+ for(const {s,title,cards} of chapters){
+  const all=title.includes(words)
+  let some=false
+  for(const c of cards){
+   c.a.hidden=!all&&!c.words.includes(words)
+   some||=!c.a.hidden
   }
-  s.hidden=!show
-  found=found||show
+  s.hidden=!some
+  found||=some
  }
  document.querySelector('#empty').hidden=found
 }
 input.oninput=()=>{search();scrollTo(0,document.querySelector('header').offsetHeight)}
 select.onchange=()=>{input.value='';search();if(select.value)document.getElementById(select.value).scrollIntoView();else scrollTo(0,0)}
-</script></html>`
+</script>
+</body>
+</html>
+`
 writeFileSync(process.argv[2] || '../handbook.html', page)

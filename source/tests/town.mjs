@@ -64,6 +64,7 @@ function run(i, op, n = 2400) {
   assert.equal(inTransit.s.stock.Wood + inTransit.s.jobs.reduce((n, j) => n + (j?.cargo || 0), 0), 17)
   start(inTransit)
   until(() => m.s.sites[7].local.Charcoal === 4)
+  read()
   assert.equal(m.s.stock.Wood, 14)
   const x = m.s.sites[5].local.Wood
   order(5, 'minimum', { good: 'Wood', target: x, priority: 3 })
@@ -73,7 +74,6 @@ function run(i, op, n = 2400) {
   order(5, 'minimum', { good: 'Wood', target: 0, priority: 3 })
   until(() => m.s.sites[7].local.Wood > 0)
   msg({ command: { op: 'removeRoute', key: m.s.routes[0]?.key ?? -5 } })
-  const y = m.s.stock.Wood
   order(5, 'recipe0', { target: 13, priority: 3 })
   until(() => m.s.sites[5].local.Wood >= 13)
   advance(400)

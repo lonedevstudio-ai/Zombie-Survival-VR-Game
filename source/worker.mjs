@@ -6,19 +6,16 @@ import {
   daytime,
   legacyOffset,
   populationLimit,
-  resources,
   levels,
   initial,
-  shortage,
-  describe,
-  researchFor,
   neighbours,
   names,
-  rations,
   title,
 } from './economy.mjs'
 import { migrate, totals, credit, skill, protectedSite } from './rules.mjs'
 import { settlement, workPoint } from './town.mjs'
+import { slug } from './catalog.mjs'
+import { summarise } from './advice.mjs'
 let town,
   ai,
   sim,
@@ -28,7 +25,10 @@ let town,
   timer,
   speed = 1,
   active = false,
-  dirty = false
+  dirty = false,
+  // Buffers come back from the page once they have been drawn.
+  spare = []
+const SAFE_START = 26
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
 function road(p) {
   let best = Infinity,
@@ -65,7 +65,7 @@ function start(d) {
     sites: B.map((b, id) => ({ sector: -1, wall: 0, threat: id > 2 && id % 3 === 0 ? 1 + (id % 4) : 0 })),
     jobs: Array(people).fill(null),
     research: { arms: 0, walls: 0 },
-    log: ['Starter supplies at Chapel 01. Scavenge, claim and build a barricade.'],
+    log: ['Your starter supplies are in Chapel 01.'],
   }
   if (d.save) {
     const v = d.save
@@ -77,15 +77,39 @@ function start(d) {
     v.agents.forEach((a, i) => Object.assign(sim.agents[i], a))
   } else {
     const spawn = [53, 42, 33, 48, 27, 0, 38, 23, 21, 45, 14, 40, 10, 29, 8, 35]
+    const placed = []
     for (let i = 0; i < sim.count; i++) {
-      const [a, b] =
-        edges[
-          (i < people ? [25, 7, 34, 28, 31, 37, 46, 16, 21, 42, 35, 2][i] : spawn[i - people]) ??
-            (i * 13 + 3) % edges.length
-        ]
-      const f = 0.32 + sim.rand() * 0.36
+      let a, b, f, x, y
+      const at = (edge) => {
+        ;[a, b] = edges[edge]
+        f = 0.32 + sim.rand() * 0.36
+        x = nodes[a][0] * (1 - f) + nodes[b][0] * f
+        y = nodes[a][1] * (1 - f) + nodes[b][1] * f
+      }
+      at(
+        (i < people ? [25, 7, 34, 28, 31, 37, 46, 16, 21, 42, 35, 2][i] : spawn[i - people]) ??
+          (i * 13 + 3) % edges.length,
+      )
+      // Nobody should be bitten before the player has looked at the map. Move a
+      // zombie that starts close to someone to the farthest of a few streets.
+      const gap = () => Math.min(...placed.map((p) => Math.hypot(p[0] - x, p[1] - y)))
+      if (i < people) placed.push([x, y])
+      else if (gap() < SAFE_START) {
+        let best = -1,
+          keep
+        for (let n = 0; n < 24 && best < SAFE_START; n++) {
+          at(Math.floor(sim.rand() * edges.length))
+          const d = gap()
+          if (d > best) {
+            best = d
+            keep = [a, b, f, x, y]
+          }
+        }
+        ;[a, b, f, x, y] = keep
+      }
       Object.assign(sim.agents[i], { a, b, progress: f })
-      for (let k = 0; k < 2; k++) sim.data[i * 9 + k] = nodes[a][k] * (1 - f) + nodes[b][k] * f
+      sim.data[i * 9] = x
+      sim.data[i * 9 + 1] = y
     }
   }
   migrate(s)
@@ -127,7 +151,7 @@ function recover(drop) {
   path(j, i, id, pos)
   sim.agents[i].busy = true
   drop.assigned = i
-  note(names[i] + ' sent for dropped ' + good)
+  note(names[i] + ' is fetching the dropped ' + slug(good).toLowerCase())
 }
 function lost(i) {
   const j = s.jobs[i],
@@ -146,7 +170,7 @@ function lost(i) {
       cargo: j.cargo,
       auto: sim.tick + 50,
     })
-    note(names[i] + ' died · ' + j.cargo + ' ' + j.good + ' dropped')
+    note(names[i] + ' was killed and dropped ' + j.cargo + ' ' + slug(j.good).toLowerCase())
   } else {
     if (j?.pickup) {
       const drop = s.drops.find((x) => x.key === j.pickup)
@@ -154,7 +178,7 @@ function lost(i) {
       drop.auto = sim.tick + 50
     }
     if (j?.cost) credit(s.sites[j.id].local, j.cost)
-    note(names[i] + ' died from a zombie attack')
+    note(names[i] + ' was killed by a zombie')
   }
 }
 function command(c) {
@@ -177,7 +201,7 @@ function waves() {
     cap = populationLimit(s.level, t, s.clockOffset)
   if (cap !== s.limit) {
     s.limit = cap
-    note('Dawn · Zombie limit increased to ' + cap)
+    note('Dawn. Up to ' + cap + ' zombies may roam today')
   }
   let vacant = -1
   for (let k = sim.people; k < sim.count; k++) {
@@ -310,7 +334,7 @@ function work() {
         (q.mods.FortressKits ? 0.5 : 1) *
         (fort.guard >= 0 ? 0.5 : 1)
       q.integrity = Math.max(0, q.integrity - hit)
-      if (!q.integrity) note('Breach at ' + title(fort.id, q) + ' · repair perimeter')
+      if (!q.integrity) note('Walls down at ' + title(fort.id, q) + '. Repair them')
       for (const id of near[fort.id])
         if (protectedSite(s.sites[id]) && Math.hypot(B[id].x - x, B[id].y - y) < fort.radius + 3)
           a.disperse = t + 110
@@ -357,7 +381,7 @@ function work() {
         h.cool = t + 35
         const damage = (night ? 2 : 1) * a.attack * (gear.HeavyArmour ? 0.45 : gear.Armour ? 0.7 : 1)
         s.hp[i] = Math.max(0, Math.round((s.hp[i] - damage) * 100) / 100)
-        note(names[i] + ' hit · −' + Number(damage.toFixed(2)) + ' HP')
+        note(names[i] + ' was hit and lost ' + Math.ceil(damage) + ' health')
         const care = (s.care[i] ??= { infected: false })
         if (sim.rand() < (s.learned.infection2 ? 0.54 : 0.65)) care.infected = true
         if (!s.hp[i]) lost(i)
@@ -376,7 +400,7 @@ function work() {
           path(care, i, care.id)
           agent.busy = true
           agent.safe = false
-          note(names[i] + ' returning for quarantine')
+          note(names[i] + ' is going home to be checked')
         }
       }
       if (care.route) {
@@ -418,13 +442,13 @@ function work() {
                   r = c.role === 'Nurse' ? 'Nurse' : 'Doctor'
                 c.xp[r] = Math.min(100, (c.xp[r] || 0) + 5)
               }
-          note(names[i] + ' entered quarantine')
+          note(names[i] + ' is being checked over')
         }
         if (t < care.until && !care.treating) return
         if (care.infected && !care.treating) {
           care.treating = true
           care.until = t + Math.ceil((clinic ? 450 : 900) / factor)
-          note(names[i] + ' tested positive')
+          note(names[i] + ' is infected')
         }
         if (care.treating && !care.treated) {
           const med = supply(['Suppressants', 'Treatments', 'Antibiotics', 'Medicine', 'Disinfectant'])
@@ -445,7 +469,7 @@ function work() {
         s.care[i] = null
         agent.safe = false
         agent.cool = t + 150
-        note(names[i] + (care.infected ? ' recovered' : ' tested clear'))
+        note(names[i] + (care.infected ? ' has recovered' : ' is all clear'))
         if (j) {
           path(
             j,
@@ -478,31 +502,57 @@ function work() {
     town.advance(i, j)
   })
 }
-let lastSavedPeriod = -1
+// Saves are turned into text here, never on the page, because the page has a
+// headset frame to draw every 14 ms. Positions go out every tick. The rest of
+// the state follows a few times a second, or at once when something happens.
+const AUTOSAVE = 12000,
+  QUIET = 5
+let savedAt = 0,
+  stateAt = -Infinity,
+  pace = '',
+  asleep = false
+const clockNow = () => performance.now()
 function send(save = false, frame = false, exiting = false) {
-  s.stock = totals(s)
-  s.alive = sim.count - sim.people
-  for (let i = sim.people; i < sim.count; i++) if (sim.agents[i].dead) s.alive--
-  const msg = { s, exiting, tick: sim.tick, bell: Math.max(0, sim.noiseUntil - sim.tick) }
-  if (save || dirty || Math.floor(sim.tick / 30) !== lastSavedPeriod)
-    msg.save = {
+  const msg = { exiting, tick: sim.tick, bell: Math.max(0, sim.noiseUntil - sim.tick) }
+  const due = sim.tick - stateAt
+  if (!frame || save || due >= QUIET * speed || due < 0 || (dirty && due >= 2)) {
+    s.stock = totals(s)
+    s.alive = sim.count - sim.people
+    for (let i = sim.people; i < sim.count; i++) if (sim.agents[i].dead) s.alive--
+    msg.s = s
+    stateAt = sim.tick
+    dirty = false
+  }
+  if (save || clockNow() - savedAt > AUTOSAVE) {
+    savedAt = clockNow()
+    const time = Date.now()
+    msg.meta = summarise({ s, tick: sim.tick, time })
+    msg.save = JSON.stringify({
       s,
       tick: sim.tick,
       bell: sim.noiseUntil,
       seed: sim.rand.state(),
       data: Array.from(sim.active),
       agents: sim.agents.slice(0, sim.count),
-    }
-  if (msg.save) lastSavedPeriod = Math.floor(sim.tick / 30)
-  dirty = false
+      time,
+    })
+  }
   if (frame) {
-    const people = new Float32Array(SURVIVORS * 4),
-      zombies = new Float32Array(ZOMBIES * 4)
+    const { people, zombies } = spare.pop() || {
+      people: new Float32Array(SURVIVORS * 4),
+      zombies: new Float32Array(ZOMBIES * 4),
+    }
     sim.snapshot(people, zombies)
-    const pace = new Float32Array(ZOMBIES)
-    for (let z = sim.people; z < sim.count; z++)
-      pace[z - sim.people] = sim.zombieSpeed * (sim.agents[z].baseSpeed || 1)
-    msg.pace = pace
+    // Walking speed only changes at dawn or when a new zombie climbs out.
+    let sum = 0
+    for (let z = sim.people; z < sim.count; z++) sum += (sim.agents[z].baseSpeed || 1) * (z + 1)
+    const key = [sim.people, sim.count, sim.zombieSpeed, sum].join()
+    if (key !== pace) {
+      pace = key
+      msg.pace = new Float32Array(ZOMBIES)
+      for (let z = sim.people; z < sim.count; z++)
+        msg.pace[z - sim.people] = sim.zombieSpeed * (sim.agents[z].baseSpeed || 1)
+    }
     Object.assign(msg, {
       frame: { people, zombies },
       people: sim.people,
@@ -532,11 +582,23 @@ function step() {
       break
     }
   }
+  // Falling asleep and waking are worth showing straight away.
+  if (asleep !== !!s.sleeping) {
+    asleep = !!s.sleeping
+    dirty = true
+  }
   send(false, true)
 }
 self.onmessage = ({ data: d }) => {
-  if (d.frame) return
-  if (d.start) start(d)
+  if (d.frame) {
+    if (spare.length < 2) spare.push(d.frame)
+    return
+  }
+  if (d.start) {
+    pace = ''
+    stateAt = -Infinity
+    start(d)
+  }
   if (!sim) return
   if (d.settings && !d.start) {
     s.settings = structuredClone(d.settings)
@@ -544,11 +606,14 @@ self.onmessage = ({ data: d }) => {
   }
   if (d.command) command(d.command)
   if (d.bell) sim.bell()
+  let paused = false
   if (d.active !== undefined) {
+    paused = active && !d.active
     active = d.active
     speed = d.speed || 1
     clearInterval(timer)
     if (active) timer = setInterval(step, 100 / speed)
   }
-  send(true, !!d.start, d.exiting)
+  // Save when asked and whenever play stops, but not on every button press.
+  send(!!(d.save || d.start || d.exiting || (paused && clockNow() - savedAt > 1500)), !!d.start, d.exiting)
 }

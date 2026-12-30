@@ -164,8 +164,7 @@ export function soundscape(settings, buildings, createBank) {
     reply = null
     delete next.chat
     delete next.moan
-    for (const v of playing)
-      if (v.loc && (v.group === 'people' || v.group === 'zombies')) stop(v)
+    for (const v of playing) if (v.loc && (v.group === 'people' || v.group === 'zombies')) stop(v)
   }
   function channel(key, group, gain, loc, pan = 0) {
     const g = ctx.createGain(),
@@ -353,7 +352,8 @@ export function soundscape(settings, buildings, createBank) {
     if (!d.frame) return
     const prev = state
     frame = d.frame
-    state = d.s
+    state = d.s || state
+    if (!state) return
     const advancing = d.tick > lastTick
     lastTick = d.tick
     if (!active || !advancing || hidden || !ready() || ctx.state !== 'running' || !level('master')) return
@@ -410,13 +410,63 @@ export function soundscape(settings, buildings, createBank) {
       v.g.gain.setTargetAtTime(v.gain * gain, ctx.currentTime, 0.05)
     }
   }
-  function status() {
-    if (!level('master')) return 'Master muted'
-    if (failed) return 'Audio unavailable in this browser'
-    if (ctx?.state !== 'running') return 'Select Test bell to start sound'
-    return !bank.size && !worker
-      ? 'Bell only · reopen the game for ambience'
-      : 'Stereo · levels saved on this device'
+  // Quiet wooden taps for the menus. Made once, then replayed from memory.
+  const taps = new Map()
+  let lastTap = -1
+  function cue(kind) {
+    wake()
+    if (!available('effects') || !ctx.createBuffer) return
+    const now = ctx.currentTime,
+      [length, amount, notes] = {
+        press: [0.07, 0.2, [[0, 640, 480, 62]]],
+        back: [0.08, 0.17, [[0, 430, 320, 55]]],
+        move: [0.05, 0.12, [[0, 760, 690, 95]]],
+        alert: [
+          0.5,
+          0.24,
+          [
+            [0, 520, 515, 11],
+            [0.17, 392, 388, 10],
+          ],
+        ],
+      }[kind]
+    if (now - lastTap < 0.045 && lastTap >= 0) return
+    lastTap = now
+    if (!taps.has(kind)) {
+      const rate = 22050,
+        data = new Float32Array(Math.ceil(length * rate))
+      for (const [from, high, low, fall] of notes) {
+        let phase = 0
+        for (let i = Math.floor(from * rate); i < data.length; i++) {
+          const t = i / rate - from
+          phase += (Math.PI * 2 * (low + (high - low) * Math.exp(-t * 40))) / rate
+          const knock = t < 0.004 ? (Math.random() * 2 - 1) * (1 - t / 0.004) * 0.5 : 0
+          data[i] +=
+            (Math.sin(phase) + 0.28 * Math.sin(phase * 2.76) + knock) *
+            Math.exp(-t * fall) *
+            Math.min(1, t * 900)
+        }
+      }
+      for (let i = 0; i < 80; i++) data[data.length - 1 - i] *= i / 80
+      const buffer = ctx.createBuffer(1, data.length, rate)
+      buffer.copyToChannel(data, 0)
+      taps.set(kind, buffer)
+    }
+    const source = ctx.createBufferSource(),
+      gain = ctx.createGain()
+    source.buffer = taps.get(kind)
+    gain.gain.value = amount
+    source.connect(gain).connect(buses.effects)
+    source.onended = () => gain.disconnect()
+    source.start(now)
   }
-  return { wake, enable, reset, setFullZoom, update, orient, previewSound, bell, status }
+  function status() {
+    if (!level('master')) return 'Everything is switched off.'
+    if (failed) return 'This browser cannot play sound.'
+    if (ctx?.state !== 'running') return 'Test the bell to start the sound.'
+    return !bank.size && !worker
+      ? 'Only the bell is working. Reopen the game to hear the village.'
+      : 'Saved on this device.'
+  }
+  return { wake, enable, reset, setFullZoom, update, orient, previewSound, bell, cue, status }
 }

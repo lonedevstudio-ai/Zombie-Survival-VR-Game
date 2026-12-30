@@ -1,0 +1,253 @@
+// Everything on the map that changes while you watch: health, loads, work in
+// progress, claims under way, and a pulse wherever something has gone wrong.
+import * as T from './three.mjs'
+import { W, H, U, SURVIVORS } from './layout.mjs'
+
+const local = (x, y) => [(x - W / 2) * U, (H / 2 - y) * U]
+const PULSE = 2600
+const MAX = 60
+// Little bars that always face the player, whichever way the map is turned.
+// The ones over people read the same two poses as the bodies on the graphics
+// card, so they move as smoothly as the crowd and cost nothing per frame.
+function bars(name, count, people) {
+  const g = new T.InstancedBufferGeometry(),
+    fill = new T.InstancedBufferAttribute(new Float32Array(count * 3), 3),
+    spot = people ? null : new T.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+  g.setAttribute(
+    'position',
+    new T.Float32BufferAttribute([-0.5, -0.5, 0, 0.9, -0.5, 0, 0.9, 0.5, 0, -0.5, 0.5, 0], 3),
+  )
+  g.setIndex([0, 1, 2, 0, 2, 3])
+  g.setAttribute('fill', fill.setUsage(T.DynamicDrawUsage))
+  if (people) for (const name of ['poseA', 'poseB']) g.setAttribute(name, people.geometry.getAttribute(name))
+  else g.setAttribute('spot', spot.setUsage(T.DynamicDrawUsage))
+  g.instanceCount = 0
+  const mesh = new T.Mesh(
+    g,
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: people ? { mixB: people.uniforms.mixB } : {},
+      vertexShader: `
+${
+  people
+    ? `attribute vec4 poseA,poseB;
+uniform float mixB;
+vec3 place(){
+  vec2 xy=mix(poseA.xy,poseB.xy,mixB);
+  if(poseA.w<0.||poseB.w<0.)xy=(mixB<.5?poseA:poseB).xy;
+  return vec3(xy,4.8);
+}`
+    : 'attribute vec3 spot;vec3 place(){return spot;}'
+}
+attribute vec3 fill;
+varying vec2 at;
+varying vec3 state;
+void main(){
+  state=fill;
+  at=vec2(position.x+.5,position.y+.5);
+  vec3 p=place();
+  vec4 v=modelViewMatrix*vec4(vec3(p.x-${W / 2}.0,${H / 2}.0-p.y,p.z)*${U},1.);
+  float size=length(modelMatrix[0].xyz);
+  v.xy+=(position.xy*vec2(${people ? '.0142,.0036' : '.021,.0034'})+vec2(0.,${people ? '.0052' : '.0042'}))*size;
+  // Slide towards the eye without moving on screen, so roofs and trees never
+  // hide a bar but a hand held over the map does.
+  if(projectionMatrix[2][3]<0.)v.xyz*=1.-.032*size/length(v.xyz);
+  else v.z+=.032*size;
+  gl_Position=fill.x<=0.?vec4(2.,2.,2.,1.):projectionMatrix*v;
+}`,
+      fragmentShader: `
+varying vec2 at;
+varying vec3 state;
+void main(){
+  vec3 col;
+  if(at.x<=1.){
+    vec3 full=state.y<.5?vec3(.28,1.,.75):state.y<1.5?vec3(1.,.68,.23):state.y<2.5?vec3(1.,.31,.26):state.y<3.5?vec3(.48,.74,1.):vec3(1.,.82,.41);
+    bool inside=at.x>.03&&at.x<.97&&at.y>.17&&at.y<.83;
+    col=inside?((at.x-.03)/.94<state.x?full:vec3(.13,.16,.18)):vec3(.05,.08,.1);
+  }else{
+    if(state.z<.5||at.x<1.08)discard;
+    col=state.z>1.5?vec3(1.,.7,.17):vec3(.72,.86,.86);
+  }
+  gl_FragColor=vec4(pow(col,vec3(2.2)),1.);
+  #include <colorspace_fragment>
+}`,
+    }),
+  )
+  mesh.name = name
+  mesh.frustumCulled = false
+  mesh.renderOrder = people ? 88 : 86
+  return { mesh, fill, spot }
+}
+export function movingMarks({ root, buildings }) {
+  const matrix = new T.Matrix4(),
+    tint = new T.Color()
+  // A small flag on any building that is being searched or taken over.
+  const flags = new T.InstancedMesh(
+      new T.BoxGeometry(1, 1, 1),
+      new T.MeshBasicMaterial(),
+      buildings.length * 2,
+    ),
+    work = bars('Work', MAX)
+  const rings = new T.InstancedMesh(
+    new T.RingGeometry(0.74, 1, 40),
+    new T.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      blending: T.AdditiveBlending,
+      toneMapped: false,
+    }),
+    14,
+  )
+  for (const [m, order, name] of [
+    [flags, 0, 'Flags'],
+    [rings, 90, 'Pulses'],
+  ]) {
+    m.name = name
+    m.frustumCulled = false
+    m.renderOrder = order
+    m.count = 0
+    root.add(m)
+  }
+  root.add(work.mesh)
+  let lives,
+    people,
+    who = -1,
+    before,
+    pulses = [],
+    now = 0
+  function detach() {
+    if (!lives) return
+    root.remove(lives.mesh)
+    lives.mesh.geometry.dispose()
+    lives.mesh.material.dispose()
+    lives = null
+  }
+  function health(s) {
+    if (!lives) return
+    s.hp.forEach((hp, i) => {
+      const j = s.jobs[i],
+        tone = s.care[i]?.arrived ? 3 : hp > 70 ? 0 : hp > 35 ? 1 : 2
+      lives.fill.setXYZ(i, hp / 100, tone, j?.op === 'trade' ? (j.cargo ? 2 : j.vehicle ? 1 : 0) : 0)
+    })
+    lives.mesh.geometry.instanceCount = s.hp.length
+    lives.fill.needsUpdate = true
+  }
+  function jobs(s) {
+    let n = 0
+    flags.count = 0
+    function block(x, y, z, w, h, d, color) {
+      const i = flags.count++
+      const [u, v] = local(x, y)
+      flags.setMatrixAt(i, matrix.makeScale(w * U, h * U, d * U).setPosition(u, v, z * U))
+      flags.setColorAt(i, tint.setHex(color))
+    }
+    const flagged = new Set()
+    for (const j of s.jobs) {
+      if (!j || j.op === 'trade') continue
+      const b = buildings[j.id]
+      if (!s.sites[j.id].owned && !flagged.has(j.id)) {
+        flagged.add(j.id)
+        block(b.x, b.y, b.height + 1.5, 0.32, 0.32, 5, 0x463d31)
+        block(b.x + 1.1, b.y, b.height + 3.2, 2, 0.45, 1.5, 0xffb933)
+      }
+      if (!j.total || !(j.arrived || j.evacuated) || n >= MAX) continue
+      work.spot.setXYZ(n, b.x, b.y, b.height + 4)
+      work.fill.setXYZ(
+        n++,
+        Math.min(1, Math.max(0.02, j.done / j.total)),
+        j.evacuated || j.stalled ? 2 : 4,
+        0,
+      )
+    }
+    work.mesh.geometry.instanceCount = n
+    work.spot.needsUpdate = work.fill.needsUpdate = true
+    flags.instanceMatrix.needsUpdate = true
+    if (flags.instanceColor) flags.instanceColor.needsUpdate = true
+  }
+  function pulse(at, color) {
+    pulses.push({ ...at, color, start: now })
+    if (pulses.length > 12) pulses.shift()
+  }
+  const place = (p) => {
+    if (p.who === undefined) return [p.x, p.y]
+    const k = p.who * 4
+    return people && k + 3 < people.length && people[k + 3] >= 0 ? [people[k], people[k + 1]] : null
+  }
+  // One list drives both the 3D rings and the flat map.
+  function visible(clock) {
+    const out = []
+    for (const p of pulses) {
+      const age = (clock - p.start) / PULSE,
+        at = place(p)
+      if (age >= 1 || !at) continue
+      const beat = (age * 2) % 1
+      out.push({
+        x: at[0],
+        y: at[1],
+        r: 1.5 + 6.5 * beat,
+        light: (1 - beat) * (1 - age * 0.5),
+        color: p.color,
+      })
+    }
+    if (who >= 0) {
+      const at = place({ who })
+      if (at)
+        out.push({ x: at[0], y: at[1], r: 3 + 0.35 * Math.sin(clock * 0.005), light: 0.95, color: 0x4dffd9 })
+    }
+    return out
+  }
+  return {
+    attach(crowd) {
+      detach()
+      lives = bars('Health', SURVIVORS, crowd.people)
+      root.add(lives.mesh)
+      before = null
+      pulses = []
+    },
+    hide() {
+      detach()
+      flags.count = rings.count = work.mesh.geometry.instanceCount = 0
+      who = -1
+      people = before = null
+      pulses = []
+    },
+    move: (positions) => (people = positions),
+    update(s) {
+      now = performance.now()
+      const seen = { hp: s.hp, walls: s.sites.map((q) => (q.wall ? q.integrity : -1)) }
+      if (before && before.hp !== seen.hp) {
+        seen.hp.forEach((hp, i) => {
+          if (hp < before.hp[i])
+            pulse(
+              hp ? { who: i } : { x: place({ who: i })?.[0] ?? 0, y: place({ who: i })?.[1] ?? 0 },
+              0xff4a38,
+            )
+        })
+        seen.walls.forEach((n, i) => {
+          if (!n && before.walls[i] > 0) pulse({ x: buildings[i].x, y: buildings[i].y }, 0xff8a2a)
+        })
+      }
+      before = seen
+      health(s)
+      jobs(s)
+    },
+    follow: (i) => (who = i),
+    rings: visible,
+    draw(clock, shown) {
+      if (lives) lives.mesh.visible = shown
+      flags.visible = work.mesh.visible = shown
+      const list = shown ? visible(clock) : []
+      rings.count = list.length
+      if (!list.length) return
+      list.forEach((p, i) => {
+        const [x, y] = local(p.x, p.y)
+        rings.setMatrixAt(i, matrix.makeScale(p.r * U, p.r * U, 1).setPosition(x, y, 0.006))
+        rings.setColorAt(i, tint.setHex(p.color).multiplyScalar(p.light))
+      })
+      rings.instanceMatrix.needsUpdate = true
+      rings.instanceColor.needsUpdate = true
+    },
+  }
+}

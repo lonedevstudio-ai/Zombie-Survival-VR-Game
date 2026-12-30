@@ -1,11 +1,11 @@
+// Every settlement menu. Pages are described as rows and drawn elsewhere, so
+// the phone, the desktop and the headset always offer the same controls.
 import {
   atTime,
   residents,
   capacity,
-  reservedPeople,
   adultAge,
   suitability,
-  residential,
   space,
   stages,
   lifeStage,
@@ -19,13 +19,12 @@ import {
   wallNames,
   names,
   describe,
-  shortage,
   forts,
   tech,
   researchFor,
   daytime,
 } from './economy.mjs'
-import { ranks, roman, studies, branches, professions, installations, slug, thresholds } from './catalog.mjs'
+import { roman, studies, branches, professions, installations, slug, thresholds } from './catalog.mjs'
 import {
   spec,
   needs,
@@ -36,218 +35,378 @@ import {
   cap,
   seats,
   operational,
-  stage,
   wallHP,
   busy,
   field,
-  explain,
   result,
   count,
   incoming,
   beds,
   population,
 } from './rules.mjs'
-const priorities = ['', 'Low', 'Normal', 'Essential']
-const cycle = (v, arr) => arr[(arr.indexOf(v) + 1) % arr.length]
+import { nextStep, warnings, status, profile, plural } from './advice.mjs'
+import { trades, paints, css, goodIcon } from './glyphs.mjs'
+import { sheet } from './rows.mjs'
+
+const priorities = [
+  [1, 'Low'],
+  [2, 'Normal'],
+  [3, 'Essential'],
+]
+const priorityName = (n) => priorities[n - 1][1]
+const branchIcons = {
+  construction: 'craft',
+  fortification: 'wall',
+  medicine: 'medical',
+  infection: 'heart',
+  agriculture: 'farm',
+  equipment: 'weapon',
+  engineering: 'options',
+  electricity: 'power',
+  manufacturing: 'anvil',
+  logistics: 'stores',
+  transport: 'route',
+  communications: 'radio',
+  automation: 'research',
+  training: 'school',
+}
+// Sixty-six goods are easier to find in a handful of familiar groups.
+const groups = [
+  ['Food and water', ['food', 'water']],
+  ['Building materials', ['wood', 'stone', 'metal']],
+  ['Medicine', ['medical']],
+  ['Weapons and defence', ['weapon', 'shield', 'bell']],
+  ['Tools, power and parts', ['craft', 'power']],
+  ['Everything else', ['research', 'bed', 'stores']],
+]
+const share = (j) => (j.total ? Math.min(1, j.done / j.total) : 0)
 const progress = (j) =>
-  (j.evacuated && 'Work paused · ' + Math.floor((100 * j.done) / j.total) + '% saved') ||
-  j.stalled ||
-  (!j.arrived
-    ? 'Travelling'
-    : !j.total
-      ? j.label
-      : Math.floor((100 * j.done) / j.total) + '% · ' + Math.ceil((j.total - j.done) / 10) + 's base')
-export function management(refresh, select, go, send) {
+  j.evacuated
+    ? 'Paused for safety, ' + Math.floor(100 * share(j)) + '% saved'
+    : j.stalled ||
+      (!j.arrived
+        ? 'On the way'
+        : !j.total
+          ? j.label
+          : Math.floor(100 * share(j)) +
+            '%, about ' +
+            Math.max(1, Math.ceil((j.total - j.done) / 10)) +
+            's left')
+const opIcon = (op) =>
+  /^(wall|repair)/.test(op)
+    ? 'wall'
+    : /^fit:/.test(op)
+      ? 'shield'
+      : /^sector/.test(op)
+        ? trades[+op.slice(6)]
+        : /^(study|research)/.test(op)
+          ? 'research'
+          : /^train/.test(op)
+            ? 'school'
+            : {
+                clear: 'zombie',
+                scavenge: 'scavenge',
+                claim: 'claim',
+                hide: 'shelter',
+                guard: 'shield',
+                bed: 'bed',
+                nursery: 'family',
+                residence: 'shelter',
+                school: 'school',
+                crate: 'stores',
+              }[op] || 'craft'
+
+export function management({ refresh, select, go, send }) {
   let stack = []
-  function reset() {
-    stack = []
+  const reset = (pages = []) => (stack = pages)
+  function open(page, data = {}) {
+    stack.push({ page, data })
+    refresh()
   }
   function back() {
     if (!stack.length) return false
     stack.pop()
-    refresh()
+    refresh(true)
     return true
   }
-  function render({ s, id, mode, tick, near, health, xr, toggle, paused }) {
-    const view = stack.at(-1) || { page: mode },
-      page = view.page,
-      data = view.data || {}
+  function render({ s, id, mode, tick, near, buildings, health, xr }) {
+    const view = stack.at(-1) || { page: mode, data: {} },
+      { page, data } = view
     const q = s.sites[id],
       f = sectors[q?.sector],
       j = busy(s, id)
     const owned = s.sites.flatMap((v, i) => (v.owned ? [i] : []))
     const here = (i) => title(i, s.sites[i])
-    const push = (page, data = {}) => {
-      stack.push({ page, data })
-      refresh()
-    }
+    const ui = sheet()
+    let h = '',
+      desc = '',
+      foot = '',
+      icon,
+      tint,
+      who = -1
     const edit = (obj, d) => {
       Object.assign(obj, d)
-      refresh(false)
+      refresh()
     }
     const act = (op, more = {}, up = false) => {
       send({ op, id, ...more })
       if (up) back()
     }
-    const rows = []
-    let h = '',
-      desc = '',
-      foot = s.log[0]
-    const add = (label, fn, sub = '', style = '') => rows.push({ label, fn, sub, style })
-    const link = (label, page, sub = '', d = {}, style = '') => add(label, () => push(page, d), sub, style)
-    const job = (op, quick = false) => {
-      const r = spec(s, id, op)
-      if (!r) return
-      const l = lock(s, id, op, r),
-        need = needs(s, id, op, r)
-      const summary = [
-        r.rank ? roman[r.rank] : '',
-        l || describe(r.cost),
-        !l && result(r),
-        !l && r.sec ? r.sec + 's' : '',
+    const link = (label, page, extra, d = {}) => ui.link(label, () => open(page, d), extra)
+    const tile = (label, page, extra, d = {}) => ui.tile(label, () => open(page, d), extra)
+    // Go straight to whatever a warning or a suggestion is about.
+    const jump = (a) => {
+      if (a.who !== undefined) return open('person', { who: a.who })
+      if (a.id === undefined) return a.page && open(a.page)
+      select(a.id)
+      if (a.page) open(a.page)
+    }
+    // Say what a job uses, what it gives and how long it takes, in that order.
+    const summary = (r) => {
+      const uses = describe(r.cost),
+        makes = describe(r.out),
+        effect = !makes && result(r)
+      return [
+        uses && 'Uses ' + uses,
+        makes && (r.label === 'Scavenge' ? 'Finds ' : 'Makes ') + makes,
+        effect,
+        r.sec && r.sec + ' seconds',
       ]
         .filter(Boolean)
-        .join(' · ')
-      if (quick && !need)
-        add(
-          r.label,
-          () => act(op),
-          summary +
-            (op === 'wall' && !q.wall && near[id].some((k) => s.sites[k].wall) ? ' + 4s to link' : ''),
-          'primary',
-        )
-      else
-        link(
-          r.label,
-          'order',
-          summary || need,
-          { op, amount: 1, priority: 2, target: 0, repeat: false },
-          !l ? 'primary' : '',
-        )
+        .join('. ')
     }
-    const pending = q?.queue.length
+    const order = { amount: 1, priority: 2, target: 0, repeat: false }
+    // straight: one press starts it. Otherwise a press opens the details and
+    // Start appears beside anything that could begin right now.
+    const job = (op, { straight = false, style = '' } = {}) => {
+      const r = spec(s, id, op)
+      if (!r) return
+      const shut = lock(s, id, op, r),
+        need = needs(s, id, op, r),
+        mark = op.startsWith('recipe') ? goodIcon(Object.keys(r.out)[0]) : opIcon(op)
+      const join = op === 'wall' && !q.wall && near[id].some((k) => s.sites[k].wall)
+      const details = () => open('order', { op, ...order })
+      if (shut) return ui.link(r.label, details, { sub: shut, icon: 'lock', off: true })
+      if (straight && !need)
+        return ui.act(r.label, () => act(op), {
+          sub: summary(r) + (join ? '. Joins the walls next door' : ''),
+          icon: mark,
+          style,
+        })
+      return ui.link(r.label, details, {
+        sub: need || summary(r),
+        icon: mark,
+        style: need ? '' : style,
+        quick: need ? null : { label: 'Start', fn: () => act(op, { ...order }) },
+      })
+    }
+    const ready = (op) => {
+      const r = spec(s, id, op)
+      return !r ? 3 : lock(s, id, op, r) ? 2 : needs(s, id, op, r) ? 1 : 0
+    }
+    // What can start now comes first, then what is waiting, then what is locked.
+    const jobs = (ops) => {
+      const sorted = [[], [], []]
+      for (const op of ops) sorted[ready(op)]?.push(op)
+      const used = sorted.filter((a) => a.length).length
+      sorted.forEach((list, i) => {
+        if (!list.length) return
+        if (used > 1) ui.head(['Ready to start', 'Waiting for something', 'Not unlocked yet'][i])
+        for (const op of list) job(op)
+      })
+    }
     const crew = (id) =>
       staff(s, id)
         .map((k) => names[k])
-        .join(', ') || 'Field workers on call'
+        .join(', ')
     const assignment = (i) => (s.crew[i].home < 0 ? 'Field crew' : here(s.crew[i].home))
     const work = (i) => {
-      const j = s.jobs[i]
-      const name = s.care[i] ? health(i) : j ? j.label + ' · ' + here(j.cargo ? j.to : j.id) : 'Available'
-      return [s.crew[i].intent, name].filter(Boolean).join(' · ')
+      if (!s.hp[i]) return 'Lost'
+      const j = s.jobs[i],
+        doing = s.care[i]
+          ? health(i)
+          : !j
+            ? 'Free'
+            : j.op === 'standby'
+              ? 'On station at ' + here(j.id)
+              : j.op === 'trade'
+                ? j.cargo
+                  ? 'Taking ' + slug(j.good).toLowerCase() + ' to ' + here(j.to)
+                  : 'Fetching ' + slug(j.good).toLowerCase() + ' from ' + here(j.id)
+                : j.label + ' at ' + here(j.id)
+      return [s.crew[i].intent, doing].filter(Boolean).join('. ')
     }
+    const tone = (hp) => (hp > 70 ? 'good' : hp > 35 ? 'warn' : 'bad')
     const member = (i) =>
       link(
-        names[i] +
-          ' · ' +
-          s.crew[i].role +
-          ' ' +
-          roman[skill(s.crew[i], s.crew[i].role)] +
-          ' · ' +
-          s.hp[i] +
-          ' HP',
+        names[i] + ', ' + s.crew[i].role + ' ' + roman[skill(s.crew[i], s.crew[i].role)],
         'person',
-        work(i),
+        { sub: work(i), icon: 'people', tag: s.hp[i] + ' HP', fill: s.hp[i] / 100, tone: tone(s.hp[i]) },
         { who: i },
-        'hp' + s.hp[i],
       )
-    function route(id) {
-      return { id, to: -1, good: 'Wood', priority: 2, target: 6, once: false, vehicle: true, who: -1 }
-    }
+    const blankRoute = (id) => ({
+      id,
+      to: -1,
+      good: 'Wood',
+      priority: 2,
+      target: 6,
+      once: false,
+      vehicle: true,
+      who: -1,
+    })
     const routes = s.routes.filter((r) => id < 0 || [r.id, r.to].includes(id))
-    const groups = forts(s.sites, near)
-    const activity = (id) =>
-      busy(s, id) ? busy(s, id).label + ' · ' + progress(busy(s, id)) : operational(s.sites[id])
+    const clusters = forts(s.sites, near)
     const power = (q) =>
       q.off
-        ? 'Disabled'
+        ? 'Switched off'
         : q.sector === 8
-          ? q.supply + ' kW · ' + q.spare + ' free · ' + q.charge + ' stored'
+          ? q.supply + ' kW made, ' + q.spare + ' spare, ' + q.charge + ' stored'
           : q.demand
             ? q.powered
-              ? q.demand + ' kW from ' + (q.source + 1)
-              : 'Need ' + q.demand + ' kW'
-            : 'Passive'
+              ? q.demand + ' kW from ' + here(q.source)
+              : 'Needs ' + q.demand + ' kW'
+            : 'No power needed'
     const defend = (q) =>
-      wallNames[q.wall] + (q.wall ? ' · ' + Math.ceil(q.integrity) + ' / ' + wallHP(q) + ' integrity' : '')
-    const stock = (k, q) => slug(k) + ' · ' + (q.local[k] || 0)
-    const townLink = (i, sub) => add(here(i), () => select(i), sub)
+      wallNames[q.wall] +
+      (q.wall ? ' walls, ' + Math.ceil(q.integrity) + ' of ' + wallHP(q) + ' strength' : '')
+    // One building in a list, with its own icon, colour and live progress.
+    const place = (i, sub, extra) => {
+      const p = profile(s, i)
+      return ui.link(p.title, () => select(i), {
+        icon: p.icon,
+        tint: p.tint,
+        sub: sub ?? p.line,
+        tag: p.rank,
+        tone: p.tone,
+        ...(p.job?.total ? { fill: share(p.job), tone: p.tone || 'good' } : {}),
+        ...extra,
+      })
+    }
+    const goods = (list, draw) => {
+      for (const [name, icons] of groups) {
+        const some = list.filter((k) => icons.includes(goodIcon(k)))
+        if (!some.length) continue
+        ui.head(name)
+        some.forEach(draw)
+      }
+    }
     switch (page) {
       case 'overview': {
+        const now = status(s, tick),
+          step = nextStep(s, near, buildings)
         h = 'Settlement'
-        desc =
-          daytime(tick, s.clockOffset).label +
-          ' · ' +
-          population(s) +
-          ' people · ' +
-          owned.length +
-          ' sites · ' +
-          groups.length +
-          ' forts\n' +
-          s.stock.Food +
-          ' food · ' +
-          s.stock.Water +
-          ' water · ' +
-          s.alive +
-          ' / ' +
-          s.limit +
-          ' zombies'
-        link('Buildings', 'sites', 'Sites, jobs and facilities')
-        link('Resources', 'total', 'Count by location · starter cache at ' + here(s.cache))
-        link('Survivors', 'crew', 'Skills, assignments and quarantine · ' + beds(s) + ' beds')
-        link('Crafting', 'network', 'All production queues', { type: 'Crafting' })
-        link(
-          'Research',
-          'research',
-          'Technology tree · ' + Object.keys(s.learned).length + ' / ' + Object.keys(studies).length,
-        )
-        link('Construction', 'network', 'Projects and upgrades', { type: 'Construction' })
-        link('Logistics', 'routes', s.routes.length + ' routes · ' + s.drops.length + ' dropped loads')
-        link('Defences', 'network', 'Fortresses, guards and repairs', { type: 'Defences' })
-        link('Utilities', 'network', 'Power, water and fuel', { type: 'Utilities' })
-        link('Population', 'families', residents(s) + ' residents · ' + s.pregnancies.length + ' expecting')
-        link('Outbreak', 'outbreak', 'Day ' + (s.evolution.days + 1) + ' · ' + s.alive + ' active')
-        link('Activity', 'history', s.log[0])
-        add(paused ? 'Resume' : 'Pause', toggle)
-        add('Game menu', () => go('pause'), 'Save, options and exit')
+        icon = 'map'
+        // In the headset the whole page should fit on one sheet of glass.
+        ui.chips([
+          { icon: now.night ? 'moon' : 'sun', text: (xr ? now.short : now.label).replace(' · ', ', ') },
+          { icon: 'people', text: xr ? String(population(s)) : plural(population(s), 'person', 'people') },
+          { icon: 'zombie', text: xr ? String(s.alive) : plural(s.alive, 'zombie') },
+          ...now.goods
+            .slice(3)
+            .map((g) => ({ icon: g.icon, text: g.n + (xr ? '' : ' ' + g.key.toLowerCase()), tone: g.tone })),
+        ])
+        for (const a of warnings(s, tick).slice(0, 2))
+          ui.act(a.text, () => jump(a), { icon: a.icon, tone: a.tone, style: 'alert' })
+        if (step)
+          ui.act(step.text, () => jump(step), {
+            icon: step.busy ? 'clock' : 'next',
+            style: step.busy ? '' : 'primary',
+            sub: step.busy ? 'Someone is on it. ' + step.why : 'Next step. ' + step.why,
+          })
+        tile('Buildings', 'sites', {
+          icon: 'shelter',
+          sub: owned.length + ' yours, ' + clusters.length + ' walled',
+        })
+        tile('Survivors', 'crew', { icon: 'people', sub: now.free + ' free, ' + beds(s) + ' beds' })
+        tile('Resources', 'total', { icon: 'stores', sub: 'What you have and where' })
+        tile('Supply routes', 'routes', {
+          icon: 'route',
+          sub:
+            plural(s.routes.length, 'route') +
+            (s.drops.length ? ', ' + plural(s.drops.length, 'dropped load') : ''),
+        })
+        tile('Research', 'research', {
+          icon: 'research',
+          sub: Object.keys(s.learned).length + ' of ' + Object.keys(studies).length + ' done',
+        })
+        tile('Families', 'families', {
+          icon: 'family',
+          sub:
+            plural(residents(s), 'resident') +
+            (s.pregnancies.length ? ', ' + s.pregnancies.length + ' expecting' : ''),
+        })
+        tile('Outbreak', 'outbreak', {
+          icon: 'zombie',
+          sub: 'Day ' + (s.evolution.days + 1) + ', ' + s.alive + ' of ' + s.limit,
+        })
+        tile('Activity', 'history', { icon: 'clock', sub: 'What just happened' })
+        if (xr)
+          ui.link('Game menu', () => go('pause'), {
+            icon: 'menu',
+            sub: 'Speed, options, help, saving and leaving VR',
+          })
+        else foot = s.log[0]
         break
       }
-      case 'sites':
-      case 'network': {
-        h = data.type || 'Buildings'
-        desc = owned.length
-          ? 'Open a site to manage its crew and supplies.'
-          : 'Tap the chapel to scavenge and take it over.'
-        const ids = owned.slice()
-        if (page === 'sites')
-          for (const [k, v] of s.sites.entries())
-            if (!v.owned && (busy(s, k) || v.looted || v.queue.length || k === s.cache)) ids.push(k)
-        if (h === 'Utilities')
+      case 'sites': {
+        const lens = data.lens || 'work'
+        h = 'Buildings'
+        icon = 'shelter'
+        if (owned.length)
+          ui.pick(
+            'Show',
+            [
+              ['work', 'Work'],
+              ['walls', 'Walls'],
+              ['power', 'Power'],
+            ],
+            lens,
+            (v) => edit(data, { lens: v }),
+          )
+        if (lens === 'walls')
+          desc = plural(clusters.length, 'walled area') + '. Walls within 14.5 m of each other join up.'
+        if (lens === 'power')
           desc =
             s.sites.reduce((n, q) => n + (q.sector === 8 ? q.supply || 0 : 0), 0) +
-            ' kW generated · ' +
-            s.sites.reduce((n, q) => n + (q.powered ? q.demand || 0 : 0), 0) +
-            ' kW used · ' +
-            s.stock.Water +
-            ' water'
-        if (h === 'Defences')
-          desc = groups.length + ' perimeters. Barricades within 14.5 m join automatically.'
-        for (const i of ids) {
-          const v = s.sites[i]
-          const t =
-            h === 'Utilities'
-              ? power(v) + ' · ' + (v.local.Water || 0) + ' water'
-              : h === 'Defences'
-                ? defend(v) + ' · ' + (groups.find((a) => a.includes(i))?.length || 0) + ' linked'
-                : h === 'Crafting'
-                  ? activity(i) + ' · ' + v.queue.length + ' queued'
-                  : h === 'Construction'
-                    ? v.rank
-                      ? rankName(v.rank) + ' · ' + activity(i)
-                      : activity(i)
-                    : activity(i) + ' · ' + crew(i)
-          townLink(i, t)
+            ' kW made, ' +
+            s.sites.reduce((n, q) => n + (q.powered && q.sector !== 8 ? q.demand || 0 : 0), 0) +
+            ' kW used.'
+        const others = s.sites.flatMap((v, k) =>
+          !v.owned && (busy(s, k) || v.looted || v.queue.length || k === s.cache) ? [k] : [],
+        )
+        if (owned.length && others.length && lens === 'work') ui.head('Yours')
+        for (const i of owned) {
+          const v = s.sites[i],
+            work = busy(s, i)
+          if (lens === 'walls')
+            place(i, defend(v), {
+              icon: 'wall',
+              fill: v.wall ? v.integrity / wallHP(v) : 0,
+              tone: !v.wall || !v.integrity ? 'bad' : v.integrity < wallHP(v) / 2 ? 'warn' : 'good',
+              tag: v.wall ? '' : 'None',
+            })
+          else if (lens === 'power')
+            place(i, power(v) + '. ' + (v.local.Water || 0) + ' water', {
+              fill: undefined,
+              tone: v.demand && !v.powered ? 'bad' : '',
+            })
+          else
+            place(
+              i,
+              [
+                work ? work.label + '. ' + progress(work) : operational(v),
+                crew(i) && 'Crew: ' + crew(i),
+                v.queue.length && v.queue.length + ' queued',
+              ]
+                .filter(Boolean)
+                .join('. '),
+            )
         }
+        if (lens === 'work' && others.length) {
+          ui.head('Not yours yet')
+          for (const i of others) place(i)
+        }
+        if (!owned.length) foot = 'Choose any roof on the map to search it or take it over.'
         break
       }
       case 'outbreak': {
@@ -255,436 +414,620 @@ export function management(refresh, select, go, send) {
           d = s.settings.evolution,
           l = levels[s.level],
           night = daytime(tick, s.clockOffset).night
-        h = 'Outbreak · Day ' + (e.days + 1)
-        desc =
-          s.level +
-          ' · ' +
-          (night ? 'Night ×2 damage' : 'Daylight') +
-          ' · ' +
-          (d.enabled ? 'Evolution on' : 'Evolution off') +
-          '\n' +
-          ['speed', 'health', 'damage']
-            .map((k) => k + ' ×' + e[k].toFixed(2) + ' · +' + d[k][0] + '% / day · cap +' + d[k][1] + '%')
-            .join('\n') +
-          '\nEffective speed ×' +
-          (l.speed * e.speed).toFixed(2) +
-          ' · damage ×' +
-          (l.damage * e.damage * (night ? 2 : 1)).toFixed(2)
-        add('Zombie Difficulty', () => go('difficulty'))
+        h = 'Outbreak, day ' + (e.days + 1)
+        icon = 'zombie'
+        desc = d.enabled
+          ? 'Zombies get stronger every dawn. ' +
+            (night ? 'It is night, so they hit twice as hard.' : 'After dark they hit twice as hard.')
+          : 'Zombies stay the same strength. ' + (night ? 'It is night, so they hit twice as hard.' : '')
+        ui.stat('Roaming now', {
+          icon: 'zombie',
+          tag: s.alive + ' of ' + s.limit,
+          sub: 'Five more can appear each dawn',
+          style: 'wide',
+        })
+        for (const [k, name, icon, now] of [
+          ['speed', 'Speed', 'fast', l.speed * e.speed],
+          ['health', 'Health', 'heart', e.health],
+          ['damage', 'Damage', 'danger', l.damage * e.damage * (night ? 2 : 1)],
+        ])
+          ui.stat(name, {
+            icon,
+            tag: '×' + now.toFixed(2),
+            style: 'wide',
+            sub: d.enabled ? '+' + d[k][0] + '% a day, up to +' + d[k][1] + '%' : 'Not changing',
+          })
+        ui.link('Change zombie strength', () => go('difficulty'), { icon: 'options' })
         break
       }
       case 'families': {
         const time = atTime(s, tick)
-        h = 'Population'
-        desc =
-          residents(s) +
-          ' / ' +
-          capacity(s) +
-          ' residents · ' +
-          beds(s) +
-          ' beds · ' +
-          s.pregnancies.length +
-          ' expecting\nAdults choose independently. Provide secure housing, nursery, supplies and a staffed clinic.'
-        link('Households', 'households', 'Where families can grow')
+        h = 'Families'
+        icon = 'family'
+        desc = 'Adults decide for themselves. They need walls, a nursery, food, water and a staffed clinic.'
+        ui.chips([
+          { icon: 'people', text: residents(s) + ' of ' + capacity(s) + ' residents' },
+          { icon: 'bed', text: plural(beds(s), 'bed') },
+          { icon: 'family', text: s.pregnancies.length + ' expecting' },
+        ])
+        link('Homes', 'households', { icon: 'shelter', sub: 'Which buildings are ready for a family' })
         for (const p of s.pregnancies)
-          townLink(p.id, names[p.parent] + ' · ' + remaining(p, time) + ' game hours until birth')
+          place(p.id, names[p.parent] + ' is due in ' + plural(remaining(p, time), 'game hour'), {
+            icon: 'heart',
+            fill: undefined,
+          })
         for (const y of s.young)
-          townLink(
+          place(
             y.id,
-            stages[lifeStage(y.age / 60)] + ' · ' + Math.floor(y.age / 60) + 'h · ' + y.lessons + ' lessons',
+            stages[lifeStage(y.age / 60)] +
+              ', ' +
+              Math.floor(y.age / 60) +
+              ' hours old, ' +
+              plural(y.lessons, 'lesson'),
+            {
+              icon: 'family',
+              fill: Math.min(1, y.age / 7200),
+              tone: 'good',
+            },
           )
-        add('Population growth settings', () => go('population'))
+        ui.link('Family settings', () => go('population'), { icon: 'options' })
         break
       }
       case 'households':
-        h = 'Households'
-        desc = 'Build a residential wing at a secured site or use Barracks.'
-        for (const i of owned) townLink(i, suitability(s, i) || 'Ready for families')
+        h = 'Homes'
+        icon = 'shelter'
+        desc = 'Add a residential wing to any walled building, or use a Barracks.'
+        for (const i of owned) {
+          const why = suitability(s, i)
+          place(i, why || 'Ready for a family', {
+            tone: why ? '' : 'good',
+            fill: undefined,
+            icon: why ? undefined : 'check',
+          })
+        }
+        if (!owned.length) foot = 'Take over a building first.'
         break
       case 'history':
         h = 'Activity'
-        desc = s.log.join('\n')
+        icon = 'clock'
+        for (const line of s.log) ui.note(line)
         break
       case 'building': {
-        h = here(id)
-        const joined = near[id].filter((i) => s.sites[i].wall)
-        desc =
-          [...new Set([stage(q, q.wall && joined.length), operational(q)])].join(' · ') +
-          (f ? ' · ' + roman[q.rank] : '') +
-          '\n' +
-          count(q.local) +
-          ' / ' +
-          cap(q) +
-          ' stored · ' +
-          (q.local.Water || 0) +
-          ' water · ' +
-          power(q)
-        if (q.owned) desc += '\n' + crew(id)
-        if (s.pregnancies.some((p) => p.id === id) || s.young.some((y) => y.id === id))
-          desc +=
-            '\n' +
-            s.young.filter((y) => y.id === id).length +
-            ' young · ' +
-            s.pregnancies.filter((p) => p.id === id).length +
-            ' expecting'
-        if (s.scout > tick || s.radio) desc += '\n' + (q.intel || 0) + ' threats nearby'
+        const p = profile(s, id),
+          joined = near[id].filter((i) => s.sites[i].wall)
+        h = p.title
+        icon = p.icon
+        tint = p.tint
+        desc = !q.owned
+          ? p.state + '.'
+          : f
+            ? f.tiers[q.rank - 1] + ', rank ' + roman[q.rank] + '. ' + operational(q) + '.'
+            : operational(q) + '.'
+        if (q.owned)
+          ui.chips([
+            {
+              icon: 'wall',
+              text: q.wall ? Math.ceil(q.integrity) + ' / ' + wallHP(q) : 'No walls',
+              tone: !q.wall || !q.integrity ? 'bad' : '',
+            },
+            {
+              icon: 'stores',
+              text: count(q.local) + ' / ' + cap(q),
+              tone: count(q.local) >= cap(q) ? 'bad' : '',
+            },
+            { icon: 'people', text: staff(s, id).length + ' / ' + seats(q) },
+            { icon: 'water', text: String(q.local.Water || 0) },
+            (q.demand || q.sector === 8) && {
+              icon: 'power',
+              text: q.sector === 8 ? q.supply + ' kW' : q.demand + ' kW',
+              tone: q.powered ? '' : 'bad',
+            },
+            joined.length && q.wall && { icon: 'shield', text: joined.length + ' joined' },
+          ])
+        if (s.scout > tick || s.radio) desc += ' ' + plural(q.intel || 0, 'zombie') + ' nearby.'
+        const pending = q.queue.length
         if (j)
-          link(
-            j.label + ' · ' + progress(j),
-            'queue',
-            names[s.jobs.indexOf(j)] + ' · ' + pending + ' queued',
-            {},
-            'primary',
-          )
-        if (q.threat && j?.op !== 'clear') job('clear', true)
-        if (!q.threat && !q.looted && j?.op !== 'scavenge') job('scavenge', true)
-        if (!q.threat && !q.owned && j?.op !== 'claim') job('claim', true)
-        if (q.owned) {
-          if (!q.wall && j?.op !== 'wall') job('wall', true)
-          if (q.wall && !q.integrity) job('repair', true)
-          if (q.wall && !f)
-            link('Convert building', 'convert', 'Choose one of 13 specialisations', {}, 'primary')
-          if (f) {
-            link(
-              'Crafting',
-              'craft',
-              f.tiers[q.rank - 1] + ' · ' + f.recipes.length + ' orders',
-              {},
-              'primary',
-            )
-            link('Workstations', 'benches', q.bench.map((n, i) => f.stations[i] + ' ' + roman[n]).join(' · '))
-            if (q.sector === 5 || researchFor(q.sector))
-              link('Research', 'research', 'Projects and requirements')
-            if (q.sector === 6) link('Training', 'trainees', 'Choose a stationed survivor')
-            if (q.sector === 12)
-              add('Command dashboard', () => go('overview'), 'All sites, research, routes and assignments')
-          }
-          if (!j) link('Production queue', 'queue', pending + ' waiting')
-          link('Crew & jobs', 'staff', staff(s, id).length + ' / ' + seats(q) + ' assigned · Field gathering')
-          if (q.wall)
-            link(
-              'Housing & education',
-              'residence',
-              space(q) + ' beds · ' + (q.nursery ? 'Nursery' : 'No nursery'),
-            )
-          link('Construction & defences', 'build', defend(q))
+          link(j.label, 'queue', {
+            icon: opIcon(j.op),
+            sub:
+              names[s.jobs.indexOf(j)] +
+              '. ' +
+              progress(j) +
+              (pending ? '. ' + pending + ' more queued' : ''),
+            fill: share(j),
+            tone: j.evacuated || j.stalled ? 'bad' : 'good',
+          })
+        // Only the most useful next move is highlighted.
+        let lead = !j
+        const main = (op) => {
+          job(op, { straight: true, style: lead && !ready(op) ? 'primary' : '' })
+          if (!ready(op)) lead = false
         }
-        link(
-          'Local stockpile',
-          'stock',
-          count(q.local) + ' units · ' + Object.values(q.local).filter(Boolean).length + ' resources',
-        )
+        if (q.threat && j?.op !== 'clear') main('clear')
+        if (q.owned && q.wall && !q.integrity) main('repair')
+        if (!q.threat && !q.looted && j?.op !== 'scavenge') main('scavenge')
+        if (!q.threat && !q.owned && j?.op !== 'claim') main('claim')
+        if (q.owned && !q.wall && j?.op !== 'wall') main('wall')
+        if (q.owned && q.wall && !f && !j?.op.startsWith('sector'))
+          link('Choose what it becomes', 'convert', {
+            icon: 'site',
+            sub: 'A workshop, farm, clinic or one of ten others',
+            style: lead ? 'primary' : '',
+          })
+        if (q.owned) {
+          if (f) {
+            tile('Make things', 'craft', { icon: 'craft', sub: plural(f.recipes.length, 'recipe') })
+            tile('Workstations', 'benches', {
+              icon: 'options',
+              sub: 'Best is rank ' + roman[Math.max(...q.bench)],
+            })
+            if (q.sector === 5 || researchFor(q.sector))
+              tile('Research', 'research', { icon: 'research', sub: 'Studies here' })
+            if (q.sector === 6) tile('Training', 'trainees', { icon: 'school', sub: 'Teach new skills' })
+          }
+          tile('Crew and errands', 'staff', { icon: 'people', sub: crew(id) || 'Nobody posted here' })
+          tile('Building work', 'build', { icon: 'wall', sub: 'Walls, upgrades, storage' })
+          if (q.wall) tile('Housing', 'residence', { icon: 'bed', sub: plural(space(q), 'bed') })
+        }
+        tile('Stores', 'stock', { icon: 'stores', sub: plural(count(q.local), 'item') })
         if (q.owned || q.looted || s.cache === id)
-          link('Supply routes', 'routes', routes.length + ' configured · ' + describe(q.requests || {}))
-        if (q.owned) link('Utilities', 'power', power(q))
-        if (!q.threat && j?.op !== 'hide') job('hide', true)
-        if (!q.owned && pending && !j) link('Queued work', 'queue', pending + ' waiting')
+          tile('Supply routes', 'routes', { icon: 'route', sub: plural(routes.length, 'route') })
+        if (q.owned) tile('Power and water', 'power', { icon: 'power', sub: power(q) })
+        if (!q.owned && pending && !j)
+          link('Queued work', 'queue', { icon: 'clock', sub: pending + ' waiting' })
+        if (!q.threat && j?.op !== 'hide') job('hide', { straight: true })
         break
       }
       case 'staff':
-        h = 'Crew & jobs'
-        desc = crew(id) + ' · ' + staff(s, id).length + ' / ' + seats(q)
-        link('Assign or transfer', 'assign', 'Free workers can help at any site')
+        h = 'Crew and errands'
+        icon = 'people'
+        desc =
+          staff(s, id).length +
+          ' of ' +
+          seats(q) +
+          ' places taken. Free survivors help wherever they are needed.'
+        link('Post someone here', 'assign', { icon: 'plus' })
         for (const i of staff(s, id)) member(i)
-        for (let i = 0; i < field.length; i++) job('field' + i)
+        ui.head('Send someone to gather')
+        for (let i = 0; i < field.length; i++) job('field' + i, { straight: true })
         break
-      case 'crew':
+      case 'crew': {
         h = 'Survivors'
-        desc = population(s) + ' alive · ' + beds(s) + ' beds · injured workers isolate on return'
-        for (let i = 0; i < s.hp.length; i++) member(i)
-        link('Activity', 'history')
+        icon = 'people'
+        const alive = s.hp.flatMap((hp, i) => (hp ? [i] : [])),
+          lost = s.hp.flatMap((hp, i) => (hp ? [] : [i]))
+        desc =
+          plural(alive.length, 'survivor') +
+          ', ' +
+          plural(beds(s), 'bed') +
+          '. Anyone bitten goes home to be checked.'
+        alive.forEach(member)
+        if (lost.length) ui.head('Lost')
+        for (const i of lost) ui.note(names[i] + ', ' + s.crew[i].role)
         break
+      }
       case 'person': {
         const i = data.who,
-          c = s.crew[i]
-        h = names[i] + ' · ' + c.role
-        desc =
-          s.hp[i] +
-          ' HP · ' +
-          health(i) +
-          ' · age ' +
-          adultAge(c, atTime(s, tick)) +
-          ' · ' +
-          c.happiness +
-          '% happy' +
-          '\n' +
-          assignment(i) +
-          ' · ' +
-          work(i) +
-          '\nKnown bases · ' +
-          (c.known?.map((k) => k + 1).join(', ') || 'None seen yet')
+          c = s.crew[i],
+          working = s.jobs[i] && s.jobs[i].op !== 'standby'
+        h = names[i]
+        icon = 'people'
+        who = s.hp[i] ? i : -1
+        desc = work(i) + '.'
+        ui.chips([
+          { icon: 'heart', text: s.hp[i] + ' HP', tone: s.hp[i] > 70 ? '' : s.hp[i] > 35 ? 'warn' : 'bad' },
+          { icon: 'school', text: c.role + ' ' + roman[skill(c, c.role)] },
+          { icon: 'medical', text: health(i), tone: s.care[i] ? 'warn' : '' },
+          { icon: 'sun', text: c.happiness + '% happy' },
+          { icon: 'clock', text: 'Age ' + adultAge(c, atTime(s, tick)) },
+        ])
         if (s.hp[i]) {
-          link('Skills', 'skills', 'Work earns XP · training at Barracks', { who: i })
-          if (s.jobs[i] && s.jobs[i].op !== 'standby')
-            add('Recall worker', () => act('recall', { who: i }), 'Loaded couriers finish their trip')
-          link('Transfer to building', 'transfer', 'Choose a new posting', { who: i })
-          if (c.home >= 0) add('Return to field crew', () => act('assign', { id: -1, who: i }, true))
+          ui.stat('Posted to', { icon: 'shelter', sub: assignment(i) })
+          ui.stat('Bases known', {
+            icon: 'map',
+            sub: c.known?.map(here).join(', ') || 'None yet. They learn a base by seeing it.',
+          })
+          if (working)
+            ui.act('Call back', () => act('recall', { who: i }), {
+              icon: 'back',
+              sub: s.jobs[i].cargo
+                ? 'They will finish this delivery first'
+                : 'Stops the current job. Materials stay put',
+            })
+          link(
+            'Post to a building',
+            'transfer',
+            {
+              icon: 'route',
+              sub: working ? 'Call them back first' : 'Choose where they work',
+              off: !!working,
+            },
+            { who: i },
+          )
+          if (c.home >= 0)
+            ui.act('Return to field crew', () => act('assign', { id: -1, who: i }), {
+              icon: 'people',
+              sub: 'Free to help anywhere',
+            })
+          link('Skills', 'skills', { icon: 'school', sub: 'Working and training raise them' }, { who: i })
         }
         break
       }
       case 'skills': {
-        h = names[data.who] + ' · skills'
         const c = s.crew[data.who]
-        const a = professions.map((r) => r + ' ' + roman[skill(c, r)] + ' · ' + (c.xp[r] || 0) + ' XP')
-        desc = a.reduce((t, r, i) => t + (i ? (i % 2 ? '    /    ' : '\n') : '') + r, '')
-        foot = 'Ranks at ' + thresholds.join(' / ') + ' XP'
+        h = names[data.who] + '’s skills'
+        icon = 'school'
+        desc = 'Ranks at ' + thresholds.slice(1).join(', ') + ' experience.'
+        for (const r of professions) {
+          const xp = Math.floor(c.xp[r] || 0),
+            n = skill(c, r)
+          ui.stat(r, { tag: roman[n], sub: xp + ' experience', fill: xp / 100, tone: 'good' })
+        }
         break
       }
       case 'transfer':
-        h = 'Transfer ' + names[data.who]
-        desc = 'Recall active workers before transfer.'
+        h = 'Post ' + names[data.who]
+        icon = 'route'
+        desc = 'They will walk there and work on site.'
         for (const i of owned)
-          if (s.crew[data.who].home !== i)
-            add(
-              here(i),
-              () => act('assign', { id: i, who: data.who }, true),
-              staff(s, i).length + ' / ' + seats(s.sites[i]),
-            )
-        if (!rows.length) desc = 'Claim another building to transfer here.'
+          if (s.crew[data.who].home !== i) {
+            const full = staff(s, i).length >= seats(s.sites[i])
+            place(i, staff(s, i).length + ' of ' + seats(s.sites[i]) + ' places taken', {
+              fill: undefined,
+              off: full,
+              tone: '',
+            }).fn = () => act('assign', { id: i, who: data.who }, true)
+          }
+        if (!ui.rows.length) desc = 'Take over another building to post people there.'
         break
       case 'assign':
-        h = 'Assign to ' + here(id)
-        desc = 'Only available crew can move. Recall busy survivors first.'
+        h = 'Post someone here'
+        icon = 'people'
+        desc = 'Anyone in the middle of a job has to be called back first.'
         s.crew.forEach((c, i) => {
-          if (s.hp[i] && c.home !== id)
-            add(
-              names[i] + ' · ' + c.role,
-              () => act('assign', { who: i }, true),
-              assignment(i) + ' · ' + work(i),
-            )
+          if (!s.hp[i] || c.home === id) return
+          const occupied = (s.jobs[i] && s.jobs[i].op !== 'standby') || s.care[i]
+          ui.act(names[i] + ', ' + c.role, () => act('assign', { who: i }, true), {
+            icon: 'people',
+            sub: assignment(i) + '. ' + work(i),
+            off: !!occupied,
+          })
         })
         break
       case 'trainees':
         h = 'Training'
-        desc = 'Assign a survivor here, then choose their new profession.'
-        link('Assign here', 'assign')
-        for (const i of staff(s, id)) link(names[i], 'training', s.crew[i].role, { who: i })
+        icon = 'school'
+        desc = 'Post a survivor here, then choose what they learn.'
+        link('Post someone here', 'assign', { icon: 'plus' })
+        for (const i of staff(s, id))
+          link(names[i], 'training', { icon: 'people', sub: s.crew[i].role }, { who: i })
         break
       case 'training':
         h = 'Train ' + names[data.who]
-        desc = 'Study to advance one rank and change profession.'
-        professions.forEach((r, i) => job('train:' + data.who + ':' + i))
+        icon = 'school'
+        desc = 'Each course teaches one rank and changes their trade.'
+        jobs(professions.map((_, i) => 'train:' + data.who + ':' + i))
         break
       case 'build':
-        h = 'Construction'
+        h = 'Building work'
+        icon = 'wall'
         desc =
           defend(q) +
-          '\nNeighbours · ' +
-          (near[id].map((i) => i + 1).join(', ') || 'None') +
-          ' · auto-link in 4s'
-        job('repair')
+          '.' +
+          (near[id].length
+            ? ' Neighbours: ' + near[id].map(here).join(', ') + '.'
+            : ' No close neighbours to join up with.')
+        job('repair', { style: 'primary' })
         job('wall')
         if (f) job('upgrade')
         if (q.wall) {
-          link(
-            'Perimeter systems',
-            'defence',
-            Object.keys(q.mods).map(slug).join(' · ') || 'Windows, gates, towers and more',
-          )
-          job('guard', true)
+          job('guard', { straight: true })
           for (const [i, a] of s.jobs.entries())
             if (a?.op === 'guard' && a.id === id)
-              add('Stand down ' + names[i], () => act('recall', { who: i }))
+              ui.act('Stand down ' + names[i], () => act('recall', { who: i }), { icon: 'back' })
+          link('Defences', 'defence', {
+            icon: 'shield',
+            sub:
+              Object.keys(q.mods)
+                .map((k) => installations[k][0])
+                .join(', ') || 'Gates, towers, lights and more',
+          })
           job('crate')
           job('bed')
-          link(
-            f ? 'Change specialisation' : 'Convert building',
-            'convert',
-            'Previous workbench ranks are retained',
-          )
+          link(f ? 'Change what it does' : 'Choose what it becomes', 'convert', {
+            icon: 'site',
+            sub: f ? 'Workstation ranks are kept if you change back' : 'Thirteen kinds of workplace',
+          })
         }
         break
       case 'residence':
-        h = 'Housing & education'
-        desc =
-          space(q) +
-          ' beds · ' +
-          (q.nursery ? 'Nursery' : 'No nursery') +
-          ' · ' +
-          (q.school ? 'School' : 'No school') +
-          '\n' +
-          (suitability(s, id) || 'Suitable for families')
+        h = 'Housing'
+        icon = 'bed'
+        desc = suitability(s, id) || 'Ready for a family.'
+        ui.chips([
+          { icon: 'bed', text: plural(space(q), 'bed') },
+          { icon: 'family', text: q.nursery ? 'Nursery' : 'No nursery' },
+          { icon: 'school', text: q.school ? 'School' : 'No school' },
+        ])
         for (const op of ['residence', 'bed', 'nursery', 'school']) job(op)
-        link('Population', 'families', 'Families and dependants')
+        link('Families', 'families', { icon: 'family' })
         break
       case 'defence':
-        h = 'Perimeter systems'
-        desc = 'Installed · ' + (Object.keys(q.mods).map(slug).join(', ') || 'None')
-        for (const k in installations) job('fit:' + k)
+        h = 'Defences'
+        icon = 'shield'
+        desc = Object.keys(q.mods).length
+          ? 'Fitted: ' +
+            Object.keys(q.mods)
+              .map((k) => installations[k][0])
+              .join(', ') +
+            '.'
+          : 'Nothing fitted yet.'
+        jobs(Object.keys(installations).map((k) => 'fit:' + k))
         break
       case 'convert':
-        h = 'Specialise'
-        desc = 'Conversion takes 10s. Finish queued work before changing facilities.'
-        for (const a of sectors) job('sector' + a.id)
+        h = f ? 'Change what it does' : 'Choose what it becomes'
+        icon = 'site'
+        desc = 'The work takes ten seconds. Finish anything queued here first.'
+        jobs(sectors.map((a) => 'sector' + a.id))
+        for (const r of ui.rows)
+          if (r.kind === 'link') {
+            const a = sectors.find((a) => r.label.endsWith(a.title))
+            Object.assign(r, { label: a.title, icon: r.off ? 'lock' : trades[a.id], tint: css(paints[a.id]) })
+          }
         break
       case 'benches':
         h = 'Workstations'
-        desc =
-          rankName(q.rank) +
-          ' · ' +
-          f.tiers[q.rank - 1] +
-          '\nEach station needs a building of its target rank.'
+        icon = 'options'
+        desc = 'A workstation can never outrank its building, which is ' + rankName(q.rank) + '.'
         for (const [n, k] of q.bench.entries())
-          link(f.stations[n] + ' · ' + roman[k], 'station', rankName(k), { n })
+          link(
+            f.stations[n],
+            'station',
+            {
+              icon: 'craft',
+              tag: roman[k],
+              sub: rankName(k).split(' ')[1] + (k < q.rank ? ', can be improved' : ''),
+            },
+            { n },
+          )
         job('upgrade')
         break
-      case 'station': {
+      case 'station':
         h = f.stations[data.n]
-        desc = rankName(q.bench[data.n])
+        icon = 'craft'
+        desc = 'Rank ' + rankName(q.bench[data.n]) + '.'
         job('bench' + data.n)
-        f.recipes.forEach((r, i) => {
-          if (r.station === data.n) job('recipe' + i)
-        })
-        if (f.id === 5) link('Research tree', 'research')
+        jobs(f.recipes.flatMap((r, i) => (r.station === data.n ? ['recipe' + i] : [])))
+        if (f.id === 5) link('All studies', 'research', { icon: 'research' })
         break
-      }
       case 'craft':
-        h = 'Crafting'
-        desc = f.tiers[q.rank - 1] + ' · ' + operational(q)
+        h = 'Make things'
+        icon = p0(q)
+        desc = operational(q) + '.'
         if (f.id === 10)
           desc +=
-            '\n' + ['No vehicle', 'Handcart', 'Van', 'Truck'][q.vehicle] + ' · ' + q.condition + '% condition'
-        if (f.id === 11) desc += '\n' + s.signals + ' distress signals'
-        if (f.id === 8) desc += '\n' + power(q)
-        link('Production queue', 'queue', pending + ' orders waiting')
-        f.recipes.forEach((r, i) => job('recipe' + i))
+            ' ' +
+            ['No vehicle yet', 'Handcart', 'Van', 'Truck'][q.vehicle] +
+            (q.vehicle ? ', ' + q.condition + '% condition.' : '.')
+        if (f.id === 11) desc += ' ' + plural(s.signals, 'distress signal') + ' waiting.'
+        if (f.id === 8) desc += ' ' + power(q) + '.'
+        if (q.queue.length || j)
+          link('Work here', 'queue', {
+            icon: 'clock',
+            sub: j ? j.label + '. ' + progress(j) : q.queue.length + ' waiting',
+            ...(j?.total ? { fill: share(j), tone: 'good' } : {}),
+          })
+        jobs(f.recipes.map((_, i) => 'recipe' + i))
         break
-      case 'queue': {
-        h = 'Work orders'
-        desc = j ? names[s.jobs.indexOf(j)] + ' · ' + j.label + '\n' + progress(j) : 'No active job'
-        if (j) add('Recall worker', () => act('cancel'), 'Reserved materials stay at this site', 'danger')
-        if (f) link('Add production', 'craft')
+      case 'queue':
+        h = 'Work here'
+        icon = 'clock'
+        if (!j && !q.queue.length) desc = 'Nothing is planned.'
+        if (j) {
+          ui.stat(j.label, {
+            icon: opIcon(j.op),
+            sub: names[s.jobs.indexOf(j)] + '. ' + progress(j),
+            fill: share(j),
+            tone: j.stalled || j.evacuated ? 'bad' : 'good',
+            style: 'wide',
+          })
+          ui.act('Stop this job', () => act('cancel'), {
+            icon: 'close',
+            sub: 'Materials go back on the shelf',
+            style: 'danger',
+          })
+        }
+        if (q.queue.length) ui.head('Up next')
         for (const o of q.queue) {
           const r = spec(s, id, o.op)
           if (r)
             link(
-              r.label + ' · ' + priorities[o.priority],
+              r.label,
               'queued',
-              needs(s, id, o.op, r) ||
-                (o.target ? 'Maintain ' + o.target : o.repeat ? 'Repeat' : '× ' + o.amount),
+              {
+                icon: opIcon(o.op),
+                tag: priorityName(o.priority),
+                sub:
+                  needs(s, id, o.op, r) ||
+                  (o.target
+                    ? 'Keeps ' + o.target + ' in stock'
+                    : o.repeat
+                      ? 'Repeats'
+                      : o.amount > 1
+                        ? o.amount + ' batches'
+                        : 'Once'),
+                quick: { label: '×', name: 'Remove', fn: () => act('remove', { key: o.key }) },
+              },
               { key: o.key },
             )
         }
+        if (f) link('Make things', 'craft', { icon: 'craft' })
         break
-      }
       case 'queued': {
         const o = q.queue.find((a) => a.key === data.key)
-        h = 'Queued order'
+        h = o ? spec(s, id, o.op)?.label || 'Queued work' : 'Queued work'
+        icon = 'clock'
         if (!o) {
-          desc = 'This order has left the queue.'
+          desc = 'This has started or been removed.'
           break
         }
-        desc = spec(s, id, o.op)?.label + '\n' + (needs(s, id, o.op) || 'Ready')
-        add('Priority · ' + priorities[o.priority], () => act('promote', { key: o.key }))
-        add('Remove order', () => act('remove', { key: o.key }, true), '', 'danger')
+        desc = needs(s, id, o.op) || 'Ready. It starts as soon as someone is free.'
+        ui.pick('Priority', priorities, o.priority, (priority) => act('promote', { key: o.key, priority }))
+        ui.act('Remove', () => act('remove', { key: o.key }, true), { icon: 'trash', style: 'danger' })
         break
       }
       case 'order': {
         const r = spec(s, id, data.op)
-        h = r?.label || 'Order complete'
+        h = r?.label || 'Done'
+        icon = opIcon(data.op)
         if (!r) {
-          desc = 'Return to view available work.'
+          desc = 'This work is finished. Go back to see what else you can do.'
           break
         }
-        const l = lock(s, id, data.op, r),
-          w = needs(s, id, data.op, r)
+        const shut = lock(s, id, data.op, r),
+          need = needs(s, id, data.op, r),
+          makes = describe(r.out),
+          keep = count(r.out) > 0 && data.op !== 'scavenge'
         desc =
-          explain(r, f) +
-          '\nInputs · ' +
-          (describe(r.cost) || 'None') +
-          (result(r) ? '\nOutput · ' + result(r) : '') +
-          (w ? '\n' + (l ? 'Locked · ' : '') + w : '')
+          (makes ? 'Makes ' + makes : result(r) || 'Takes one survivor') +
+          (r.sec ? ', in about ' + r.sec + ' seconds.' : '.')
+        if (data.op.startsWith('sector'))
+          desc = 'Comes with a ' + sectors[+data.op.slice(6)].stations.join(', ').toLowerCase() + '.'
         if (data.op === 'wall' && !q.wall && near[id].some((k) => s.sites[k].wall))
-          desc += '\nIncludes 4s to join walls'
-        if (data.op.startsWith('sector')) {
-          const a = sectors[+data.op.slice(6)]
-          desc += '\n' + a.stations.join(' · ')
-        }
-        if (!l) {
-          add(
-            w ? 'Queue and wait' : 'Start work',
-            () => act(data.op, { ...data }, true),
-            w ? 'Requests missing supplies' : 'Uses only local stock',
-            'primary',
-          )
-          add('Priority · ' + priorities[data.priority], () =>
-            edit(data, { priority: (data.priority % 3) + 1 }),
-          )
-          if (count(r.out) && data.op !== 'scavenge') {
-            add('Batch count · ' + data.amount, () =>
-              edit(data, { amount: cycle(data.amount, [1, 2, 3, 5, 10, 20]), target: 0, repeat: false }),
+          desc += ' Joining the walls next door adds 4 seconds.'
+        ui.chips([
+          ...Object.entries(r.cost).map(([k, n]) => {
+            const have = q.local[k] || 0
+            return {
+              icon: goodIcon(k),
+              text: have + ' / ' + n + ' ' + slug(k).toLowerCase(),
+              tone: have >= n ? 'good' : 'bad',
+            }
+          }),
+          { icon: 'people', text: r.role + ' ' + roman[r.level] },
+          r.station != null && f && { icon: 'craft', text: f.stations[r.station] + ' ' + roman[r.rank] },
+        ])
+        if (need) ui.note(shut ? 'Locked. ' + shut + '.' : need + '.', { icon: shut ? 'lock' : 'danger' })
+        if (!shut) {
+          ui.act(need ? 'Queue it' : 'Start', () => act(data.op, { ...data }, true), {
+            icon: need ? 'clock' : 'play',
+            style: 'primary',
+            sub: need ? 'Couriers bring what is missing, then it starts' : 'Uses what is stored here',
+          })
+          ui.pick('Priority', priorities, data.priority, (priority) => edit(data, { priority }))
+          if (keep) {
+            ui.dial(
+              'Batches',
+              data.repeat || data.target ? 1 : data.amount,
+              [1, 2, 3, 4, 5, 10, 20, 50],
+              (amount) => edit(data, { amount, target: 0, repeat: false }),
+              { icon: 'stores' },
             )
-            add('Repeat · ' + (data.repeat ? 'On' : 'Off'), () =>
-              edit(data, { repeat: !data.repeat, target: 0, amount: 1 }),
+            ui.toggle(
+              'Keep repeating',
+              data.repeat,
+              (repeat) => edit(data, { repeat, target: 0, amount: 1 }),
+              { icon: 'fast' },
             )
-            add(
-              'Target · ' + (data.target || 'Off'),
-              () =>
-                edit(data, {
-                  target: cycle(data.target, [0, 2, 5, 10, 20, 40, 80, 150]),
-                  repeat: false,
-                  amount: 1,
-                }),
-              'Maintain local ' + slug(Object.keys(r.out)[0]),
+            ui.dial(
+              'Keep in stock',
+              data.target,
+              [0, 2, 5, 10, 20, 40, 80, 150],
+              (target) => edit(data, { target, repeat: false, amount: 1 }),
+              {
+                icon: 'stores',
+                text: data.target ? String(data.target) : 'Off',
+                sub: 'Only works while ' + slug(Object.keys(r.out)[0]).toLowerCase() + ' is below this',
+              },
             )
           }
         }
-        if (r.tech.length) link('Research requirements', 'research')
-        if (q.owned) link('Supply routes', 'routes')
+        if (r.tech.length && shut) link('See the research', 'research', { icon: 'research' })
+        if (q.owned && need && !shut) link('Set up a supply route', 'routes', { icon: 'route' })
         break
       }
       case 'research': {
         h = 'Research'
-        desc = 'Studies need a Research Laboratory. Specialist projects use their own workshop.'
+        icon = 'research'
+        const labs = owned.filter((i) => s.sites[i].sector === 5)
+        desc = labs.length
+          ? 'Studies happen in a Research Laboratory.'
+          : 'Build a Research Laboratory to begin these studies.'
         if (f && researchFor(f.id)) job('research')
-        if (!f || f.id !== 5) {
-          const labs = owned.filter((i) => s.sites[i].sector === 5)
-          for (const i of labs) townLink(i, activity(i))
+        if (f?.id !== 5) {
+          for (const i of labs) place(i)
           for (const branch of ['arms', 'walls']) {
             const z = s.research[branch],
               i = owned.find((k) => researchFor(s.sites[k].sector) === branch)
-            link(
-              (branch === 'arms' ? 'Patrol weapons' : 'Structural walls') + ' · ' + z + '/3',
+            tile(
+              branch === 'arms' ? 'Patrol weapons' : 'Stronger walls',
               'legacy',
-              tech[branch][z]?.[0] || 'Complete',
+              {
+                icon: branch === 'arms' ? 'weapon' : 'wall',
+                sub: tech[branch][z]?.[0] || 'Complete',
+                fill: z / 3,
+                tone: 'good',
+              },
               { branch, i },
             )
           }
         }
-        for (const [k, a] of Object.entries(branches))
-          link(
+        for (const [k, a] of Object.entries(branches)) {
+          const done = Object.values(studies).filter((r) => r.branch === k && s.learned[r.key]).length
+          tile(
             a[0],
             'branch',
-            Object.values(studies).filter((r) => r.branch === k && s.learned[r.key]).length + ' / 4',
+            {
+              icon: branchIcons[k],
+              sub: done === 4 ? 'Complete' : done + ' of 4',
+              fill: done / 4,
+              tone: 'good',
+            },
             { k },
           )
+        }
         break
       }
       case 'legacy':
-        h = data.branch === 'arms' ? 'Weapons Workshop' : 'Construction Workshop'
-        desc = tech[data.branch]
-          .map(
-            ([l, c, t, info], i) =>
-              (s.research[data.branch] > i ? '✓ ' : '') + l + ' · ' + t + 's · ' + info + '\n' + describe(c),
-          )
-          .join('\n')
-        if (data.i != null) townLink(data.i, 'Open workshop')
+        h = data.branch === 'arms' ? 'Patrol weapons' : 'Stronger walls'
+        icon = data.branch === 'arms' ? 'weapon' : 'wall'
+        desc =
+          'Studied at the ' +
+          (data.branch === 'arms' ? 'Weapons Workshop' : 'Construction Workshop') +
+          ', one after another.'
+        tech[data.branch].forEach(([l, c, t, info], i) => {
+          const done = s.research[data.branch] > i
+          ui.stat(l, {
+            icon: done ? 'check' : i === s.research[data.branch] ? 'research' : 'lock',
+            sub: info + (done ? '' : ' Uses ' + describe(c) + '. ' + t + ' seconds.'),
+            tone: done ? 'good' : '',
+            style: 'wide',
+          })
+        })
+        if (data.i != null) place(data.i, 'Open this workshop', { fill: undefined })
         break
       case 'branch':
         h = branches[data.k][0]
-        desc = ''
+        icon = branchIcons[data.k]
         for (const a of Object.values(studies).filter((a) => a.branch === data.k)) {
           const unlocks = sectors.flatMap((f) =>
             f.recipes.filter((r) => r.tech.includes(a.key)).map((r) => r.label),
           )
-          if (data.k === 'construction') unlocks.unshift('Building ' + roman[a.rank + 1])
-          if (data.k === 'training') unlocks.unshift('Training ' + roman[a.rank + 1])
-          const owners = sectors.filter((f) => f.branch === data.k)
-          for (const f of owners) unlocks.push(f.title + ' stations ' + roman[a.rank + 1])
+          if (data.k === 'construction') unlocks.unshift('Buildings to rank ' + roman[a.rank + 1])
+          if (data.k === 'training') unlocks.unshift('Training to rank ' + roman[a.rank + 1])
+          for (const f of sectors)
+            if (f.branch === data.k) unlocks.push(f.title + ' stations to ' + roman[a.rank + 1])
+          const done = s.learned[a.key],
+            can = a.tech.every((k) => s.learned[k])
           link(
-            (s.learned[a.key] ? '✓ ' : '') + a.label,
+            a.label,
             'study',
-            unlocks.slice(0, 3).join(', ') || 'Further studies',
+            {
+              icon: done ? 'check' : can ? 'research' : 'lock',
+              off: !done && !can,
+              tone: done ? 'good' : '',
+              sub: 'Unlocks ' + (unlocks.slice(0, 3).join(', ') || 'further studies'),
+            },
             { key: a.key, unlocks },
           )
         }
@@ -692,227 +1035,350 @@ export function management(refresh, select, go, send) {
       case 'study': {
         const r = studies[data.key]
         h = r.label
-        desc = explain(r, sectors[5]) + '\n' + describe(r.cost) + '\nUnlocks · ' + data.unlocks.join(', ')
-        if (s.learned[r.key]) desc += '\nCompleted'
-        else if (f?.id === 5) job('study:' + r.key)
+        icon = 'research'
+        desc = 'Unlocks ' + (data.unlocks.join(', ') || 'further studies') + '.'
+        if (s.learned[r.key]) ui.note('You have finished this study.', { icon: 'check' })
         else {
-          desc += '\nOpen a Research Laboratory to start.'
-          for (const i of owned) if (s.sites[i].sector === 5) townLink(i, 'Research here')
+          const missing = r.tech.filter((k) => !s.learned[k])
+          ui.chips([
+            ...Object.entries(r.cost).map(([k, n]) => ({
+              icon: goodIcon(k),
+              text: n + ' ' + slug(k).toLowerCase(),
+            })),
+            { icon: 'people', text: 'Researcher ' + roman[r.level] },
+            { icon: 'clock', text: r.sec + 's' },
+          ])
+          if (missing.length)
+            ui.note('First study ' + missing.map((k) => studies[k].label).join(' and ') + '.', {
+              icon: 'lock',
+            })
+          if (f?.id === 5) job('study:' + r.key, { style: 'primary' })
+          else {
+            const labs = owned.filter((i) => s.sites[i].sector === 5)
+            if (labs.length) ui.head('Study it at')
+            for (const i of labs)
+              place(i, undefined, { fill: undefined }).fn = () => {
+                select(i)
+                open('study', data)
+              }
+            if (!labs.length) ui.note('Build a Research Laboratory to start.', { icon: 'research' })
+          }
         }
         break
       }
       case 'total':
       case 'stock': {
         const all = page === 'total'
-        h = all ? 'Resources' : 'Local stockpile'
-        desc = all
-          ? 'Totals exclude cargo and reserved inputs. Tap a resource to find it.'
-          : count(q.local) +
-            ' / ' +
-            cap(q) +
-            ' units · ' +
-            (q.manual ? 'Automatic orders off' : 'Automatic orders on')
-        if (!all) {
-          add('Automatic requests · ' + (q.manual ? 'Off' : 'On'), () => act('auto'))
-          link('Set reserve', 'goods', 'Choose any resource', { type: 'minimum' })
+        h = all ? 'Resources' : 'Stores'
+        icon = 'stores'
+        if (all) {
+          desc = 'Everything on your shelves. Choose one to see where it is.'
+          const some = resources.filter((k) => s.stock[k])
+          goods(some, (k) =>
+            tile(slug(k), 'locations', { icon: goodIcon(k), tag: String(s.stock[k]) }, { good: k }),
+          )
+          if (!some.length) desc = 'Your shelves are bare. Search a building or send someone to gather.'
+          break
         }
-        for (const k of resources)
-          if (all ? s.stock[k] : q.local[k] || q.min[k] || q.requests?.[k] || incoming(s, id, k))
-            link(
-              all ? slug(k) + ' · ' + s.stock[k] : stock(k, q),
-              all ? 'locations' : 'minimum',
-              all
-                ? 'Find stores'
-                : 'Reserve ' +
-                    (q.min[k] || 0) +
-                    ' · incoming ' +
-                    incoming(s, id, k) +
-                    ' · short ' +
-                    (q.requests?.[k] || 0),
-              { good: k, target: q?.min[k] || 0, priority: q?.priority[k] || 2 },
-            )
-        break
-      }
-      case 'locations':
-        h = slug(data.good)
-        desc = 'Choose a stockpile to arrange transport.'
-        s.sites.forEach((v, i) => {
-          if (v.local[data.good]) townLink(i, v.local[data.good] + ' stored')
+        desc = count(q.local) + ' of ' + cap(q) + ' spaces used.'
+        if (q.owned) {
+          ui.toggle('Order what is missing', !q.manual, () => act('auto'), {
+            icon: 'route',
+            sub: 'Couriers fetch supplies by themselves',
+          })
+          link('Keep something in reserve', 'goods', { icon: 'lock', sub: 'Never send away the last of it' })
+        }
+        const some = resources.filter((k) => q.local[k] || q.min[k] || q.requests?.[k] || incoming(s, id, k))
+        goods(some, (k) => {
+          const notes = [
+            q.min[k] && 'keep ' + q.min[k],
+            incoming(s, id, k) && incoming(s, id, k) + ' coming',
+            q.requests?.[k] && q.requests[k] + ' short',
+          ].filter(Boolean)
+          tile(
+            slug(k),
+            'minimum',
+            {
+              icon: goodIcon(k),
+              tag: String(q.local[k] || 0),
+              sub: notes.join(', '),
+              tone: q.requests?.[k] ? 'warn' : '',
+            },
+            { good: k },
+          )
         })
         break
+      }
+      case 'locations': {
+        h = slug(data.good)
+        icon = goodIcon(data.good)
+        desc = s.stock[data.good] + ' in all.'
+        const at = s.sites
+          .flatMap((v, i) => (v.local[data.good] ? [i] : []))
+          .sort((a, b) => s.sites[b].local[data.good] - s.sites[a].local[data.good])
+        for (const i of at)
+          place(i, '', { tag: String(s.sites[i].local[data.good]), fill: undefined, tone: '' })
+        break
+      }
       case 'minimum':
         h = slug(data.good)
-        desc = 'Protect a local reserve against exports. Requests start below this amount.'
-        add('Minimum · ' + data.target, () =>
-          edit(data, { target: cycle(data.target, [0, 1, 2, 3, 5, 8, 12, 20, 40, 80, 150]) }),
-        )
-        add('Priority · ' + priorities[data.priority], () =>
-          edit(data, { priority: (data.priority % 3) + 1 }),
-        )
-        add('Save reserve', () => act('minimum', data, true), '', 'primary')
+        icon = goodIcon(data.good)
+        desc = (q.local[data.good] || 0) + ' in store here.'
+        if (q.owned) {
+          const set = (d) =>
+            act('minimum', {
+              good: data.good,
+              target: q.min[data.good] || 0,
+              priority: q.priority[data.good] || 2,
+              ...d,
+            })
+          ui.dial(
+            'Keep at least',
+            q.min[data.good] || 0,
+            [0, 1, 2, 3, 5, 8, 12, 20, 40, 80, 150],
+            (target) => set({ target }),
+            {
+              icon: 'lock',
+              text: q.min[data.good] ? String(q.min[data.good]) : 'None',
+              sub: 'Couriers leave this many and bring more when it runs low',
+            },
+          )
+          ui.pick('Priority', priorities, q.priority[data.good] || 2, (priority) => set({ priority }))
+        }
+        if (q.local[data.good])
+          link('Send some elsewhere', 'route', { icon: 'route' }, { ...blankRoute(id), good: data.good })
         break
       case 'power':
-        h = 'Utilities'
-        desc =
-          power(q) +
-          '\n' +
-          stock('Water', q) +
-          ' · ' +
-          stock('Fuel', q) +
-          '\nRank III+ work uses grid power. Fuel runs a local generator. Couriers carry water.'
-        add(q.off ? 'Switch on' : 'Switch off', () => act('power'))
-        link('Set reserves', 'goods', 'Food, water, fuel and more', { type: 'minimum' })
-        if (f) link('Production', 'craft')
+        h = 'Power and water'
+        icon = 'power'
+        desc = 'Workstations of rank III and above need electricity.'
+        ui.chips([
+          { icon: 'power', text: power(q), tone: q.demand && !q.powered ? 'bad' : '' },
+          { icon: 'water', text: (q.local.Water || 0) + ' water' },
+          { icon: goodIcon('Fuel'), text: (q.local.Fuel || 0) + ' fuel' },
+        ])
+        ui.toggle('Switched on', !q.off, () => act('power'), { icon: 'power' })
+        link('Keep water or fuel in reserve', 'goods', { icon: 'lock' })
         break
-      case 'routes':
-        h = 'Logistics'
-        desc = 'Runners detour around threats and keep their cargo while they shelter.'
-        link('New route', 'route', 'Transfer once or maintain stock', route(id), 'primary')
-        if (s.drops.length) link('Dropped cargo', 'drops', s.drops.length + ' loads')
-        for (const [k, t] of s.jobs.entries())
-          if (t?.op === 'trade' && (id < 0 || t.id === id || t.to === id))
-            link(
-              names[k] + ' · ' + (s.crew[k].intent || t.label),
-              'person',
-              t.id + 1 + ' → ' + (t.to + 1) + ' · ' + (t.cargo || t.planned || 0) + ' ' + t.good,
-              { who: k },
-            )
+      case 'routes': {
+        h = 'Supply routes'
+        icon = 'route'
+        desc = 'Couriers go around zombies and keep hold of their load while they shelter.'
+        link(
+          'New route',
+          'route',
+          {
+            icon: 'plus',
+            sub: 'Move goods once, or keep a building stocked',
+            style: routes.length ? '' : 'primary',
+          },
+          blankRoute(id),
+        )
+        if (s.drops.length)
+          link('Dropped loads', 'drops', {
+            icon: 'danger',
+            sub: plural(s.drops.length, 'load') + ' to pick up',
+            tone: 'warn',
+          })
+        const moving = s.jobs.flatMap((t, k) =>
+          t?.op === 'trade' && (id < 0 || t.id === id || t.to === id) ? [k] : [],
+        )
+        if (moving.length) ui.head('On the road')
+        for (const k of moving) {
+          const t = s.jobs[k]
+          link(
+            names[k],
+            'person',
+            { icon: 'people', tag: String(t.cargo || t.planned || ''), sub: work(k) },
+            { who: k },
+          )
+        }
+        if (routes.length) ui.head('Routes')
         for (const r of routes)
           link(
-            r.id + 1 + ' → ' + (r.to + 1) + ' · ' + r.good,
+            slug(r.good) + ' to ' + here(r.to),
             'routeView',
-            (r.once ? 'Transfer ' : 'Maintain ') + r.target + ' · ' + priorities[r.priority],
+            {
+              icon: goodIcon(r.good),
+              sub: 'From ' + here(r.id) + '. ' + (r.once ? 'Once' : 'Keeps ' + r.target + ' in stock'),
+            },
             { key: r.key },
           )
         break
+      }
       case 'routeView': {
         const r = s.routes.find((a) => a.key === data.key)
         h = 'Supply route'
+        icon = 'route'
         if (!r) {
-          desc = 'Route closed'
+          desc = 'This route has finished.'
           break
         }
         desc =
-          here(r.id) +
-          ' → ' +
-          here(r.to) +
-          '\n' +
+          (r.once ? 'Moves ' : 'Keeps ') +
           r.target +
           ' ' +
-          r.good +
-          ' · ' +
-          (r.who < 0 ? 'Automatic runner' : names[r.who])
-        add('Priority · ' + priorities[r.priority], () => act('routePriority', { key: r.key }))
-        add('Close route', () => act('removeRoute', { key: r.key }, true), '', 'danger')
+          slug(r.good).toLowerCase() +
+          (r.once ? ' from ' : ' at ' + here(r.to) + ', from ') +
+          here(r.id) +
+          (r.once ? ' to ' + here(r.to) : '') +
+          '.'
+        ui.stat('Courier', { icon: 'people', sub: r.who < 0 ? 'Whoever is free' : names[r.who] })
+        ui.pick('Priority', priorities, r.priority, (priority) =>
+          act('routePriority', { key: r.key, priority }),
+        )
+        ui.act('Close this route', () => act('removeRoute', { key: r.key }, true), {
+          icon: 'trash',
+          style: 'danger',
+          sub: 'A loaded courier finishes the trip',
+        })
         break
       }
       case 'route': {
         h = 'New route'
-        desc = 'Use a regular runner or let a free survivor collect supplies.'
-        link('From · ' + (data.id < 0 ? 'Choose source' : here(data.id)), 'endpoint', '', {
-          r: data,
-          from: true,
-        })
-        link('To · ' + (data.to < 0 ? 'Choose destination' : here(data.to)), 'endpoint', '', { r: data })
-        link('Cargo · ' + slug(data.good), 'goods', data.id >= 0 ? stock(data.good, s.sites[data.id]) : '', {
-          r: data,
-        })
-        add(
-          (data.once ? 'Transfer once' : 'Maintain stock') + ' · ' + data.target,
-          () => edit(data, { target: cycle(data.target, [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100]) }),
-          'Tap to change quantity',
+        icon = 'route'
+        const from = data.id >= 0 ? s.sites[data.id] : null
+        link(
+          'From',
+          'endpoint',
+          { icon: 'exit', sub: from ? here(data.id) : 'Choose where to collect' },
+          { r: data, from: true },
         )
-        add('Mode · ' + (data.once ? 'One trip order' : 'Replenish'), () => edit(data, { once: !data.once }))
-        add('Priority · ' + priorities[data.priority], () =>
-          edit(data, { priority: (data.priority % 3) + 1 }),
+        link(
+          'To',
+          'endpoint',
+          { icon: 'shelter', sub: data.to >= 0 ? here(data.to) : 'Choose where to deliver' },
+          { r: data },
         )
-        add('Use vehicles · ' + (data.vehicle ? 'Yes' : 'No'), () => edit(data, { vehicle: !data.vehicle }))
-        link('Runner · ' + (data.who < 0 ? 'Automatic' : names[data.who]), 'runner', '', { r: data })
-        if (data.id >= 0 && data.to >= 0 && data.id !== data.to)
-          add('Start route', () => act('trade', data, true), '', 'primary')
+        link(
+          'Goods',
+          'goods',
+          {
+            icon: goodIcon(data.good),
+            sub: slug(data.good) + (from ? ', ' + (from.local[data.good] || 0) + ' there now' : ''),
+          },
+          { r: data },
+        )
+        ui.pick(
+          'How often',
+          [
+            [false, 'Keep stocked'],
+            [true, 'Just once'],
+          ],
+          data.once,
+          (once) => edit(data, { once }),
+        )
+        ui.dial(
+          'Amount',
+          data.target,
+          [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100],
+          (target) => edit(data, { target }),
+          { icon: 'stores' },
+        )
+        ui.pick('Priority', priorities, data.priority, (priority) => edit(data, { priority }))
+        ui.toggle('Use a vehicle if there is one', data.vehicle, (vehicle) => edit(data, { vehicle }), {
+          icon: 'route',
+        })
+        link(
+          'Courier',
+          'runner',
+          { icon: 'people', sub: data.who < 0 ? 'Whoever is free' : names[data.who] },
+          { r: data },
+        )
+        const set = data.id >= 0 && data.to >= 0 && data.id !== data.to
+        ui.act('Start this route', () => set && act('trade', data, true), {
+          icon: 'play',
+          style: set ? 'primary' : '',
+          off: !set,
+          sub: set ? '' : 'Choose where from and where to first',
+        })
         break
       }
       case 'runner':
-        h = 'Choose runner'
-        add('Automatic', () => {
-          data.r.who = -1
-          back()
-        })
+        h = 'Choose a courier'
+        icon = 'people'
+        ui.act('Whoever is free', () => ((data.r.who = -1), back()), { icon: 'check' })
         s.crew.forEach((c, i) => {
-          if (s.hp[i])
-            add(
-              names[i],
-              () => {
-                data.r.who = i
-                back()
-              },
-              work(i),
-            )
+          if (s.hp[i]) ui.act(names[i], () => ((data.r.who = i), back()), { icon: 'people', sub: work(i) })
         })
         break
       case 'endpoint':
-        h = data.from ? 'Dispatch from' : 'Deliver to'
-        desc = 'Claim two sites, or use a scavenged store as the source.'
+        h = data.from ? 'Collect from' : 'Deliver to'
+        icon = data.from ? 'exit' : 'shelter'
         s.sites.forEach((v, i) => {
           if (
             data.from ? (v.owned || v.looted || i === s.cache) && i !== data.r.to : v.owned && i !== data.r.id
           )
-            add(
-              here(i),
-              () => {
-                data.r[data.from ? 'id' : 'to'] = i
-                back()
-              },
-              count(v.local) + ' stored',
-            )
+            place(
+              i,
+              (v.local[data.r.good] || 0) +
+                ' ' +
+                slug(data.r.good).toLowerCase() +
+                ', ' +
+                count(v.local) +
+                ' items in all',
+              { fill: undefined, tone: '' },
+            ).fn = () => {
+              data.r[data.from ? 'id' : 'to'] = i
+              back()
+            }
         })
+        if (!ui.rows.length)
+          desc = data.from ? 'Search or take over a building first.' : 'Take over another building first.'
         break
-      case 'goods':
-        h = 'Choose resource'
-        desc = 'Select a material or finished product.'
-        for (const good of [...resources].sort((a, b) => a.localeCompare(b))) {
-          if (data.r)
-            add(
-              slug(good),
-              () => {
-                data.r.good = good
-                back()
-              },
-              (s.sites[data.r.id]?.local[good] || 0) + ' at source',
-            )
-          else
-            add(
-              slug(good),
-              () => {
-                stack.pop()
-                push('minimum', { good, target: q.min[good] || 0, priority: q.priority[good] || 2 })
-              },
-              (q.local[good] || 0) + ' stored',
-            )
+      case 'goods': {
+        h = 'Choose goods'
+        icon = 'stores'
+        const store = data.r ? s.sites[data.r.id] : q
+        const choose = (k) => {
+          if (data.r) {
+            data.r.good = k
+            return back()
+          }
+          stack.pop()
+          open('minimum', { good: k })
         }
+        const have = resources.filter((k) => store?.local[k])
+        const draw = (k) =>
+          ui.tile(slug(k), () => choose(k), { icon: goodIcon(k), tag: String(store?.local[k] || 0) })
+        if (have.length) {
+          ui.head('In store here')
+          have.forEach(draw)
+        }
+        goods(
+          resources.filter((k) => !have.includes(k)),
+          draw,
+        )
         break
+      }
       case 'drops':
-        h = 'Dropped cargo'
-        desc = 'Orange crates mark lost supplies. Recovery starts automatically after five seconds.'
+        h = 'Dropped loads'
+        icon = 'danger'
+        desc = 'Orange crates on the map. Someone is sent for each one after five seconds.'
         for (const d of s.drops)
           if (d.assigned != null) member(d.assigned)
           else
-            add(
-              d.cargo + ' ' + d.good + ' → ' + here(d.to),
+            ui.act(
+              d.cargo + ' ' + slug(d.good).toLowerCase() + ' for ' + here(d.to),
               () => act('recover', { id: d.key }),
-              'Dispatch now',
+              { icon: 'stores', sub: 'Send someone now' },
             )
+        if (!s.drops.length) desc = 'Nothing has been dropped.'
         break
     }
     return {
-      h,
+      title: h,
       desc,
       foot,
-      rows,
+      icon,
+      tint,
+      rows: ui.rows,
       page,
-      deep: stack.length > 0,
-      inside: ['benches', 'station', 'craft', 'order', 'queue'].includes(page) && !!f,
+      who,
+      depth: stack.length,
+      inside: ['benches', 'station', 'craft'].includes(page) && !!f,
     }
   }
-  return { render, back, reset }
+  const p0 = (q) => (q.sector >= 0 ? trades[q.sector] : 'craft')
+  return { render, back, reset, open, pages: () => stack }
 }

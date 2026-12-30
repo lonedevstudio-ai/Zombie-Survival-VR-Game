@@ -7,14 +7,14 @@ const buildings = buildBoard().buildings
 let m, step
 global.self = global
 global.setInterval = (fn) => (step = fn)
-global.postMessage = (v) => (m = v)
+global.postMessage = (v) => (m = { ...m, save: undefined, ...v })
 await import('../worker.mjs')
 function start(level, save) {
   onmessage({ data: { start: true, active: true, level, save, buildings } })
 }
 const save = () => {
   onmessage({ data: { save: true } })
-  return structuredClone(m.save)
+  return JSON.parse(m.save)
 }
 for (const [level, { people, zombies }] of Object.entries(levels)) {
   const mult = level === 'Hard' ? 1.25 : 1
@@ -68,7 +68,8 @@ const max = save()
 max.agents[12].dead = max.agents[12].busy = max.agents[12].safe = true
 start('Hard', max)
 assert.equal(m.s.alive, 299)
-step()
+// Counts reach the page within half a second.
+for (let n = 0; n < 5; n++) step()
 assert.equal(m.s.alive, 300)
 assert.equal(m.count, 300)
 console.log('300 cap and refill passed')

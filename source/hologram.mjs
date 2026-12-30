@@ -1,277 +1,470 @@
-// Panel metrics are in texture pixels. Return the exact painted hit areas
-// rather than measuring the labels again in the input code.
+// Paint the headset's glass: menus, the sign above the map, name tags and the
+// watch. Hit areas are returned exactly as painted, so nothing is measured twice.
+import { drawGlyph } from './glyphs.mjs'
+import { spans } from './rows.mjs'
+
 const ice = '#74f9f0',
-  white = '#edfefa',
+  white = '#f3fffb',
   amber = '#ffcf82',
-  muted = '#a3cfda'
-const glyphs = {
-  scavenge: ['M-21-13H8V6H-21ZM-21-3H4M-12-13V-20H-2V-13', 'M14 13L22 21'],
-  claim: ['M-13 21V-21M-12-18Q-4-24 4-18T20-18V3Q12 9 4 3T-12 3M-22 21H-4'],
-  stores: ['M-21-10L0-21L21-10V11L0 22L-21 11ZM-21-10L0 1L21-10M0 1V22M-11-15L10-4V4'],
-  shelter: ['M-22-1L0-21L22-1M-16-4V18H-5V3H5V18H16V-4'],
-  wall: ['M-20-15H20V17H-20ZM-20-5H20M-20 6H20M0-15V-5M0 6V17M-11-5V6M11-5V6'],
-  back: ['M-18 0H19M-4-15L-19 0L-4 15'],
-  close: ['M-14-14L14 14M14-14L-14 14'],
-  people: ['M-18 18V11Q-18 1 0 1T18 11V18M-8-12A8 8 0 1 0 8-12A8 8 0 1 0-8-12'],
-  danger: ['M0-21L21 17H-21ZM0-7V4M0 10V11'],
-  next: ['M-16-14L-2 0L-16 14M1-14L15 0L1 14'],
-  site: ['M-18-11L0-21L18-11V11L0 21L-18 11ZM-6-4L0-8L6-4V4L0 8L-6 4Z'],
+  muted = '#b4d8dc',
+  dark = '#2a1c08'
+const tones = { good: '#6fe9b8', warn: '#ffc56e', bad: '#ff8f78' }
+export const WIDE = 1024
+const EDGE = 38,
+  FULL = WIDE - EDGE * 2,
+  GAP = 9,
+  HALF = (FULL - GAP) / 2,
+  HEAD = 122
+const font = (size, bold) => (bold ? '600 ' : '') + size + 'px system-ui, sans-serif'
+function width(c, text) {
+  // Canvases without text metrics still lay out sensibly.
+  return c.measureText?.(text)?.width ?? text.length * 15
 }
-function icon(label) {
-  if (/^Scavenge/.test(label)) return 'scavenge'
-  if (/^Take over/.test(label)) return 'claim'
-  if (/stockpile|Resources|Storage|Supplies/.test(label)) return 'stores'
-  if (/Hideaway|Buildings|Home/.test(label)) return 'shelter'
-  if (/barricade|Repair|Defences|Construction/.test(label)) return 'wall'
-  if (/^(Crew|Survivors|Population|Assign)/.test(label)) return 'people'
-  if (/^(Clear |Delete|Zombie)/.test(label)) return 'danger'
-  if (/^Next page/.test(label)) return 'next'
-  if (label === 'Back' || label === 'Close') return label.toLowerCase()
-  return 'site'
+function write(c, text, x, y, size, color, max = FULL, bold = false, align = 'left') {
+  c.font = font(size, bold)
+  c.fillStyle = color
+  c.textAlign = align
+  let out = text
+  // Squeezed letters are hard to read in a headset. A name that nearly fits is
+  // set a touch smaller, and anything longer is shortened.
+  if (width(c, out) > max) c.font = font(Math.max(26, Math.floor(size * 0.88)), bold)
+  if (width(c, out) > max) {
+    let lo = 0,
+      hi = text.length
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (width(c, text.slice(0, mid) + '…') <= max) lo = mid
+      else hi = mid - 1
+    }
+    out = text.slice(0, lo).trimEnd() + '…'
+  }
+  c.fillText(out, x, y)
 }
-const paths = new Map()
-function drawIcon(c, key, x, y, s, color) {
-  if (typeof Path2D === 'undefined') return
-  c.save()
-  c.translate(x, y)
-  c.scale(s, s)
+function wrap(c, text, size, max, limit = 9, bold = false) {
+  c.font = font(size, bold)
+  const lines = []
+  for (const part of text.split('\n')) {
+    let line = ''
+    for (const word of part.split(' ')) {
+      const next = line ? line + ' ' + word : word
+      if (line && width(c, next) > max) {
+        lines.push(line)
+        line = word
+      } else line = next
+    }
+    if (line) lines.push(line)
+  }
+  if (lines.length > limit) {
+    lines.length = limit
+    lines[limit - 1] += '…'
+  }
+  return lines
+}
+function plate(c, x, y, w, h, cut) {
+  c.beginPath()
+  c.moveTo(x + cut, y)
+  c.lineTo(x + w, y)
+  c.lineTo(x + w, y + h - cut)
+  c.lineTo(x + w - cut, y + h)
+  c.lineTo(x, y + h)
+  c.lineTo(x, y + cut)
+  c.closePath()
+}
+function stroke(c, points, color, size) {
+  c.beginPath()
+  points.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)))
   c.strokeStyle = color
-  c.lineWidth = 3.3
-  c.lineCap = 'round'
-  c.lineJoin = 'round'
-  if (!paths.has(key))
-    paths.set(
-      key,
-      glyphs[key].map((d) => new Path2D(d)),
-    )
-  for (const shape of paths.get(key)) c.stroke(shape)
-  if (key === 'scavenge') {
-    c.beginPath()
-    c.arc(7, 6, 10, 0, Math.PI * 2)
-    c.stroke()
-  }
-  c.restore()
+  c.lineWidth = size
+  c.stroke()
 }
-export function holo(c, g, h, d, list, f) {
-  const lines = d ? d.split('\n') : []
-  const step = Math.min(36, Math.floor(351 / Math.max(lines.length, 1)))
-  const top = 144 + lines.length * step
-  const slots = list.map((r) => (r.sub ? 107 : 83))
-  const budget = slots.reduce((a, b) => a + b, 0)
-  const ratio = Math.min(1, (1024 - top - 74) / Math.max(1, budget))
-  const height = Math.min(1024, Math.ceil(top + budget * ratio + 74))
-  function shape(x, y, w, hh, cut) {
-    c.beginPath()
-    c.moveTo(x + cut, y)
-    c.lineTo(x + w, y)
-    c.lineTo(x + w, y + hh - cut)
-    c.lineTo(x + w - cut, y + hh)
-    c.lineTo(x, y + hh)
-    c.lineTo(x, y + cut)
-    c.closePath()
-  }
-  function line(points, color, width = 2) {
-    c.beginPath()
-    points.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)))
-    c.strokeStyle = color
-    c.lineWidth = width
-    c.stroke()
-  }
-  function text(t, x, y, size, col, w = 920, bold = false, align = 'left') {
-    c.textAlign = align
-    c.fillStyle = col
-    c.font = (bold ? 'bold ' : '') + size + 'px sans-serif'
-    c.fillText(t, x, y, w)
-  }
-  function shade(x, y, x2, y2, a, b) {
-    const fill = c.createLinearGradient(x, y, x2, y2)
-    if (!fill) return a
-    fill.addColorStop(0, a)
-    fill.addColorStop(1, b)
-    return fill
-  }
-  c.clearRect(0, 0, 1024, 1024)
-  c.save()
-  shape(15, 13, 994, height - 26, 42)
-  c.shadowColor = '#3cffef'
-  c.shadowBlur = 13
-  c.strokeStyle = '#61e4e7'
+function glass(c, w, h, cut) {
+  c.clearRect(0, 0, w, h + 4)
+  plate(c, 5, 5, w - 10, h - 10, cut)
+  c.fillStyle = 'rgba(5,24,33,.965)'
+  c.fill()
+  c.strokeStyle = '#4fb9bf'
   c.lineWidth = 3
   c.stroke()
-  c.shadowBlur = 0
-  c.fillStyle = shade(0, 0, 440, height, 'rgba(8,49,65,.94)', 'rgba(3,16,35,.94)')
-  c.fill()
-  c.save()
-  c.clip()
-  c.fillStyle = 'rgba(106,235,255,.056)'
-  for (let i = 0; i < 1024; i += 42) {
-    c.fillRect(i, 0, 1, height)
-    c.fillRect(0, i, 1024, 1)
+  // Bright corners keep the look of projected light without noise over the words.
+  stroke(
+    c,
+    [
+      [5, 5 + cut + 62],
+      [5, 5 + cut],
+      [5 + cut, 5],
+      [5 + cut + 92, 5],
+    ],
+    ice,
+    7,
+  )
+  stroke(
+    c,
+    [
+      [w - 5 - cut - 92, h - 5],
+      [w - 5 - cut, h - 5],
+      [w - 5, h - 5 - cut],
+      [w - 5, h - 5 - cut - 62],
+    ],
+    ice,
+    7,
+  )
+}
+// ------------------------------------------------------------------- menus
+function depth(c, row, wide) {
+  const text = (wide === 2 ? FULL : HALF) - (row.icon ? 104 : 40) - (row.tag ? 90 : 20)
+  if (row.kind === 'head') return 50
+  if (row.kind === 'note') {
+    row.lines = wrap(c, row.label, 30, FULL - (row.icon ? 70 : 12))
+    return row.lines.length * 38 + 16
   }
-  c.fillStyle = 'rgba(114,238,255,.029)'
-  for (let j = 0; j < height; j += 6) c.fillRect(0, j, 1024, 1)
-  c.restore()
-  line(
-    [
-      [15, 110],
-      [15, 55],
-      [57, 13],
-      [177, 13],
-    ],
-    ice,
-    7,
+  if (row.kind === 'chips') {
+    let x = 0,
+      lines = 1
+    c.font = font(29)
+    row.spots = row.items.map((item) => {
+      const w = width(c, item.text) + 68
+      if (x && x + w > FULL) {
+        x = 0
+        lines++
+      }
+      const spot = { x, y: (lines - 1) * 60, w }
+      x += w + 10
+      return spot
+    })
+    return lines * 60 + 2
+  }
+  // Long explanations take a second line rather than being cut short.
+  const room =
+    row.kind === 'pick'
+      ? FULL - 40
+      : row.kind === 'step'
+        ? text - 330
+        : row.kind === 'toggle'
+          ? text - 110
+          : row.quick
+            ? text - 175
+            : text
+  row.words = row.sub ? wrap(c, row.sub, 27, room, wide === 2 ? 2 : 1) : []
+  const base = row.kind === 'pick' ? 94 : 82
+  return (
+    base +
+    (row.words.length ? 6 + row.words.length * 33 - (row.kind === 'pick' ? 0 : 6) : 0) +
+    (row.fill === undefined ? 0 : 8)
   )
-  line(
-    [
-      [846, height - 13],
-      [967, height - 13],
-      [1009, height - 55],
-      [1009, height - 100],
-    ],
-    ice,
-    7,
-  )
-  line(
-    [
-      [853, 13],
-      [1009, 13],
-      [1009, 58],
-    ],
-    '#89eaff',
-    4,
-  )
-  const building = g.mode === 'building' && g.id >= 0
-  c.fillStyle = building ? amber : ice
-  c.fillRect(57, 40, 11, 11)
-  text(
-    building
-      ? 'ALDERWICK    /    SITE  ' + String(g.id + 1).padStart(2, '0')
-      : 'ALDERWICK    /    FIELD CONTROL',
-    83,
-    55,
-    24,
-    ice,
-    595,
-    true,
-  )
-  text(h, 53, 114, 53, white, 744, true)
-  // Floating wireframe roof inside a segmented targeting reticle.
-  if (building) {
-    c.save()
-    c.translate(896, 94)
-    for (let k = 0; k < 4; k++) {
-      c.beginPath()
-      c.arc(0, 0, 59, (k * Math.PI) / 2 + 0.15, ((k + 1) * Math.PI) / 2 - 0.15)
-      c.strokeStyle = k % 2 ? '#4d94a6' : ice
-      c.lineWidth = 3
-      c.stroke()
+}
+// Split a long menu into pages, the same way on every device. A section title
+// always stays with the first thing beneath it.
+export function pages(c, rows, budget) {
+  const wide = spans(rows),
+    lines = []
+  for (let i = 0; i < rows.length; i++) {
+    const cells = [{ row: rows[i], wide: wide[i] }]
+    if (wide[i] === 1 && wide[i + 1] === 1) cells.push({ row: rows[++i], wide: 1 })
+    lines.push({ cells, h: Math.max(...cells.map((a) => depth(c, a.row, a.wide))) })
+  }
+  const out = [[]]
+  let y = 0
+  for (const [i, line] of lines.entries()) {
+    const title = line.cells[0].row.kind === 'head',
+      need = line.h + (title && lines[i + 1] ? GAP + lines[i + 1].h : 0)
+    if (y && y + need > budget) {
+      out.push([])
+      y = 0
     }
-    line(
-      [
-        [-35, -3],
-        [-13, -29],
-        [22, -19],
-        [39, 5],
-        [5, 17],
-        [-35, -3],
-        [-35, 14],
-        [5, 32],
-        [39, 20],
-        [39, 5],
-      ],
-      ice,
-      3,
+    line.y = y
+    out.at(-1).push(line)
+    y += line.h + GAP
+  }
+  return out
+}
+function paintRow(c, row, x, y, w, h, hit) {
+  const { kind, style } = row
+  if (kind === 'head') return write(c, row.label, x + 4, y + 36, 30, '#c9ede6', w, true)
+  if (kind === 'note') {
+    if (row.icon) drawGlyph(c, row.icon, x + 26, y + 28, 0.8, amber)
+    return row.lines.forEach((l, i) =>
+      write(c, l, x + (row.icon ? 62 : 4), y + 34 + i * 38, 30, white, w + 30),
     )
-    line(
-      [
-        [-13, -29],
-        [5, 17],
-        [5, 32],
-      ],
-      amber,
-      3,
-    )
-    line(
-      [
-        [29, -27],
-        [52, -46],
-        [79, -46],
-      ],
-      amber,
-      2,
-    )
-    c.restore()
-  } else text(g.live ? g.time : '', 965, 58, 26, amber, 305, true, 'right')
-  lines.forEach((l, i) =>
-    text(
-      l,
-      56,
-      121 + step * (i + 1),
-      Math.min(30, step - 3),
-      i ? muted : amber,
-      building && i === 0 ? 743 : 910,
-    ),
-  )
-  let y = top
-  const rects = list.map(({ label, sub, style = '' }, i) => {
-    const pitch = slots[i] * ratio,
-      hh = pitch - 9
-    const kind = icon(label),
-      primary = style === 'primary',
-      back = style === 'back',
-      accent = style === 'danger' ? '#ff967f' : primary ? ice : back ? amber : '#88daff'
-    shape(43, y, 938, hh, 14)
-    c.fillStyle = shade(
-      43,
-      y,
-      980,
-      y,
-      primary ? '#0b555fee' : back ? '#273746bb' : '#123b55ec',
-      primary ? '#0a3545dc' : '#0c243ada',
-    )
-    c.fill()
-    c.strokeStyle = primary ? '#48cbbf' : back ? '#75634e' : '#326577'
+  }
+  if (kind === 'chips')
+    return row.items.forEach((item, i) => {
+      const s = row.spots[i],
+        color = tones[item.tone] || white
+      c.fillStyle = '#0d3340'
+      c.fillRect(x + s.x, y + s.y, s.w, 52)
+      drawGlyph(c, item.icon, x + s.x + 29, y + s.y + 26, 0.68, item.tone ? color : '#8fd3d3')
+      write(c, item.text, x + s.x + 54, y + s.y + 36, 29, color, s.w)
+    })
+  const primary = style === 'primary',
+    alert = style === 'alert',
+    still = kind === 'stat',
+    ink = primary ? dark : row.off ? '#a3babd' : style === 'danger' ? tones.bad : white,
+    soft = primary ? '#5a3f16' : muted
+  plate(c, x, y, w, h, 13)
+  c.fillStyle = primary
+    ? '#ffc572'
+    : alert
+      ? row.tone === 'bad'
+        ? '#52241c'
+        : '#4a3318'
+      : still
+        ? '#0a2833'
+        : row.off
+          ? '#0a222c'
+          : '#103c4c'
+  c.fill()
+  if (!still && !primary) {
+    c.strokeStyle = row.off ? '#1c3f4b' : '#2f7484'
     c.lineWidth = 2
     c.stroke()
-    c.fillStyle = accent
-    c.fillRect(42, y + 17, 5, Math.max(8, hh - 26))
-    drawIcon(c, kind, 96, y + hh / 2, Math.min(1.08, hh / 61), accent)
-    c.fillStyle = '#6ce7e844'
-    c.fillRect(140, y + 12, 2, hh - 24)
-    const title = Math.min(37, hh * (sub ? 0.47 : 0.62))
-    text(label, 166, y + hh * 0.5 + (sub ? -1 : title * 0.33), title, back ? amber : white, 738, true)
-    if (sub)
-      text(
-        sub,
-        166,
-        y + hh * 0.5 + Math.min(31, hh * 0.39),
-        Math.min(28, hh * 0.36),
-        primary ? '#b4efe6' : muted,
-        745,
-      )
-    if (style.startsWith('hp')) {
-      c.fillStyle = ice
-      c.fillRect(163, y + hh - 4, (746 * Number(style.slice(2))) / 100, 4)
-    }
-    if (!back)
-      line(
-        [
-          [935, y + hh / 2 - 11],
-          [947, y + hh / 2],
-          [935, y + hh / 2 + 11],
-        ],
-        accent,
-        4,
-      )
-    const area = [y, y + hh, 43, 981]
-    y += pitch
-    return area
-  })
-  text(f || 'Point and press the trigger or touch a control', 55, height - 36, 25, f ? amber : muted, 780)
-  for (let i = 0; i < 6; i++) {
-    c.fillStyle = i < 4 ? ice : '#326577'
-    c.fillRect(862 + 16 * i, height - 52, 9, 17)
   }
+  if (row.fill !== undefined) {
+    const full = w - 16
+    c.fillStyle = '#062029'
+    c.fillRect(x + 8, y + h - 14, full, 7)
+    c.fillStyle = tones[row.tone] || '#79c7c4'
+    c.fillRect(x + 8, y + h - 14, Math.max(6, full * Math.min(1, Math.max(0, row.fill))), 7)
+  }
+  const body = h - (row.fill === undefined ? 0 : 10),
+    left = x + (row.icon ? 88 : 24)
+  let end = x + w - 22
+  if (row.icon) {
+    const tint = primary
+      ? dark
+      : row.off
+        ? '#6d8d92'
+        : alert
+          ? tones[row.tone] || amber
+          : row.tint || (row.tone && tones[row.tone]) || '#88dfe6'
+    drawGlyph(c, row.icon, x + 46, y + (kind === 'pick' ? 46 : body / 2), 1.02, tint)
+  }
+  if (kind === 'pick') {
+    const all = row.options.length,
+      size = all > 3 ? 27 : 28
+    c.font = font(size, true)
+    const need = Math.max(...row.options.map((o) => width(c, o.text))) + 34,
+      cell = Math.min((w - 330) / all, Math.max(84, need)),
+      x0 = x + w - 8 - cell * all
+    write(c, row.label, left, y + 56, 34, ink, x0 - left - 14, true)
+    row.options.forEach((o, i) => {
+      const u = x0 + i * cell
+      c.fillStyle = o.on ? '#ffc572' : '#092730'
+      c.fillRect(u + 2, y + 9, cell - 4, 74)
+      write(c, o.text, u + cell / 2, y + 56, size, o.on ? dark : '#cbe9e8', cell - 12, true, 'center')
+      hit(row, i, u, y + 4, cell, 84)
+    })
+    row.words.forEach((l, i) => write(c, l, x + 24, y + 116 + i * 33, 27, soft, w - 40))
+    return
+  }
+  if (kind === 'step') {
+    const pad = 92
+    for (const [part, sign, u] of [
+      ['less', 'minus', x + w - 330],
+      ['more', 'plus', x + w - pad - 8],
+    ]) {
+      const on = !!row[part]
+      c.fillStyle = on ? '#1c5a63' : '#0b2933'
+      c.fillRect(u, y + 8, pad, h - 16)
+      drawGlyph(c, sign, u + pad / 2, y + h / 2, 0.95, on ? white : '#3f6670', 4.4)
+      if (on) hit(row, part, u, y + 2, pad, h - 4)
+    }
+    write(c, row.value, x + w - 169, y + h / 2 + 12, 34, amber, 138, true, 'center')
+    end = x + w - 345
+  } else if (kind === 'toggle') {
+    const u = x + w - 122,
+      v = y + h / 2 - 24
+    c.fillStyle = row.on ? '#2fae90' : '#0a2731'
+    c.fillRect(u, v, 98, 48)
+    c.strokeStyle = row.on ? '#9dffe5' : '#5b8790'
+    c.lineWidth = 3
+    c.strokeRect(u, v, 98, 48)
+    c.fillStyle = row.on ? '#f3fffb' : '#8fb0b5'
+    c.fillRect(row.on ? u + 54 : u + 6, v + 6, 38, 36)
+    end = u - 14
+  } else if (row.quick) {
+    const u = x + w - (row.quick.label.length > 2 ? 160 : 104)
+    c.fillStyle = primary ? '#8a5f1f' : '#1f6b66'
+    c.fillRect(u, y + 7, x + w - u - 7, h - 14)
+    write(c, row.quick.label, (u + x + w - 7) / 2, y + h / 2 + 12, 32, white, x + w - u - 22, true, 'center')
+    hit(row, 'quick', u - 2, y + 2, x + w - u, h - 4)
+    end = u - 14
+  } else if (kind === 'link') {
+    stroke(
+      c,
+      [
+        [end - 10, y + body / 2 - 11],
+        [end, y + body / 2],
+        [end - 10, y + body / 2 + 11],
+      ],
+      primary ? '#6d4a17' : '#69b9c1',
+      4,
+    )
+    end -= 24
+  }
+  if (row.tag) {
+    c.font = font(30, true)
+    const t = Math.min(200, width(c, row.tag))
+    write(c, row.tag, end, y + body / 2 + 11, 30, tones[row.tone] || amber, 200, true, 'right')
+    end -= t + 16
+  }
+  const lines = row.words.length,
+    top = y + body / 2 + 12 - lines * 16.5
+  write(c, row.label, left, top, w < FULL ? 33 : 35, ink, end - left, true)
+  row.words.forEach((l, i) => write(c, l, left, top + 34 + i * 33, 27, soft, end - left))
+  if (!still && kind !== 'step') hit(row, null, x, y, row.quick ? end + 10 - x : w, h)
+}
+export function paintMenu(c, view, page, clock) {
+  const { title, desc, icon, tint, foot, rows, canBack, canClose } = view
+  const notes = desc ? wrap(c, desc, 29, FULL - 8, 4) : [],
+    top = HEAD + notes.length * 37 + (notes.length ? 12 : 0)
+  // Room for the page buttons is only set aside when there is a second page.
+  let all = pages(c, rows, WIDE - top - (foot ? 74 : 26))
+  if (all.length > 1) all = pages(c, rows, WIDE - top - 74)
+  const many = all.length > 1,
+    now = Math.min(page, all.length - 1),
+    lines = all[now]
+  // Every page of one menu is the same size, so the controls never jump about.
+  const tallest = Math.max(...all.map((p) => (p.length ? p.at(-1).y + p.at(-1).h : 0))),
+    height = Math.min(WIDE, Math.ceil(top + tallest + (many || foot ? 76 : 28))),
+    rects = []
+  const hit = (row, part, x, y, w, h) => rects.push({ row, part, x, y, w, h })
+  c.save()
+  glass(c, WIDE, height, 34)
+  let left = EDGE + 6
+  if (canBack) {
+    drawGlyph(c, 'back', left + 22, 66, 1.15, ice, 4.6)
+    hit('back', null, 12, 14, 100, 100)
+    left += 72
+  }
+  if (icon) {
+    drawGlyph(c, icon, left + 30, 66, 1.22, tint || ice)
+    left += 76
+  }
+  let right = WIDE - EDGE
+  if (canClose) {
+    drawGlyph(c, 'close', right - 22, 66, 1.05, amber, 4.6)
+    hit('close', null, right - 74, 14, 102, 100)
+    right -= 84
+  }
+  if (clock && right - left > 520) write(c, clock, right - 6, 78, 28, amber, 230, true, 'right')
+  write(c, title, left, 84, 50, white, right - left - (clock && right - left > 520 ? 250 : 0), true)
+  notes.forEach((l, i) => write(c, l, EDGE + 4, HEAD + 20 + i * 37, 29, muted))
+  for (const line of lines)
+    line.cells.forEach(({ row, wide }, i) =>
+      paintRow(c, row, EDGE + i * (HALF + GAP), top + line.y, wide === 2 ? FULL : HALF, line.h, hit),
+    )
+  if (many) {
+    const y = height - 68,
+      mid = WIDE / 2
+    for (const [part, sign, u, on] of [
+      ['earlier', 'back', mid - 250, now > 0],
+      ['later', 'next', mid + 110, now < all.length - 1],
+    ]) {
+      c.fillStyle = on ? '#1c5a63' : '#0b2933'
+      c.fillRect(u, y, 140, 56)
+      drawGlyph(c, sign, u + 70, y + 28, 0.85, on ? white : '#3f6670', 4.4)
+      if (on) hit(part, null, u - 6, y - 8, 152, 72)
+    }
+    write(c, now + 1 + ' of ' + all.length, mid, y + 38, 29, amber, 200, true, 'center')
+  } else if (foot) write(c, foot, EDGE + 6, height - 30, 27, muted, FULL - 12)
   c.restore()
-  return { height, rects }
+  return { height, rects, page: now, pages: all.length }
+}
+// ----------------------------------------------------- the sign above the map
+export const SIGN = { width: WIDE, height: 250 }
+export function paintSign(c, { now, message, paused, speed, sleeping, bell }) {
+  const rects = [],
+    { width: w, height: h } = SIGN
+  c.save()
+  glass(c, w, h, 24)
+  let x = 40
+  const chip = (icon, text, tone, bold) => {
+    const color = tones[tone] || white
+    drawGlyph(c, icon, x + 20, 56, 0.86, tone ? color : '#8fd3d3')
+    c.font = font(34, bold)
+    write(c, text, x + 48, 68, 34, color, 330, bold)
+    x += 48 + width(c, text) + 30
+  }
+  chip(now.night ? 'moon' : 'sun', now.label.replace(' · ', ', '), now.night ? 'warn' : '', true)
+  chip('people', String(now.people))
+  chip('zombie', String(now.zombies))
+  for (const g of now.goods.slice(3).concat(now.goods.slice(0, 3)))
+    if (x < 860) chip(g.icon, String(g.n), g.tone)
+  c.fillStyle = '#2f7484'
+  c.fillRect(34, 98, w - 68, 2)
+  // What to look at next. Pressing it goes there.
+  const color = tones[message.tone] || (message.step ? amber : white)
+  if (message.go) {
+    plate(c, 30, 114, 560, 112, 13)
+    c.fillStyle = message.tone === 'bad' ? '#52241c' : message.tone ? '#4a3318' : '#103c4c'
+    c.fill()
+    rects.push({ row: 'message', x: 26, y: 108, w: 568, h: 124 })
+  }
+  drawGlyph(c, message.icon, 74, 170, 1, color)
+  let size = 31,
+    lines = wrap(c, message.text, size, 450, 3, true)
+  if (lines.length > 2) lines = wrap(c, message.text, (size = 27), 455, 3, true)
+  const step = size + 9 - (lines.length > 2 ? 2 : 0)
+  lines.forEach((l, i) =>
+    write(c, l, 118, 181 - ((lines.length - 1) * step) / 2 + i * step, size, color, 466, true),
+  )
+  const keys = [
+    ['menu', 'menu', 'Menu'],
+    ['bell', 'bell', bell ? Math.ceil(bell / 10) + 's' : 'Bell'],
+    ['toggle', paused ? 'play' : 'pause', paused ? 'Play' : 'Pause'],
+    ['faster', 'fast', sleeping ? '30×' : speed],
+  ]
+  keys.forEach(([key, icon, label], i) => {
+    const u = 606 + i * 99
+    plate(c, u, 114, 92, 112, 11)
+    c.fillStyle = key === 'toggle' && paused ? '#ffc572' : key === 'bell' && bell ? '#6b4b1d' : '#17505c'
+    c.fill()
+    const ink = key === 'toggle' && paused ? dark : white
+    drawGlyph(c, icon, u + 46, 154, 0.94, ink)
+    write(c, label, u + 46, 211, 26, ink, 86, true, 'center')
+    rects.push({ row: key, x: u - 3, y: 108, w: 99, h: 124 })
+  })
+  c.restore()
+  return rects
+}
+// ------------------------------------------------ the name of what you point at
+export const TAG = { width: 512, height: 128 }
+export function paintTag(c, p) {
+  c.save()
+  glass(c, TAG.width, TAG.height, 18)
+  drawGlyph(c, p.icon, 58, 64, 1.05, p.tint)
+  write(c, p.title, 104, 58, 34, white, 388, true)
+  write(c, p.line + (p.rank ? ', rank ' + p.rank : ''), 104, 99, 28, tones[p.tone] || muted, 388)
+  c.restore()
+}
+export function paintWatch(c, now, alert) {
+  c.fillStyle = '#061820'
+  c.fillRect(0, 0, 256, 256)
+  if (!now) {
+    drawGlyph(c, 'map', 128, 118, 3, ice)
+    return write(c, 'Alderwick', 128, 222, 34, amber, 240, true, 'center')
+  }
+  const [day, time] = now.label.split(' · ')
+  write(c, day, 20, 46, 32, now.night ? '#ffc56e' : ice, 150, true)
+  drawGlyph(c, now.night ? 'moon' : 'sun', 218, 36, 0.86, now.night ? '#a9c1ff' : amber)
+  write(c, time, 128, 126, 82, white, 240, true, 'center')
+  if (alert) {
+    c.fillStyle = alert.tone === 'bad' ? '#7a2c20' : '#6b4b1d'
+    c.fillRect(0, 154, 256, 102)
+    drawGlyph(c, alert.icon, 40, 205, 1.05, white)
+    wrap(c, alert.text, 25, 172, 3, true).forEach((l, i, all) =>
+      write(c, l, 76, 214 - (all.length - 1) * 14 + i * 29, 25, white, 176, true),
+    )
+    return
+  }
+  ;[
+    ['people', now.people, ''],
+    ['food', now.goods[3].n, now.goods[3].tone],
+    ['water', now.goods[4].n, now.goods[4].tone],
+  ].forEach(([icon, n, tone], i) => {
+    const x = 44 + i * 84,
+      color = tones[tone] || white
+    drawGlyph(c, icon, x, 178, 0.86, tone ? color : '#8fd3d3')
+    write(c, String(n), x, 232, 34, color, 80, true, 'center')
+  })
 }

@@ -1,349 +1,465 @@
-import * as T from '../three.mjs'
-import { immersive } from '../xr.mjs'
-import { controllers } from '../controls.mjs'
-import { MapGrab, SurfaceIndex } from '../surface.mjs'
-import { buildBoard } from '../board.mjs'
+// Controllers, pointing, menus, the sign and the map, one behaviour at a time.
 import assert from 'node:assert/strict'
-global.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {} }) }) }
-const scene = new T.Scene(),
-  board = buildBoard()
-scene.add(board.root)
-const g = {
-  live: true,
-  mode: '',
-  xr: true,
-  id: -1,
-  watch: { v: [0, 0, 0, 0, 0, 0], side: 0 },
-  time: '12:44',
-  summary: '5 free',
-}
-let opened = 0,
-  chosen = 0,
-  chosenRow = -1,
-  selected = -1
-g.lasers = [
-  [0, 0, 0, 0, 0, 0],
-  [0, 0, 0, 0, 0, 0],
-]
-global.performance = { now: () => time }
-const vr = immersive(scene, board, () => g, {
-  select(id) {
-    selected = id
-    opened++
-    board.highlight(id)
-  },
-  choose(row) {
-    chosen++
-    chosenRow = row
-  },
-})
-const grab = new MapGrab(board.root)
-const ui = {
-  frame: vr.frame,
-  map: () => !g.mode,
-  adjust() {
-    g.mode = 'adjust'
-  },
-  back() {
-    g.mode = g.mode ? '' : 'overview'
-  },
-  hidePointers: vr.hidePointers,
-  vibrate: () => false,
-}
-let bellHits = 0
-const ctrl = controllers(
+import { sheet } from '../rows.mjs'
+import {
+  V,
+  Q,
+  T,
   scene,
-  new T.PerspectiveCamera(),
-  { xr: { getReferenceSpace: () => ({}) } },
-  board.root,
+  board,
+  root,
+  g,
+  did,
+  vr,
+  ctrl,
   grab,
-  new SurfaceIndex(board.root, board.colliders),
-  () => bellHits++,
-  ui,
-)
-const V = T.Vector3,
-  Q = T.Quaternion
-const sources = ['left', 'right'].map((handedness, i) => ({
-  handedness,
-  gamepad: { buttons: Array.from({ length: 6 }, () => ({ value: 0, pressed: false })) },
-  gripSpace: { position: new V(i ? 1 : -1, 0, -0.3), orientation: new Q() },
-}))
-const frame = {
-  session: { visibilityState: 'visible', inputSources: sources },
-  getViewerPose: () => ({ transform: { position: new V(), orientation: new Q() } }),
-  getPose: (transform) => ({ transform }),
+  sources,
+  frame,
+  head,
+  step,
+  press,
+  show,
+  pane,
+  world,
+  spot,
+  roof,
+  down,
+  aim,
+  aimAtMenu,
+  touch,
+  away,
+} from './headset.mjs'
+
+const [left, right] = sources,
+  sides = ['Left', 'Right'],
+  stage = pane('Map clearance'),
+  menu = pane('Alderwick hologram'),
+  sign = pane('Map sign')
+const reset = () => {
+  for (const k of ['select', 'cue', 'visit']) did[k].length = 0
 }
-let time = 0
-function step() {
-  ctrl.xr(frame, (time += 100), 0.1)
-}
-ctrl.start()
+const buttons = (i) => sources[i].gamepad.buttons
+const close = (a, b, e = 1e-6) => assert(Math.abs(a - b) < e, a + ' is not ' + b)
+
+// ------------------------------------------------------------------- buttons
+right.gamepad.buttons[4].pressed = true
+step(20)
+assert.equal(did.bell, 1, 'holding A rings once')
+right.gamepad.buttons[4].pressed = false
 step()
-const steps = (n) => {
-  for (let j = 0; j < n; j++) step()
-}
-const left = sources[0],
-  right = sources[1]
-const Y = left.gamepad.buttons[5],
-  B = right.gamepad.buttons[5]
-const press = (b) => {
-  b.pressed = true
-  step()
-  b.pressed = false
-  step()
-}
-const A = right.gamepad.buttons[4]
-A.pressed = true
-steps(20)
-assert.equal(bellHits, 1, 'Holding A must not continuously retrigger the bell')
-A.pressed = false
-step()
-press(A)
-assert.equal(bellHits, 2, 'A second press must ring again')
-console.log('Right A rings once per squeeze and rearms on release')
-press(Y)
-assert.equal(g.mode, 'adjust')
-g.setup = { watch: g.watch, lasers: g.lasers, axis: 0, side: 1, mode: 'adjust' }
-vr.reset()
-vr.draw('VR adjustments', 'Test', [{ label: 'Laser', sub: '', style: '' }], '')
-step()
-assert(scene.getObjectByName('Alignment reference').visible)
-delete g.setup
-press(B)
-assert.equal(g.mode, '')
-const mount = ctrl.hands[0].hand.root.children.at(-1)
-const normal = new V(0, -1, 0).transformDirection(mount.matrixWorld)
-left.gripSpace.orientation.setFromUnitVectors(normal, new V(0, 1, 0))
-steps(10)
-assert.equal(g.mode, '')
-press(B)
-assert.equal(g.mode, 'overview')
-left.gripSpace.orientation.identity()
-steps(10)
-assert.equal(g.mode, 'overview')
-press(B)
-assert.equal(g.mode, '')
-console.log('Button menus, reference panel, wrist flip ignored')
-const aimAt = (i, dest, dir, dist = 0.2) => {
-  const h = ctrl.hands[i],
-    pose = sources[i].gripSpace
-  const o = new V(),
-    q = new Q()
-  h.hand.indexFrame(o, q)
-  const from = new V(0, 0, -1).applyQuaternion(q)
-  const delta = new Q().setFromUnitVectors(from, dir)
-  const arm = o.sub(pose.position).applyQuaternion(delta)
-  pose.orientation.premultiply(delta)
-  pose.position.copy(dest).addScaledVector(dir, -dist).sub(arm)
-  step()
-}
-function toRoof(b) {
-  return board.root.localToWorld(new V((b.x - 96) * 0.003, (64 - b.y) * 0.003, 0))
-}
-const down = new V(0, 0, -1).transformDirection(board.root.matrixWorld)
+press(right.gamepad.buttons[4])
+assert.equal(did.bell, 2, 'and rings again on the next press')
+press(left.gamepad.buttons[5])
+assert.equal(did.adjust, 1)
+press(right.gamepad.buttons[5])
+assert.equal(did.back, 1)
+root.position.x += 3
+press(left.gamepad.buttons[4])
+assert.equal(did.recentre, 1)
+close(root.position.x, 0)
+console.log('A rings, B goes back, X brings the map back, Y opens adjustments')
+
+// --------------------------------------------------- hands, roofs and triggers
+const angles = (i) => ctrl.hands[i].hand.fingers.map((f) => f.joints[0].rotation.x)
 for (const i of [0, 1]) {
-  const hand = ctrl.hands[i].hand,
-    buttons = sources[i].gamepad.buttons
-  const angles = () => hand.fingers.map((f) => f.joints[0].rotation.x)
-  const old = angles()
-  const [trigger, grip, , stick] = buttons
-  const name = i ? 'Right' : 'Left'
-  const laser = scene.getObjectByName(name + ' finger laser')
-  const hover = scene.getObjectByName(name + ' hover')
-  const h = ctrl.hands[i]
+  const [trigger, grip, , thumbstick] = buttons(i),
+    laser = scene.getObjectByName(sides[i] + ' finger laser'),
+    marker = scene.getObjectByName(sides[i] + ' aim dot'),
+    hover = scene.getObjectByName(sides[i] + ' hover'),
+    old = angles(i)
+  assert(!laser.getObjectByProperty('type', 'Line'), 'a dot, never a line')
   grip.value = 1
   step()
-  assert.equal(angles()[0], old[0])
-  assert.equal(angles()[4], old[4])
-  for (const j of [1, 2, 3]) assert(angles()[j] < old[j] - 1)
-  assert(laser.visible)
-  assert(!laser.getObjectByProperty('type', 'Line'))
-  const initial = sources[i].gripSpace.position.clone()
-  sources[i].gripSpace.position.add(
-    toRoof(board.buildings[3]).sub(h.tip.clone().applyMatrix4(hand.root.matrixWorld)),
-  )
-  step()
-  assert.equal(grab.count, 0)
+  assert.equal(angles(i)[0], old[0], 'the index finger always points')
+  for (const j of [1, 2, 3]) assert(angles(i)[j] < old[j] - 1)
+  assert.equal(grab.count, 0, 'squeezing far from the map does nothing')
   grip.value = 0
   step()
-  grip.value = 1
-  step()
-  assert.equal(grab.count, 1)
-  grip.value = 0
-  sources[i].gripSpace.position.copy(initial)
-  step()
-  stick.touched = true
-  step()
-  const thumb = angles()[4]
-  grip.value = 1
-  step()
-  assert.equal(angles()[4], thumb)
-  assert.equal(grab.count, 0)
   for (const b of board.buildings) {
-    aimAt(i, toRoof(b), down)
-    assert(laser.visible)
-    assert(hover.visible, 'hover' + b.id)
-    assert.equal(hover.userData.id, b.id)
+    aim(i, roof(b), down())
+    step()
+    assert(hover.visible && hover.userData.id === b.id, 'hover ' + b.id)
+    assert(marker.parent.visible && marker.userData.target === b.id)
+    assert(pane('Name tag').visible)
   }
+  // One pull opens one building, however long it is held.
+  reset()
   const b = board.buildings[7 + i]
-  aimAt(i, toRoof(b), down)
-  const tip = hand.indexTip(new V())
-  assert(tip.distanceTo(laser.children[0].position) < 1e-8)
-  const before = opened
-  trigger.value = 1
-  steps(4)
-  assert.equal(selected, b.id)
-  assert.equal(opened, before + 1)
-  assert.equal(angles()[0], old[0])
-  assert.equal(angles()[4], thumb)
-  assert(hand.indexTip(new V()).distanceTo(tip) < 1e-8)
-  const mark = scene.getObjectByName('Selected building')
-  assert(mark.visible && mark.userData.id === b.id)
-  trigger.value = 0
+  aim(i, roof(b), down())
   step()
+  trigger.value = 1
+  step(5)
+  assert.deepEqual(did.select, [b.id])
+  assert(scene.getObjectByName('Selected building').visible)
+  trigger.value = 0
+  board.highlight(-1)
+  // Fine tuning moves the dot from the fingertip instead of the native ray.
   g.lasers[i] = [3, 5, -6, 10, 5, 40]
   step()
   const origin = new V(),
-    rotation = new Q()
-  hand.indexFrame(origin, rotation)
-  const expect = origin.clone().add(new V(0.003, 0.005, -0.006).applyQuaternion(rotation))
-  assert(expect.distanceTo(laser.children[0].position) < 1e-7)
-  const r = Math.PI / 180
+    turn = new Q(),
+    r = Math.PI / 180
+  ctrl.hands[i].hand.indexFrame(origin, turn)
   assert(
-    rotation
+    origin
       .clone()
+      .add(new V(0.003, 0.005, -0.006).applyQuaternion(turn))
+      .distanceTo(laser.children[0].position) < 1e-7,
+  )
+  assert(
+    turn
       .multiply(new Q().setFromEuler(new T.Euler(10 * r, 5 * r, 40 * r, 'YXZ')))
       .angleTo(laser.children[0].quaternion) < 1e-6,
   )
   g.lasers[i] = [0, 0, 0, 0, 0, 0]
-  g.mode = 'building'
-  g.id = b.id
-  vr.reset()
-  vr.draw('Building', 'Options', [{ label: 'Scavenge', sub: '', style: 'primary' }], '')
-  steps(4)
-  const panel = scene.children.find((m) => m.geometry?.parameters.width === 0.4)
-  assert(panel.visible && mark.visible)
-  const dest = panel.localToWorld(
-    new V(
-      0,
-      0.4 * (0.5 - (panel.userData.rects[0][0] + panel.userData.rects[0][1]) / 2 / panel.userData.height),
-      0,
-    ),
-  )
-  aimAt(i, dest, new V(0, 0, -1).transformDirection(panel.matrixWorld))
-  trigger.value = 1
-  steps(6)
-  assert.equal(chosen, i + 1)
-  assert.equal(chosenRow, 0)
-  trigger.value = 0
+  // Lost tracking hides everything that belongs to that hand.
+  aim(i, roof(b), down())
   step()
-  assert(!hover.visible && mark.visible)
-  g.mode = ''
-  g.id = -1
-  vr.reset()
-  board.highlight(-1)
-  aimAt(i, toRoof(b), down)
   assert(hover.visible)
   frame.session.inputSources = [sources[1 - i]]
   step()
   assert(!laser.visible && !hover.visible)
-  grip.value = 0
-  stick.touched = false
   frame.session.inputSources = sources
+  away(i)
   step()
-  const roof = toRoof(b).addScaledVector(down, -b.height * 0.003)
-  aimAt(i, roof, down, 0.012)
-  assert(hover.visible && hover.userData.id === b.id)
-  const n = opened
-  aimAt(i, roof, down, 0.003)
-  steps(4)
-  assert.equal(opened, n + 1)
-  assert.equal(selected, b.id)
-  board.highlight(-1)
-  sources[i].gripSpace.position.copy(initial)
-  step()
-  console.log(
-    name,
-    'laser, all roofs, finger hover/touch, near-only grip, tracking loss, row click, trigger, curls and 6-axis calibration passed.',
-  )
 }
-// Native Quest aim with a released grip and no editor or thumb gesture.
+console.log('Dot on every roof, one press each, fine tuning and tracking loss')
+
+// ------------------------------------------------------------- holding still
+reset()
+const b = board.buildings[14]
+const over = (n = 0) => aim(1, roof(board.buildings[14 + n]), down())
+over(6)
+step()
+over()
+step(4)
+assert.deepEqual(did.select, [])
+step(4)
+assert.deepEqual(did.select, [b.id], 'open after six tenths of a second')
+show({ title: 'Building', rows: sheet().rows })
+step(12)
+show(null)
+step(12)
+assert.deepEqual(did.select, [b.id], 'a dot left lying on a roof does not open it again')
+over(3)
+step(9)
+assert.deepEqual(did.select, [b.id, 17], 'but moving to another does')
+reset()
+away(1)
+step()
+g.dwell = false
+over(6)
+step(3)
+over()
+step(20)
+assert.deepEqual(did.select, [], 'switched off')
+g.dwell = true
+away(1)
+step(2)
+// Turning the map with a stick carries roofs under a still dot.
+over()
+step()
+left.gamepad.axes[2] = 0.6
+step(3)
+left.gamepad.axes[2] = 0
+step(14)
+assert.deepEqual(did.select, [], 'the map moved, not the hand')
+press(left.gamepad.buttons[4])
+away(1)
+step(2)
+console.log('Holding still opens a building only when the hand went there')
+
+// ------------------------------------------------------- touching with a finger
 for (const i of [0, 1]) {
-  const side = i ? 'Right' : 'Left',
-    source = sources[i]
-  frame.session.inputSources = [source]
-  const marker = scene.getObjectByName(side + ' aim dot')
-  const trigger = source.gamepad.buttons[0]
-  const panel = scene.getObjectByName('Alderwick hologram')
-  const height = board.root.position.y
-  board.root.position.y = 0.1
-  board.root.updateMatrixWorld()
-  const dest = toRoof(board.buildings[14 + i])
-  const aim = (source.targetRaySpace = {
-    position: dest.clone().addScaledVector(down, -0.25),
-    orientation: new Q().setFromUnitVectors(new V(0, 0, -1), down),
-  })
-  const n = opened
-  steps(6)
-  assert(marker.parent.visible && marker.userData.target === 14 + i)
-  assert.equal(opened, n)
-  step()
-  assert.equal(opened, n + 1)
-  assert.equal(selected, 14 + i)
-  g.mode = 'building'
-  g.id = selected
-  vr.reset()
-  vr.draw(
-    'Building',
-    'Unclaimed',
-    ['Scavenge', 'Take over', 'Close'].map((label) => ({ label, sub: '' })),
-    '',
-  )
-  step()
-  const stage = scene.getObjectByName('Map clearance')
-  assert(stage.position.y < 0)
-  assert.equal(board.root.position.y, 0.1)
-  scene.updateMatrixWorld(true)
-  const envelope = new T.Box3().setFromObject(board.town)
-  assert(envelope.max.y < panel.position.y - panel.scale.y * 0.2 - 0.039)
-  const [a, b] = panel.userData.rects[1]
-  const row = panel.localToWorld(new V(0, 0.4 * (0.5 - (a + b) / 2 / panel.userData.height), 0))
-  aim.position.copy(row).add(new V(0, 0, 0.26))
-  aim.orientation.identity()
-  const previous = chosen
-  steps(10)
-  assert.equal(chosen, previous, 'no dwell on commands')
-  assert.equal(marker.userData.target, 1)
-  trigger.value = 1
-  steps(3)
-  assert.equal(chosenRow, 1)
-  assert.equal(chosen, previous + 1)
-  trigger.value = 0
-  g.mode = ''
-  g.id = -1
-  vr.reset()
-  assert.equal(stage.position.y, 0)
-  aim.position.copy(dest).addScaledVector(down, -0.25)
-  aim.orientation.setFromUnitVectors(new V(0, 0, -1), down)
-  steps(10)
-  assert.equal(opened, n + 1, 'no automatic reopen')
-  aim.position.x += 2
-  step()
-  aim.position.x -= 2
+  reset()
+  const c = board.buildings[20 + i],
+    above = (n) => roof(c, 3).addScaledVector(down(), -n)
   g.dwell = false
-  steps(10)
-  assert.equal(opened, n + 1)
-  trigger.value = 1
+  touch(i, above(0.06))
+  touch(i, above(0.001))
+  assert.deepEqual(did.select, [], 'nothing until the finger lifts')
+  touch(i, above(0.03))
+  assert.deepEqual(did.select, [c.id])
+  // Reaching in and squeezing picks the map up and opens nothing.
+  reset()
+  touch(i, above(0.001))
+  buttons(i)[1].value = 1
   step()
-  assert.equal(opened, n + 2)
-  trigger.value = 0
+  assert.equal(grab.count, 1)
+  const was = root.position.clone()
+  sources[i].gripSpace.position.y += 0.1
+  step(4)
+  assert(Math.abs(root.position.y - was.y - 0.1) < 0.002, 'the map comes with the hand')
+  buttons(i)[1].value = 0
+  step()
+  assert.equal(grab.count, 0)
+  touch(i, above(0.05))
+  assert.deepEqual(did.select, [])
+  // Sweeping across the roofs is not a tap either.
+  touch(i, above(0.001))
+  sources[i].gripSpace.position.add(new V(0.12, 0.06, 0))
+  step(3)
+  assert.deepEqual(did.select, [])
   g.dwell = true
-  board.root.position.y = height
-  board.highlight(-1)
-  delete source.targetRaySpace
-  step()
-  console.log(
-    side,
-    'native dot, dwell latch, panel isolation, raised map clearance and trigger-only mode passed',
-  )
+  away(i)
+  press(left.gamepad.buttons[4])
 }
+console.log('A tap counts when the finger lifts. Grabbing and sweeping never open anything')
+
+// --------------------------------------------------------------------- menus
+const pressed = []
+const page = (n) => {
+  const ui = sheet()
+  for (let k = 0; k < n; k++) ui.link('Row ' + k, () => pressed.push(k), { sub: 'More about it' })
+  return ui.rows
+}
+show({ title: 'Short', rows: page(3) })
+assert(menu.visible && !sign.visible)
+close(world(menu).distanceTo(new V(0, 0, 0)), 1, 0.25)
+// Nothing on the map may stand between the player and the glass.
+const glassFoot = () => menu.localToWorld(new V(0, -0.2, 0)),
+  slope = (p) => p.y / -p.z
+scene.updateMatrixWorld(true)
+const box = new T.Box3().setFromObject(board.town)
+assert(stage.position.y < 0, 'the map slides down')
+assert(slope(new V(0, box.max.y, box.min.z)) < slope(glassFoot()) + 0.02)
+for (const i of [0, 1]) {
+  pressed.length = 0
+  aimAtMenu(i, 'Row 1')
+  step(12)
+  assert.deepEqual(pressed, [], 'a menu never presses itself')
+  buttons(i)[0].value = 1
+  step(5)
+  assert.deepEqual(pressed, [1])
+  buttons(i)[0].value = 0
+  step()
+  aimAtMenu(i, 'back')
+  const n = did.back
+  press(buttons(i)[0])
+  assert.equal(did.back, n + 1)
+  aimAtMenu(i, 'close')
+  press(buttons(i)[0])
+  assert.equal(did.close, i + 1)
+  away(i)
+}
+// Long menus turn pages, with a stick or the arrows, and remember the place.
+show({ title: 'Long', rows: page(20) })
+const first = () => menu.userData.rects.find((r) => r.row.label)?.row.label
+assert(menu.userData.pages > 2)
+const height = menu.userData.height
+assert.equal(first(), 'Row 0')
+right.gamepad.axes[3] = 1
+step()
+right.gamepad.axes[3] = 0
+step()
+const second = first()
+assert.notEqual(second, 'Row 0')
+assert.equal(menu.userData.height, height, 'the glass keeps its size')
+aimAtMenu(1, 'later')
+press(right.gamepad.buttons[0])
+assert.notEqual(first(), second)
+aimAtMenu(1, 'earlier')
+press(right.gamepad.buttons[0])
+assert.equal(first(), second)
+show({ title: 'Deeper', rows: page(2) })
+assert.equal(first(), 'Row 0')
+show({ title: 'Long', rows: page(20), returning: true })
+assert.equal(first(), second, 'back to the page it was on')
+// Buttons with two parts, choices, switches and steppers.
+const heard = []
+const ui = sheet()
+ui.link('Job', () => heard.push('open'), { quick: { label: 'Start', fn: () => heard.push('start') } })
+ui.pick(
+  'Speed',
+  [
+    [1, 'Slow'],
+    [2, 'Fast'],
+  ],
+  1,
+  (v) => heard.push(v),
+)
+ui.toggle('Switch', true, (v) => heard.push(v))
+ui.dial('Amount', 3, [1, 2, 3], (v) => heard.push(v))
+show({ title: 'Parts', rows: ui.rows })
+for (const [name, part] of [
+  ['Job', null],
+  ['Job', 'quick'],
+  ['Speed', 1],
+  ['Switch', null],
+  ['Amount', 'less'],
+]) {
+  aimAtMenu(1, name, part)
+  press(right.gamepad.buttons[0])
+}
+assert.deepEqual(heard, ['open', 'start', 2, false, 2])
+assert.throws(() => spot('Amount', 'more'), 'nothing to press at the end of the range')
+// Close enough to touch, a finger presses once.
+show({ title: 'Near', rows: page(3) }, { near: true })
+close(world(menu).length(), 0.45, 0.12)
+pressed.length = 0
+away(1)
+step()
+const key = spot('Row 2'),
+  out = new V(0, 0, 1).transformDirection(menu.matrixWorld)
+touch(1, key.clone().addScaledVector(out, 0.06))
+touch(1, key)
+step(6)
+assert.deepEqual(pressed, [2])
+away(1)
+step()
+// Squeeze while pointing at a menu to carry it.
+show({ title: 'Carry', rows: page(3) }, { near: false })
+const from = world(menu)
+aimAtMenu(1, 'Row 0')
+sources[1].gripSpace.position.set(0.3, 0.6, -0.4)
+step(3)
+right.gamepad.buttons[1].value = 1
+step()
+right.gripSpace.position.x -= 0.3
+step(4)
+right.gamepad.buttons[1].value = 0
+step()
+assert(world(menu).x < from.x - 0.1, 'carried')
+assert.equal(grab.count, 0)
+away(1)
+press(left.gamepad.buttons[4])
+step(3)
+assert(world(menu).distanceTo(from) < 0.02, 'X brings it back')
+console.log('Menus: aim, touch, pages, parts, carrying and clearance')
+
+// ------------------------------------------- the map while a menu is open
+show({ title: 'Open', rows: page(2) })
+const low = world(root).y
+touch(1, root.localToWorld(new V(0.2, -0.1, 0.004)))
+right.gamepad.buttons[1].value = 1
+step()
+assert.equal(grab.count, 1, 'the map can be picked up beside a menu')
+close(world(root).y, low, 0.02)
+right.gripSpace.position.y -= 0.1
+step(5)
+close(world(root).y, low - 0.1, 0.01)
+right.gamepad.buttons[1].value = 0
+step(6)
+close(world(root).y, low - 0.1, 0.01)
+away(1)
+show(null)
+close(world(root).y, low - 0.1, 0.01)
+close(stage.position.y, 0)
+press(left.gamepad.buttons[4])
+// With one building open, the trigger goes straight to another. Waiting does not.
+reset()
+g.mode = 'building'
+vr.draw({ id: 'x', title: 'Building', desc: '', foot: '', rows: page(1), canClose: true })
+step(8)
+aim(1, roof(board.buildings[30]), down())
+step(12)
+assert.deepEqual(did.select, [])
+press(right.gamepad.buttons[0])
+assert.deepEqual(did.select, [30])
+away(1)
+board.highlight(-1)
+show(null)
+console.log('The map can be held, and another roof chosen, with a menu open')
+
+// ------------------------------------------------------------------ the sign
+const info = (more) => ({
+  now: {
+    night: false,
+    label: 'Day 1 · 09:14',
+    short: 'Day 1 · 09:10',
+    people: 5,
+    zombies: 5,
+    goods: ['wood', 'stone', 'metal', 'food', 'water'].map((icon) => ({ key: icon, icon, n: 9 })),
+  },
+  alerts: [],
+  step: { text: 'Search the chapel', id: 0, busy: false },
+  log: 'Quiet',
+  paused: false,
+  speed: '1×',
+  sleeping: false,
+  bell: 0,
+  ...more,
+})
+vr.status(info())
+step(6)
+assert(sign.visible)
+// It stands beyond the far edge, whichever way the map is turned.
+for (const turn of [0, 1.5, 3]) {
+  root.rotateZ(turn)
+  step(6)
+  assert(world(sign).z < world(root).z - 0.05, 'behind the map')
+}
+press(left.gamepad.buttons[4])
+step(6)
+for (const [name, count] of [
+  ['menu', 'menu'],
+  ['toggle', 'toggle'],
+  ['faster', 'faster'],
+  ['bell', 'bell'],
+]) {
+  const n = did[count]
+  aimAtMenu(1, name, null, 'Map sign')
+  press(right.gamepad.buttons[0])
+  assert.equal(did[count], n + 1, name)
+}
+aimAtMenu(1, 'message', null, 'Map sign')
+press(right.gamepad.buttons[0])
+assert.equal(did.visit.at(-1).text, 'Search the chapel')
+vr.status(info({ alerts: [{ tone: 'bad', icon: 'heart', text: 'Mae is badly hurt', who: 0 }] }))
+step(8)
+aimAtMenu(1, 'message', null, 'Map sign')
+press(right.gamepad.buttons[0])
+assert.equal(did.visit.at(-1).who, 0, 'trouble comes before suggestions')
+away(1)
+step()
+console.log('The sign shows what matters and its buttons work')
+
+// ---------------------------------------------------------------- thumbsticks
+const at = () => ({ x: root.position.x, s: root.scale.x, q: root.quaternion.clone() })
+let was = at()
+right.gamepad.axes[3] = -1
+step(5)
+right.gamepad.axes[3] = 0
+assert(at().s > was.s * 1.4, 'zoom')
+was = at()
+right.gamepad.axes[2] = 1
+step(5)
+right.gamepad.axes[2] = 0
+assert(at().q.angleTo(was.q) > 0.3, 'turn')
+was = at()
+left.gamepad.axes[2] = 1
+step(5)
+assert(at().x > was.x + 0.1, 'slide')
+step(200)
+left.gamepad.axes[2] = 0
+assert(root.position.distanceTo(new V()) < 1.9, 'never out of reach')
+right.gamepad.axes[3] = -1
+step(80)
+right.gamepad.axes[3] = 0
+close(root.scale.x, grab.max, 1e-3)
+was = at()
+right.gamepad.axes[2] = 0.1
+step(5)
+right.gamepad.axes[2] = 0
+assert(at().q.angleTo(was.q) < 1e-6, 'a worn stick does not drift')
+press(left.gamepad.buttons[4])
+close(root.scale.x, 1)
+console.log('Thumbsticks turn, zoom and slide within reach')
+
+// ------------------------------------------------------- the system menu, sleep
+aim(1, roof(b), down())
+step()
+frame.session.visibilityState = 'hidden'
+step()
+assert(!scene.getObjectByName('Right finger laser').visible)
+assert(!ctrl.hands[1].tracked)
+frame.session.visibilityState = 'visible'
+step()
+assert(ctrl.hands[1].tracked)
+// Every number stays finite when the head looks straight down.
+head.orientation.setFromAxisAngle(new V(1, 0, 0), -Math.PI / 2)
+show({ title: 'Down', rows: page(3) })
+press(left.gamepad.buttons[4])
+step(3)
+for (const o of [menu, sign, root]) assert(o.matrixWorld.elements.every(Number.isFinite))
+console.log('Hidden sessions and looking straight down are safe')

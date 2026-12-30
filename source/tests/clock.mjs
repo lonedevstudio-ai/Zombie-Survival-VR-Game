@@ -1,119 +1,86 @@
-import * as T from '../three.mjs'
-import { immersive } from '../xr.mjs'
-import { controllers } from '../controls.mjs'
-import { MapGrab, SurfaceIndex } from '../surface.mjs'
-import { buildBoard } from '../board.mjs'
+// The wristwatch: the right time, the right way up, and a tap for the menu.
 import assert from 'node:assert/strict'
-const printed = []
-global.document = {
-  createElement: () => ({
-    getContext: () =>
-      new Proxy({}, { get: (o, k) => (k === 'fillText' ? (text) => printed.push(text) : () => {}) }),
-  }),
-}
-const scene = new T.Scene(),
-  board = buildBoard()
-scene.add(board.root)
-const g = {
-  live: true,
-  mode: '',
-  xr: true,
-  id: -1,
-  watch: { v: [0, 0, 0, 0, 0, 0], side: 0 },
-  time: '12:44',
-  summary: '5 free',
-}
-let opened = 0,
-  chosen = 0
-const vr = immersive(scene, board, () => g, {
-  open() {
-    opened++
-    g.mode = 'overview'
-  },
-  choose() {
-    chosen++
-  },
-})
-const grab = new MapGrab(board.root)
-const ui = {
-  frame: vr.frame,
-  map: () => !g.mode,
-  adjust() {
-    g.mode = 'watch'
-  },
-  back() {
-    g.mode = ''
-  },
-  vibrate: () => false,
-}
-const ctrl = controllers(
-  scene,
-  new T.PerspectiveCamera(),
-  { xr: { getReferenceSpace: () => ({}) } },
-  board.root,
-  grab,
-  new SurfaceIndex(board.root, board.colliders),
-  () => {},
-  ui,
-)
-const V = T.Vector3,
-  Q = T.Quaternion
-const sources = ['left', 'right'].map((handedness, i) => ({
-  handedness,
-  gamepad: { buttons: Array.from({ length: 6 }, () => ({ value: 0, pressed: false })) },
-  gripSpace: { position: new V(i ? 1 : -1, 0, -0.3), orientation: new Q() },
-}))
-const frame = {
-  session: { visibilityState: 'visible', inputSources: sources },
-  getViewerPose: () => ({ transform: { position: new V(), orientation: new Q() } }),
-  getPose: (transform) => ({ transform }),
-}
-let time = 0
-function step() {
-  ctrl.xr(frame, (time += 100), 0.1)
-}
-ctrl.start()
-step()
-const left = sources[0],
-  right = sources[1]
-left.gamepad.buttons[5].pressed = true
-step()
-assert.equal(g.mode, 'watch')
-left.gamepad.buttons[5].pressed = false
-right.gamepad.buttons[5].pressed = true
-step()
-assert.equal(g.mode, '')
-right.gamepad.buttons[5].pressed = false
-const mount = ctrl.hands[0].hand.root.children.at(-1)
-const normal = new V(0, -1, 0).transformDirection(mount.matrixWorld)
-left.gripSpace.orientation.setFromUnitVectors(normal, new V(0, 1, 0))
-for (let i = 0; i < 10; i++) step()
-assert.equal(opened, 0)
-g.mode = 'overview'
-step()
-vr.draw('Settlement', 'Overview', [{ label: 'Stockpile', sub: 'Wood', style: 'primary' }], '')
-const panel = scene.children.find((m) => m.geometry?.parameters.width === 0.4)
-assert(panel.visible)
-const dest = panel.localToWorld(
-  new V(
-    0,
-    0.4 * (0.5 - (panel.userData.rects[0][0] + panel.userData.rects[0][1]) / 2 / panel.userData.height),
-    0,
-  ),
-)
-const tip = ctrl.hands[1].hand.indexTip(new V())
-right.gripSpace.position.add(dest.sub(tip))
-step()
-assert.equal(chosen, 1)
-step()
-assert.equal(chosen, 1)
-console.log('Y watch settings, B close, disabled wrist flip and fingertip menu selection passed')
-
 import { daytime } from '../economy.mjs'
+import { V, Q, T, g, did, vr, ctrl, sources, step, pane, world, printed, touch, away } from './headset.mjs'
+
+const face = pane('Watch face'),
+  watch = face.parent.parent
+const status = (t, alerts = []) =>
+  vr.status({
+    now: {
+      ...daytime(t),
+      short: daytime(t).label.replace(/\d$/, '0'),
+      people: 5,
+      zombies: 9,
+      goods: ['wood', 'stone', 'metal', 'food', 'water'].map((icon) => ({ key: icon, icon, n: 7 })),
+    },
+    alerts,
+    step: null,
+    log: '',
+    speed: '1×',
+    bell: 0,
+  })
 for (const t of [0, 5999, 6000, 7679, 7680, 10199, 10200]) {
   printed.length = 0
-  g.time = daytime(t).label
+  status(t)
   step()
-  assert(printed.includes(g.time.slice(-5)))
-  console.log('watch screen', g.time.slice(-5))
+  const time = daytime(t).label.slice(-5, -1) + '0'
+  assert(printed.includes(time), time)
 }
+printed.length = 0
+status(100, [{ tone: 'bad', icon: 'heart', text: 'Mae is badly hurt', who: 0 }])
+step()
+assert(printed.join(' ').includes('badly'), 'trouble shows on the wrist')
+
+// Whichever way the arm lies, the top of the face points up as it is seen.
+const up = new V(0, 1, 0),
+  seen = new Q()
+for (const side of [0, 1]) {
+  g.watch = { v: [0, 0, 0, 0, 0, 0], side }
+  step()
+  assert.equal(watch.parent, ctrl.hands[side].hand.root)
+  for (let turn = 0; turn < 12; turn++) {
+    const pose = sources[side].gripSpace
+    // Bring the face towards the eyes, then roll the arm round the line of sight.
+    for (let n = 0; n < 4; n++) {
+      const out = new V(0, 0, 1).applyQuaternion(face.getWorldQuaternion(seen))
+      pose.orientation.premultiply(new Q().setFromUnitVectors(out, new V(0, 0, 1)))
+      step()
+    }
+    pose.orientation.premultiply(new Q().setFromAxisAngle(new V(0, 0, 1), (turn * Math.PI) / 6 + 0.1))
+    step(3)
+    const top = up.clone().applyQuaternion(face.getWorldQuaternion(seen))
+    assert(top.y > 0.55, 'side ' + side + ' turn ' + turn + ' top ' + top.y)
+  }
+  away(side)
+}
+// It does not flicker between two ways up when held at a slant.
+g.watch.side = 0
+const spin = () => face.rotation.z
+let flips = 0,
+  was
+for (let n = 0; n < 60; n++) {
+  const lean = Math.PI / 4 + 0.08 * Math.sin(n * 1.7)
+  sources[0].gripSpace.orientation.setFromAxisAngle(new V(0, 0, 1), lean)
+  step()
+  if (n > 5 && spin() !== was) flips++
+  was = spin()
+}
+assert.equal(flips, 0)
+
+// Turning the wrist does nothing by itself. A tap from the other hand opens the menu.
+sources[0].gripSpace.position.set(-0.1, 0, -0.4)
+sources[0].gripSpace.orientation.identity()
+step(4)
+assert.equal(did.menu, 0)
+const at = world(face)
+touch(1, at.clone().add(new V(0, 0.12, 0)))
+touch(1, at.clone().add(new V(0, 0.01, 0)))
+assert.equal(did.menu, 1)
+step(12)
+assert.equal(did.menu, 1, 'once for each tap')
+touch(1, at.clone().add(new V(0, 0.12, 0)))
+touch(1, at.clone().add(new V(0, 0.01, 0)))
+assert.equal(did.menu, 2)
+assert.deepEqual(did.select, [])
+console.log('Watch time, warnings, upright on both wrists, and a tap for the menu pass')

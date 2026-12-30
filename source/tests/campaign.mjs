@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { buildBoard, defencesMesh } from '../board.mjs'
+import { buildBoard, defences } from '../board.mjs'
 import { neighbours, forts, levels, daytime } from '../economy.mjs'
 global.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {} }) }) }
 const board = buildBoard(),
@@ -7,7 +7,7 @@ const board = buildBoard(),
 global.self = global
 Date.now = () => 13821
 let message, step
-global.postMessage = (m) => (message = m)
+global.postMessage = (m) => (message = { ...message, save: undefined, ...m })
 global.setInterval = (fn) => (step = fn)
 await import('../worker.mjs')
 const run = (data) => onmessage({ data })
@@ -15,6 +15,8 @@ function start(level, save) {
   run({ start: true, level, buildings: B, active: true, save })
 }
 const order = (id, op, rest = {}) => run({ command: { id, op, ...rest } })
+// Totals are worked out when a report is due, so ask for one before reading them.
+const fresh = () => run({ save: true })
 const advance = (n) => {
   for (let i = 0; i < n; i++) step()
 }
@@ -28,7 +30,7 @@ for (const level in levels) {
   console.log(level, message.tick, daytime(message.tick))
 }
 start('Easy')
-const ready = structuredClone(message.save)
+const ready = JSON.parse(message.save)
 for (const a of ready.agents) a.cool = 1e7
 start('Easy', ready)
 const s = message.s
@@ -51,13 +53,24 @@ for (const i of [5, 7]) {
 }
 const fs = forts(s.sites, neighbours(B))
 assert.deepEqual(fs, [[5, 7]])
-assert(defencesMesh(board, fs, s).geometry.attributes.position.count > 100)
+const walls = defences(board),
+  planks = () => walls.mesh.geometry.instanceCount
+assert.equal(planks(), 0)
+walls.update(fs, s)
+assert(planks() > 100)
+const both = planks()
+walls.update(fs, { ...s, drops: [{ pos: [20, 20] }] })
+assert.equal(planks(), both + 4)
+walls.update([], null)
+assert(!walls.mesh.visible)
 job(5, 'sector0')
 job(5, 'recipe0')
+fresh()
 const before = s.stock.Wood
 order(5, 'trade', { to: 7, good: 'Wood', target: 6 })
 advance(500)
 assert.equal(s.sites[7].local.Wood, 6)
+fresh()
 assert.equal(s.stock.Wood, before)
 order(5, 'removeRoute', { key: s.routes[0].key })
 job(7, 'sector3')
@@ -95,7 +108,7 @@ assert.deepEqual(s.research, { arms: 3, walls: 3 })
 order(5, 'recipe0', { repeat: true })
 advance(40)
 run({ save: true })
-const v = structuredClone(message.save)
+const v = JSON.parse(message.save)
 advance(100)
 const expected = structuredClone(message.s)
 start('Easy', v)
@@ -110,7 +123,7 @@ for (const [tick, damage] of [
   [10199, 10.5],
 ]) {
   start('Easy')
-  const v = structuredClone(message.save)
+  const v = JSON.parse(message.save)
   v.tick = tick
   v.data[45] = v.data[0]
   v.data[46] = v.data[1]
@@ -122,7 +135,7 @@ for (const [tick, damage] of [
 console.log('damage pass')
 for (const manual of [false, true]) {
   start('Easy')
-  const init = structuredClone(message.save)
+  const init = JSON.parse(message.save)
   init.s.sites[5].owned = init.s.sites[7].owned = true
   init.s.sites[5].local.Wood = 12
   init.s.sites[0].local.Wood = 0
@@ -133,7 +146,7 @@ for (const manual of [false, true]) {
   assert.equal(message.s.jobs[0].cargo, 3)
   advance(12)
   run({ save: true })
-  const v = structuredClone(message.save)
+  const v = JSON.parse(message.save)
   v.s.hp[0] = 10
   v.agents[0].cool = 0
   const pos = v.data.slice(0, 2)
@@ -146,7 +159,7 @@ for (const manual of [false, true]) {
   assert.equal(message.s.hp[0], 0)
   assert.deepEqual(message.s.drops[0].pos, pos)
   run({ save: true })
-  start('Easy', structuredClone(message.save))
+  start('Easy', JSON.parse(message.save))
   if (manual) order(1, 'recover')
   else advance(51)
   assert(message.s.drops[0].assigned != null)
@@ -154,18 +167,19 @@ for (const manual of [false, true]) {
   advance(80)
   assert.equal(message.s.drops.length, 1)
   run({ save: true })
-  const cleared = structuredClone(message.save)
+  const cleared = JSON.parse(message.save)
   cleared.data[45] = 179
   cleared.data[46] = 28
   start('Easy', cleared)
   advance(650)
   assert.equal(message.s.drops.length, 0)
   assert.equal(message.s.sites[7].local.Wood, 6)
+  fresh()
   assert.equal(message.s.stock.Wood, 12)
   console.log(manual ? 'manual' : 'auto', 'cargo recovery pass')
 }
 start('Easy')
-const q = structuredClone(message.save)
+const q = JSON.parse(message.save)
 q.s.sites[5].owned = true
 q.s.sites[5].local.Medicine = 2
 q.s.sites[0].local.Medicine = 0
@@ -178,6 +192,7 @@ step()
 assert(message.s.care[1].route)
 for (let n = 0; n < 1300 && message.s.care[1]; n++) step()
 assert.equal(message.s.care[1], null)
+fresh()
 assert.equal(message.s.stock.Medicine, 1)
 assert.equal(message.s.hp[1], 100)
 console.log('quarantine passed')

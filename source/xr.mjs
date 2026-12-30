@@ -1,94 +1,387 @@
+// The headset: a menu on glass, a sign above the map, a name tag over the roof
+// you point at, and a watch. Every surface uses the same dot, touch and press.
 import * as T from './three.mjs'
 import { fingerLaser } from './laser.mjs'
-import { holo } from './hologram.mjs'
+import { paintMenu, paintSign, paintTag, paintWatch, SIGN, TAG, WIDE } from './hologram.mjs'
 import { drawReadout } from './readout.mjs'
-export function immersive(scene, board, get, act) {
+import { press, visible } from './rows.mjs'
+
+const NEAR = 0.45,
+  FAR = 1,
+  // The menu fills about 41 degrees however far away it is.
+  ANGLE = 1.9
+export function immersive(scene, board, ui) {
   const v = () => new T.Vector3(),
     p = v(),
-    right = v(),
+    q = v(),
     eye = v(),
-    rot = new T.Quaternion()
-  function screen(w, h, size) {
-    const c = document.createElement('canvas')
-    c.width = c.height = size
-    const tex = new T.CanvasTexture(c)
+    sideways = v(),
+    ahead = v(),
+    normal = v(),
+    rot = new T.Quaternion(),
+    turn = new T.Quaternion(),
+    look = new T.Matrix4(),
+    upright = v().set(0, 1, 0)
+  function pane(name, width, tall, pixels, height, order) {
+    const canvas = document.createElement('canvas')
+    canvas.width = pixels
+    canvas.height = height
+    const tex = new T.CanvasTexture(canvas)
     tex.colorSpace = T.SRGBColorSpace
-    tex.generateMipmaps = false
-    tex.minFilter = T.LinearFilter
+    // Small text swims without mipmaps as the head moves.
+    tex.generateMipmaps = true
+    tex.minFilter = T.LinearMipmapLinearFilter
+    tex.anisotropy = 4
     const mesh = new T.Mesh(
-      new T.PlaneGeometry(w, h),
-      new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: T.DoubleSide }),
+      new T.PlaneGeometry(width, tall),
+      // Depth is tested, so a hand in front of the glass looks in front of it.
+      new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }),
     )
-    mesh.renderOrder = 110
+    mesh.name = name
+    mesh.renderOrder = order
     mesh.visible = false
     scene.add(mesh)
-    return [mesh, c.getContext('2d'), tex]
+    const glass = {
+      mesh,
+      c: canvas.getContext('2d'),
+      tex,
+      width,
+      tall,
+      pixels,
+      height,
+      rects: [],
+      idle: false,
+    }
+    mesh.userData = glass
+    return glass
   }
-  const [panel, c, tex] = screen(0.4, 0.4, 1024),
-    [readout, reference, refTex] = screen(0.426, 0.426, 1024),
-    [face, ctx, ft] = screen(0.054, 0.054, 256)
+  const panel = pane('Alderwick hologram', 0.4, 0.4, WIDE, WIDE, 110),
+    sign = pane('Map sign', 0.4, (0.4 * SIGN.height) / SIGN.width, SIGN.width, SIGN.height, 108),
+    tag = pane('Name tag', 0.16, 0.04, TAG.width, TAG.height, 112),
+    readout = pane('Alignment reference', 0.4, 0.4, 1024, 1024, 110),
+    face = pane('Watch face', 0.054, 0.054, 256, 256, 60)
+  readout.idle = true
   // A separate presentation transform leaves the user's map pose and scale intact.
   const stage = new T.Group()
   stage.name = 'Map clearance'
   scene.add(stage)
   stage.add(board.root)
-  panel.name = 'Alderwick hologram'
-  panel.material.toneMapped = false
-  panel.material.depthTest = false
-  panel.material.forceSinglePass = true
-  panel.userData.height = 1024
-  const rail = new T.BufferGeometry().setFromPoints([
-    v().set(-0.204, 0.16, -0.008),
-    v().set(-0.204, -0.202, -0.008),
-    v().set(-0.204, -0.202, -0.008),
-    v().set(0.15, -0.202, -0.008),
-    v().set(0.204, -0.16, -0.008),
-    v().set(0.204, 0.202, -0.008),
-    v().set(0.204, 0.202, -0.008),
-    v().set(-0.15, 0.202, -0.008),
-  ])
-  const edge = new T.LineSegments(
-    rail,
-    new T.LineBasicMaterial({
-      color: 0x69fcff,
-      transparent: true,
-      opacity: 0.65,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
-    }),
-  )
-  edge.renderOrder = 109
-  panel.add(edge)
-  readout.name = 'Alignment reference'
-  const sheet = refTex.image
+  // The page shows the same alignment sheet when it is open there.
+  const sheet = readout.tex.image
   sheet.id = 'alignment'
   sheet.hidden = true
   sheet.setAttribute?.('role', 'img')
-  sheet.setAttribute?.(
-    'aria-label',
-    'Current left and right laser and wristwatch position and rotation settings',
-  )
+  sheet.setAttribute?.('aria-label', 'Current position and angle of both aiming dots and the watch')
   document.body?.appendChild(sheet)
-  const lasers = ['Left', 'Right'].map((side) => fingerLaser(scene, board, panel, side))
+  const surfaces = [panel, sign],
+    lasers = ['Left', 'Right'].map((side) => fingerLaser(scene, board, surfaces, side))
+  // The watch
   const mount = new T.Group(),
     caseObj = new T.Group()
   mount.add(caseObj)
-  caseObj.add(face)
-  face.visible = true
-  face.position.z = 0.007
-  function box(parent, w, h, d, x, y, z, col) {
-    const m = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshLambertMaterial({ color: col }))
-    m.position.set(x, y, z)
-    parent.add(m)
+  caseObj.add(face.mesh)
+  face.mesh.visible = true
+  face.mesh.material.transparent = false
+  face.mesh.position.z = 0.0072
+  const box = (parent, w, h, d, col) =>
+    parent.add(new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshLambertMaterial({ color: col })))
+  box(caseObj, 0.061, 0.061, 0.013, 0x536376)
+  box(mount, 0.046, 0.078, 0.036, 0x273541)
+
+  // A hand is resting until it moves. Holding still only chooses a building when
+  // the hand went there on purpose, not when the map slid beneath it.
+  const handsState = lasers.map(() => ({
+    seen: false,
+    id: -1,
+    since: 0,
+    skip: -1,
+    over: '',
+    resting: true,
+    held: null,
+    tap: -1,
+    tapped: 0,
+    spot: v(),
+  }))
+  const rest = (st) => {
+    st.resting = true
+    st.held = null
   }
-  box(caseObj, 0.061, 0.061, 0.013, 0, 0, 0, 0x536376)
-  box(mount, 0.046, 0.078, 0.036, 0, 0, 0, 0x273541)
+  const anchor = { position: v(), quaternion: new T.Quaternion(), scale: 1, set: '' }
+  const carried = { position: v(), distance: 0 }
   let place = true,
-    rects = [],
-    last = '',
-    placedMode = ''
-  const handsState = lasers.map(() => ({ seen: false, id: -1, since: 0, skip: -1 }))
+    want = null,
+    shown = null,
+    setup = null,
+    pageNo = 0,
+    key = '',
+    paintedAt = -Infinity,
+    eager = 0,
+    clock = 0,
+    info = null,
+    signKey = '',
+    signAt = -Infinity,
+    message = null,
+    spoken = null,
+    tagKey = '',
+    tagFor = -1,
+    watchKey = null,
+    watchTouch = false,
+    edge = -1,
+    sharp = 1
+  const remembered = new Map()
+
+  // -------------------------------------------------------------- painting
+  function paint() {
+    if (!want) return
+    if (want.id !== shown?.id) {
+      if (shown) remembered.set(shown.id, pageNo)
+      pageNo = want.returning ? remembered.get(want.id) || 0 : 0
+      key = ''
+    }
+    // Presses go to what is on the glass, not to newer rows not yet painted.
+    shown = want
+    const next = JSON.stringify([
+      want.title,
+      want.desc,
+      want.foot,
+      want.icon,
+      want.canBack,
+      want.canClose,
+      pageNo,
+      visible(want.rows),
+    ])
+    if (next === key) return
+    key = next
+    paintedAt = clock
+    const out = paintMenu(panel.c, want, pageNo)
+    pageNo = out.page
+    panel.pages = out.pages
+    panel.rects = out.rects
+    panel.height = out.height
+    // Crop unused glass without stretching short lists or moving hit areas.
+    panel.tex.repeat.y = out.height / WIDE
+    panel.tex.offset.y = 1 - panel.tex.repeat.y
+    panel.tex.needsUpdate = true
+    settle()
+  }
+  function draw(view, aligning) {
+    want = view
+    setup = aligning
+    sheet.hidden = !setup
+    if (setup) {
+      drawReadout(readout.c, setup)
+      readout.tex.needsUpdate = true
+    }
+    if (!view) {
+      shown = null
+      key = ''
+    }
+    if (!ui.look().xr || !view) return
+    // Anything the player does shows at once. Running totals can wait a moment,
+    // because sending a new picture to the graphics card takes time.
+    if (view.id !== shown?.id || clock < eager || clock - paintedAt > 700) paint()
+  }
+  function turnPage(step) {
+    if (!shown || !panel.mesh.visible) return
+    const next = Math.min((panel.pages || 1) - 1, Math.max(0, pageNo + step))
+    if (next === pageNo) return
+    pageNo = next
+    ui.cue('move')
+    want = shown
+    paint()
+  }
+  function paintStatus() {
+    if (!info) return
+    const alert = info.alerts[0]
+    message = spoken
+      ? spoken
+      : alert
+        ? { ...alert, go: alert.id !== undefined || alert.who !== undefined || alert.page ? alert : null }
+        : info.step && !info.step.busy
+          ? { text: 'Next: ' + info.step.text, icon: 'next', step: true, go: info.step }
+          : { text: info.log, icon: 'clock' }
+    const view = { ...info, message, now: { ...info.now, label: info.now.short } }
+    const next = JSON.stringify([
+      view.now,
+      message.text,
+      message.tone,
+      info.paused,
+      info.speed,
+      info.sleeping,
+      Math.ceil(info.bell / 10),
+    ])
+    if (next !== signKey && clock - signAt > 450) {
+      signKey = next
+      signAt = clock
+      sign.rects = paintSign(sign.c, view)
+      sign.tex.needsUpdate = true
+    }
+  }
+  function status(next) {
+    info = next
+  }
+  function say(text, ms = 6000, icon = 'bell') {
+    spoken = { text, icon, until: clock + ms }
+  }
+  function paintFace() {
+    const now = info && { ...info.now, label: info.now.short },
+      alert = info?.alerts[0],
+      next = JSON.stringify([now, alert?.text])
+    if (next === watchKey) return
+    watchKey = next
+    paintWatch(face.c, now, alert)
+    face.tex.needsUpdate = true
+  }
+
+  // --------------------------------------------------------------- placing
+  function settle() {
+    const S = anchor.scale
+    panel.mesh.scale.set(S, (S * panel.height) / WIDE, S)
+    panel.mesh.quaternion.copy(anchor.quaternion)
+    // Hang from the top edge, so titles stay put while lists change length.
+    q.set(0, -0.2 * panel.mesh.scale.y, 0).applyQuaternion(anchor.quaternion)
+    panel.mesh.position.copy(anchor.position).add(q)
+    panel.mesh.updateMatrixWorld()
+  }
+  const faceEye = (from, out) => out.setFromRotationMatrix(look.lookAt(eye, from, upright))
+  function positionPanel(g, view) {
+    const set = (setup ? 'setup' : 'menu') + g.near
+    if (place || anchor.set !== set) {
+      place = false
+      anchor.set = set
+      const d = g.near ? NEAR : FAR
+      ahead.set(0, 0, -1).applyQuaternion(rot.copy(view.transform.orientation))
+      ahead.y = 0
+      if (ahead.lengthSq() < 0.0001) ahead.set(0, 0, -1)
+      ahead.normalize()
+      sideways.set(-ahead.z, 0, ahead.x)
+      anchor.scale = d * (setup ? 1.6 : ANGLE)
+      p.copy(eye).addScaledVector(ahead, d)
+      p.y -= 0.1 * d
+      if (setup) p.addScaledVector(sideways, -0.212 * anchor.scale)
+      faceEye(p, anchor.quaternion)
+      anchor.position
+        .copy(p)
+        .add(q.set(0, (setup ? 0.2 : 0.19) * anchor.scale, 0).applyQuaternion(anchor.quaternion))
+      if (setup) {
+        const m = readout.mesh
+        m.position
+          .copy(eye)
+          .addScaledVector(ahead, d)
+          .addScaledVector(sideways, 0.212 * anchor.scale)
+        m.position.y -= 0.1 * d
+        faceEye(m.position, m.quaternion)
+        m.scale.setScalar(anchor.scale)
+      }
+    }
+    settle()
+  }
+  // Lower the map until none of it stands between the player and the menu.
+  const corner = v()
+  function clearance(g, dt, held) {
+    // Never pull the map out of someone's hand. Once let go, it stays put.
+    if (held) {
+      moved = true
+      return
+    }
+    if (moved) {
+      moved = false
+      board.root.position.y += stage.position.y
+      stage.position.y = 0
+    }
+    let drop = 0
+    if (panel.mesh.visible && !setup) {
+      panel.mesh.localToWorld(p.set(0, -0.2, 0)).sub(eye)
+      sideways.set(1, 0, 0).applyQuaternion(panel.mesh.quaternion)
+      normal.crossVectors(sideways, p).normalize()
+      if (normal.y < 0) normal.negate()
+      board.root.updateMatrix()
+      const { min, max } = bounds
+      for (let i = 0; i < 8; i++) {
+        corner
+          .set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z)
+          .applyMatrix4(board.root.matrix)
+          .sub(eye)
+        if (corner.dot(p) > 0) drop = Math.max(drop, (corner.dot(normal) + 0.014) / Math.max(0.3, normal.y))
+      }
+    }
+    const to = -Math.min(0.7, drop)
+    stage.position.y += (to - stage.position.y) * (1 - Math.exp(-dt * 13))
+    if (Math.abs(stage.position.y - to) < 0.0004) stage.position.y = to
+    stage.updateMatrixWorld()
+  }
+  let bounds,
+    moved = false
+  const EDGES = [
+    [0, 0.205],
+    [0, -0.205],
+    [0.301, 0],
+    [-0.301, 0],
+  ]
+  // The sign stands behind whichever edge of the map is farthest up the view.
+  function placeSign() {
+    let best = -Infinity,
+      choice = edge
+    EDGES.forEach(([x, y], i) => {
+      board.root
+        .localToWorld(p.set(x, y, 0))
+        .sub(eye)
+        .normalize()
+      const rise = p.y + (i === edge ? 0.06 : 0)
+      if (rise > best) {
+        best = rise
+        choice = i
+      }
+    })
+    edge = choice
+    const [x, y] = EDGES[edge],
+      m = sign.mesh
+    board.root.localToWorld(p.set(x, y, 0.004))
+    const S = T.MathUtils.clamp(p.distanceTo(eye) * 1.62, 0.6, 2.4)
+    faceEye(p, turn)
+    q.set(0, sign.tall * S * 0.5 + 0.014 + 0.016 * board.root.scale.x, 0).applyQuaternion(turn)
+    p.add(q)
+    m.position.copy(p)
+    m.quaternion.copy(turn)
+    m.scale.setScalar(S)
+    m.updateMatrixWorld()
+  }
+  function nameTag(id) {
+    const about = id >= 0 ? ui.describe?.(id) : null
+    tag.mesh.visible = !!about
+    tagFor = id
+    if (!about) return
+    const next = about.title + about.line + about.rank
+    if (next !== tagKey) {
+      tagKey = next
+      paintTag(tag.c, about)
+      tag.tex.needsUpdate = true
+    }
+    const b = board.buildings[id],
+      m = tag.mesh
+    board.root.localToWorld(m.position.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, b.height * 0.003))
+    const d = m.position.distanceTo(eye)
+    faceEye(m.position, m.quaternion)
+    m.scale.setScalar(T.MathUtils.clamp(d * 1.75, 0.55, 2.4))
+    m.position.add(q.set(0, 0.034 * m.scale.x, 0.01).applyQuaternion(m.quaternion))
+  }
+  // Pull the menu anywhere by squeezing while the dot is on it.
+  function carry(i, hand, begin) {
+    if (begin) {
+      if (!panel.mesh.visible || setup || lasers[i].over !== panel) return false
+      carried.position.copy(anchor.position).applyMatrix4(look.copy(hand).invert())
+      return true
+    }
+    anchor.position.copy(carried.position).applyMatrix4(hand)
+    const d = T.MathUtils.clamp(anchor.position.distanceTo(eye), 0.35, 2.2)
+    anchor.position.sub(eye).setLength(d).add(eye)
+    p.copy(anchor.position)
+    p.y -= 0.17 * anchor.scale
+    faceEye(p, anchor.quaternion)
+    return true
+  }
+
+  // -------------------------------------------------------------- pointing
   function hidePointers() {
     board.clearHover()
     for (const laser of lasers) laser.hide()
@@ -98,181 +391,244 @@ export function immersive(scene, board, get, act) {
     for (const st of handsState) {
       st.seen = true
       if (st.id >= 0) st.skip = st.id
-      st.id = -1
+      st.id = st.tap = -1
+      st.over = ''
+      rest(st)
     }
-  }
-  function draw(h, d, list, f) {
-    const g = get()
-    if (g.setup) {
-      drawReadout(reference, g.setup)
-      refTex.needsUpdate = true
-      sheet.hidden = false
-    }
-    if (!g.xr) return
-    const layout = holo(c, g, h, d, list, f)
-    rects = layout.rects
-    panel.userData.height = layout.height
-    panel.userData.rects = rects
-    // Crop unused glass without stretching short lists or moving hitboxes.
-    panel.scale.y = layout.height / 1024
-    tex.repeat.y = panel.scale.y
-    tex.offset.y = 1 - panel.scale.y
-    tex.needsUpdate = true
   }
   function reset(recenter = false) {
-    if (!get().mode) stage.position.y = 0
-    if (recenter || !panel.visible || !get().mode || !!get().setup !== readout.visible) place = true
-    sheet.hidden = true
+    if (recenter || !panel.mesh.visible || !ui.look().mode) place = true
     releasePointers()
   }
-  function positionPanel(g, view, index) {
-    const kind = g.setup ? 'setup' : g.id >= 0 ? 'building' : 'general'
-    if (place || placedMode !== kind) {
-      placedMode = kind
-      p.set(0, 0, -1).applyQuaternion(rot.copy(view.transform.orientation))
-      p.y = 0
-      if (p.lengthSq() < 0.0001) p.set(0, 0, -1)
-      p.normalize()
-      panel.position.copy(eye).addScaledVector(p, 0.565)
-      panel.position.y += g.setup ? -0.054 : 0.008
-      if (g.setup) {
-        right.set(-p.z, 0, p.x)
-        readout.position.copy(panel.position).addScaledVector(right, 0.222)
-        panel.position.addScaledVector(right, -0.208)
-        readout.lookAt(eye)
-      }
-      panel.up.set(0, 1, 0)
-      panel.lookAt(eye)
-      place = false
+  function use(glass, rect) {
+    eager = clock + 500
+    if (glass === sign) {
+      if (rect.row === 'message') message?.go && ui.visit(message.go)
+      else ui[rect.row]()
+      return
     }
-    panel.updateMatrixWorld()
-    // Clear the highest transformed point of the whole table, including a
-    // tilted, zoomed or raised chapel. Never anchor glass to a roof.
-    if (!g.setup && g.live) {
-      board.root.updateMatrix()
-      const m = board.root.matrix.elements,
-        { min, max } = index.bounds
-      const upper = (i, key) => m[i] * (m[i] > 0 ? max[key] : min[key])
-      const top = m[13] + upper(1, 'x') + upper(5, 'y') + upper(9, 'z')
-      stage.position.y = Math.min(0, panel.position.y - 0.2 * panel.scale.y - 0.04 - top)
-    } else stage.position.y = 0
+    if (rect.row === 'earlier' || rect.row === 'later') return turnPage(rect.row === 'later' ? 1 : -1)
+    if (rect.row === 'back') return ui.back()
+    if (rect.row === 'close') return ui.close()
+    press(rect.row, rect.part ?? undefined)
   }
-  function frame(hands, view, frame, space, count, now, index) {
-    hidePointers()
-    const g = get(),
-      w = g.watch,
+  const watchAt = v()
+  function wearWatch(g, hands, view) {
+    const w = g.watch,
       i = w.side,
       h = hands[i]
-    eye.copy(view.transform.position)
     if (mount.parent !== h.hand.root) h.hand.root.add(mount)
-    mount.position.set(0, 0, 0.077)
-    mount.rotation.z = i ? -1.22 : 1.22
-    caseObj.position.fromArray(w.v).multiplyScalar(0.001)
-    caseObj.position.y -= 0.04
-    caseObj.rotation.set(
-      Math.PI / 2 + (w.v[3] * Math.PI) / 180,
-      (w.v[4] * Math.PI) / 180,
-      ((w.v[5] + (i ? -90 : 90)) * Math.PI) / 180,
-    )
-    const time = g.time + ' ' + g.summary
-    if (last !== time) {
-      last = time
-      ctx.fillStyle = '#061820'
-      ctx.fillRect(0, 0, 256, 256)
-      ctx.fillStyle = '#65ffe1'
-      ctx.font = 'bold 67px sans-serif'
-      ctx.fillText(g.time.slice(-5), 14, 117)
-      ctx.font = 'bold 27px sans-serif'
-      ctx.fillText(g.summary, 12, 178, 233)
-      ctx.fillStyle = '#ffbf65'
-      ctx.fillText('ALDERWICK', 39, 45)
-      ctx.textAlign = 'center'
-      ctx.fillText(g.time.split(' · ')[0].toUpperCase(), 128, 230, 230)
-      ctx.textAlign = 'left'
-      ft.needsUpdate = true
+    mount.visible = h.tracked
+    if (h.hand.bare) {
+      h.hand.wrist(p, rot)
+      h.hand.root.getWorldQuaternion(turn).invert()
+      mount.position.copy(h.hand.root.worldToLocal(p))
+      mount.quaternion.copy(turn.multiply(rot))
+      caseObj.position.set(0, 0, 0)
+      caseObj.rotation.set(-Math.PI / 2, 0, i ? Math.PI / 2 : -Math.PI / 2)
+    } else {
+      mount.position.set(0, 0, 0.077)
+      mount.rotation.set(0, 0, i ? -1.22 : 1.22)
+      caseObj.position.fromArray(w.v).multiplyScalar(0.001)
+      caseObj.position.y -= 0.04
+      caseObj.rotation.set(
+        Math.PI / 2 + (w.v[3] * Math.PI) / 180,
+        (w.v[4] * Math.PI) / 180,
+        ((w.v[5] + (i ? -90 : 90)) * Math.PI) / 180,
+      )
     }
     mount.updateWorldMatrix(true, true)
-    readout.visible = !!g.setup
-    panel.visible = !!g.mode
-    if (panel.visible) positionPanel(g, view, index)
-    else {
-      stage.position.y = 0
-      place = true
+    // The face turns in quarters, like any smart watch, so it reads the right
+    // way up on either wrist and however the arm is held.
+    q.set(0, 1, 0)
+      .applyQuaternion(rot.copy(view.transform.orientation))
+      .applyQuaternion(caseObj.getWorldQuaternion(turn).invert())
+    if (Math.hypot(q.x, q.y) > 0.4) {
+      const lean = Math.atan2(-q.x, q.y),
+        off = lean - face.mesh.rotation.z
+      if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > 1) {
+        face.mesh.rotation.z = Math.round(lean / (Math.PI / 2)) * (Math.PI / 2)
+        face.mesh.updateMatrixWorld()
+      }
     }
-    let chosen = -1,
-      priority = 0
+    paintFace()
+    // Touching the watch with the other hand opens and closes the menu.
+    const other = hands[1 - i]
+    if (!h.tracked || !other.tracked || !g.live) return false
+    face.mesh.getWorldPosition(watchAt)
+    const gap = other.hand.indexTip(p).distanceTo(watchAt)
+    if (gap > 0.055) watchTouch = false
+    else if (gap < 0.03 && !watchTouch) {
+      watchTouch = true
+      other.buzz?.(0.4, 20)
+      return true
+    }
+    return false
+  }
+  function frame(hands, view, frame, space, count, now, index, dt = 0.014) {
+    hidePointers()
+    clock = now
+    bounds = index.bounds
+    if (sharp !== 1) for (const each of view.views || []) each.requestViewportScale?.(sharp)
+    const g = ui.look()
+    eye.copy(view.transform.position)
+    if (spoken && now > spoken.until) spoken = null
+    const tapped = wearWatch(g, hands, view)
+    panel.mesh.visible = !!g.mode && !!want
+    readout.mesh.visible = panel.mesh.visible && !!setup
+    if (panel.mesh.visible) {
+      if (want.id !== shown?.id || (clock - paintedAt > 700 && want !== shown)) paint()
+      positionPanel(g, view)
+    } else place = true
+    clearance(g, dt, count)
+    sign.mesh.visible = !g.mode && g.live && !!info
+    if (sign.mesh.visible) {
+      paintStatus()
+      placeSign()
+    }
+    if (tapped) {
+      ui.cue('press')
+      eager = clock + 500
+      ui.menu()
+      return
+    }
+    let chosen = null,
+      priority = 0,
+      hovering = -1
+    // With one building's menu open, any other roof is still one press away.
+    const open = panel.mesh.visible,
+      roofs = g.live && (!open || g.mode === 'building')
     for (let k = 0; k < 2; k++) {
       const a = hands[k],
         st = handsState[k],
         laser = lasers[k]
-      if (!a.tracked || count || (!panel.visible && !g.live)) {
-        st.id = -1
+      laser.over = null
+      laser.aim = null
+      // One hand can hold the map while the other works a menu.
+      if (!a.tracked || (open ? a.holding : count) || a.carrying || (!open && !g.live)) {
+        st.id = st.tap = -1
         st.seen = true
+        rest(st)
         continue
       }
       const preview = g.mode === 'laser' && g.setup?.side === k
       const aimSpace = a.source.targetRaySpace
       const pose = aimSpace ? frame.getPose(aimSpace, space)?.transform : null
-      const { target, touch, near } = laser.point(
+      const { target, glass, rect, touch, near, point, ray, tip } = laser.point(
         a.hand,
-        g.setup?.lasers[k] || g.lasers?.[k],
+        g.lasers?.[k],
         pose,
         index,
-        rects,
+        roofs,
         preview,
         eye,
         a.grip < 0.32,
+        dt,
       )
-      const tapped = touch && !st.seen && !a.trigger
+      laser.over = glass
+      laser.aim = point
+      // The map can also slide into a still finger, which is not a choice.
+      const poke = touch && !st.seen && !a.trigger && !a.steering
       if (!near) st.seen = false
       else if (touch) st.seen = true
-      if (panel.visible) {
+      // Reaching in to pick the map up brushes the roofs. A tap on one counts
+      // when the finger comes straight back off, without squeezing.
+      let tap = -1
+      if (poke && !glass) {
+        st.tap = target
+        st.tapped = now
+        st.spot.copy(tip)
+      } else if (glass || a.grip > 0.32 || a.steering) st.tap = -1
+      else if (!near) {
+        if (now - st.tapped < 900 && tip.distanceTo(st.spot) < 0.05) tap = st.tap
+        st.tap = -1
+      }
+      if (tap >= 0 && priority < 2) {
+        chosen = { k, target: tap }
+        priority = 2
+      }
+      if (glass) {
         st.id = -1
-        const rank = a.click ? 3 : tapped ? 2 : 0
-        if (target >= 0 && rank > priority) {
-          chosen = target
+        // Feel each control as the dot crosses onto it.
+        const over = rect ? glass.mesh.name + rect.x + '/' + rect.y : ''
+        if (over && over !== st.over) a.buzz?.(0.07, 9)
+        st.over = over
+        const rank = a.click ? 3 : poke ? 2 : 0
+        if (rect && rank > priority) {
+          chosen = { k, glass, rect }
           priority = rank
         }
         continue
       }
+      st.over = ''
       if (target !== st.id) {
+        if (target >= 0) a.buzz?.(0.07, 9)
         st.id = target
         st.since = now
         if (target !== st.skip) st.skip = -1
+      }
+      if (a.steering) rest(st)
+      if (st.resting) {
+        st.held ??= ray.clone()
+        if (st.held.direction.angleTo(ray.direction) > 0.055 || st.held.origin.distanceTo(ray.origin) > 0.03)
+          st.resting = false
+        st.since = now
       }
       if (target < 0) {
         st.skip = -1
         continue
       }
       board.hover(k, target)
+      if (hovering < 0 || a.trigger) hovering = target
       // Dwell opens a site only. Jobs always need a deliberate press.
       if (a.trigger || (a.grip > 0.32 && !a.aiming)) st.since = now
-      const dwell = g.dwell !== false && target !== st.skip && (a.grip <= 0.32 || a.aiming) && !a.trigger
+      const dwell =
+        g.dwell !== false && !open && target !== st.skip && (a.grip <= 0.32 || a.aiming) && !a.trigger
       const fraction = dwell ? (now - st.since) / 600 : 0
       laser.progress(fraction)
-      const rank = a.click ? 3 : tapped ? 2 : fraction >= 1 ? 1 : 0
+      const rank = a.click ? 3 : fraction >= 1 ? 1 : 0
       if (rank > priority) {
-        chosen = target
+        chosen = { k, target }
         priority = rank
       }
     }
-    if (chosen >= 0) {
-      for (const st of handsState) {
-        if (!panel.visible) st.skip = st.id
-        st.seen = true
-      }
-      if (panel.visible) act.choose(chosen)
-      else act.select(chosen)
+    nameTag(hovering)
+    if (!chosen) return
+    for (const st of handsState) {
+      if (!open) st.skip = st.id
+      st.seen = true
+    }
+    lasers[chosen.k].press()
+    hands[chosen.k].buzz?.(0.4, 20)
+    ui.cue('press')
+    if (chosen.glass) use(chosen.glass, chosen.rect)
+    else {
+      eager = clock + 500
+      ui.select(chosen.target)
     }
   }
   return {
     reset,
     draw,
     frame,
+    status,
+    say,
+    carry,
+    turnPage,
+    aim: (i) => lasers[i].aim,
+    sharpness: (scale) => (sharp = scale),
     hidePointers: releasePointers,
+    get tag() {
+      return tagFor
+    },
     clear() {
-      panel.visible = readout.visible = false
+      for (const s of [panel, readout, sign, tag]) s.mesh.visible = false
       stage.position.y = 0
+      shown = null
+      key = signKey = ''
+      paintedAt = signAt = -Infinity
+      edge = -1
+      spoken = null
       reset(true)
     },
   }

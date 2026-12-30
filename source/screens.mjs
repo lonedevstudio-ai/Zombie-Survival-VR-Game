@@ -1,0 +1,462 @@
+// The title, save, pause, settings and help menus. Settlement menus live in
+// management.mjs. Both return the same description of a screen.
+import { levels } from './economy.mjs'
+import { modifiers } from './chronicle.mjs'
+import { axes, hints, unit } from './readout.mjs'
+import { plural } from './advice.mjs'
+import { sheet } from './rows.mjs'
+
+const about = {
+  Easy: 'A gentle start. Zombies move at normal speed.',
+  Normal: 'More hands, and three times the zombies.',
+  Hard: 'Zombies everywhere, a quarter faster and stronger.',
+}
+const percent = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+const ago = (time) => {
+  const m = Math.round((Date.now() - time) / 60000)
+  return m < 1
+    ? 'just now'
+    : m < 60
+      ? plural(m, 'minute') + ' ago'
+      : m < 1440
+        ? plural(Math.round(m / 60), 'hour') + ' ago'
+        : new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+}
+const describe = (v) => v.when + '. ' + plural(v.people, 'survivor') + ', ' + plural(v.claimed, 'building')
+
+// Short enough to read in a headset. Each entry is one screen.
+const lessons = {
+  start: [
+    'First steps',
+    'map',
+    'Get one building safe, then grow from there.',
+    [
+      ['1. Search the chapel', 'It holds your first supplies.'],
+      ['2. Take it over', 'It becomes your base.'],
+      ['3. Build a barricade', 'Walls keep zombies out. Hurt people come here to be checked.'],
+      ['4. Choose what it becomes', 'Start with a Construction Workshop.'],
+      ['5. Feed everyone', 'Add an Agricultural Facility and somewhere to collect water.'],
+    ],
+    'Not sure what to do? Settlement always shows a next step.',
+  ],
+  zombies: [
+    'Zombies and survivors',
+    'zombie',
+    'Zombies run at anyone they can see and shamble when they cannot.',
+    [
+      ['Stay out of sight', 'Survivors turn back when they see a zombie, and hide at a base they know.'],
+      ['Fight together', 'Two or more armed survivors stand their ground. Weapons are kept at bases.'],
+      ['Ring the bell', 'It draws zombies to the chapel for 18 seconds.'],
+      ['Beware the dark', 'Zombies hit twice as hard from 20:00 to 06:00.'],
+      ['Every dawn is worse', 'Five more may roam, and all of them grow stronger.'],
+    ],
+  ],
+  supplies: [
+    'Supplies',
+    'stores',
+    'Goods stay in the building where they were made.',
+    [
+      ['Work uses local stock', 'If something is missing, couriers bring it from your other buildings.'],
+      ['Supply routes', 'Keep a building stocked, or move goods once.'],
+      ['Three people share a meal', 'Every minute they need one food and one water between them.'],
+      ['Dropped loads', 'Orange crates mark cargo left behind. Someone is sent to fetch it.'],
+    ],
+  ],
+  controllers: [
+    'Quest controllers',
+    'headset',
+    'Point with either hand. The dot shows where you are aiming.',
+    [
+      ['Choose', 'Pull the trigger, or touch with a fingertip', 'Trigger'],
+      ['Pick up the map', 'Squeeze near it. Use both hands to resize', 'Grip'],
+      ['Turn and zoom the map', 'Turns a page when a menu is open', 'Right stick'],
+      ['Slide the map', '', 'Left stick'],
+      ['Ring the bell', '', 'A'],
+      ['Open the menu, or go back', '', 'B'],
+      ['Bring everything back in front', '', 'X'],
+      ['Aim and watch position', '', 'Y'],
+    ],
+  ],
+  hands: [
+    'Bare hands',
+    'hand',
+    'Put the controllers down and the headset follows your hands.',
+    [
+      ['Choose', 'Point and pinch, or touch with a fingertip', 'Pinch'],
+      ['Pick up the map', 'Close your hand near it. Use both to resize', 'Fist'],
+      ['Open the menu', 'Touch your watch, or the sign above the map', 'Watch'],
+    ],
+  ],
+  screen: [
+    'Phone, mouse and keyboard',
+    'options',
+    'Choose any roof to see what you can do there.',
+    [
+      ['Move the map', 'Drag it'],
+      ['Zoom', 'Pinch, or scroll the wheel'],
+      ['Turn the map', 'Hold Shift and drag, or use two fingers'],
+      ['Pause', '', 'Space'],
+      ['Settlement', '', 'M'],
+      ['Ring the bell', '', 'B'],
+      ['Game speed', '', '1 to 4'],
+      ['Go back', '', 'Esc'],
+    ],
+  ],
+}
+
+export function screens(game) {
+  const { prefs, saves, go } = game
+  return function render(mode) {
+    const ui = sheet(),
+      { s } = game
+    let title = 'Alderwick',
+      desc = '',
+      foot = '',
+      icon,
+      link = false
+    const page = (label, mode, extra) => ui.link(label, () => go(mode), extra)
+    switch (mode) {
+      case 'home': {
+        const last = saves.latest()
+        desc = 'Village survival in the West Country'
+        if (last)
+          ui.act('Continue', () => game.load(last.k), {
+            icon: 'play',
+            style: 'primary',
+            sub: last.v.level + '. ' + describe(last.v),
+          })
+        page('New game', 'new', { icon: 'plus', style: last ? '' : 'primary' })
+        if (last || saves.keys.some(saves.summary)) page('Load game', 'load', { icon: 'save' })
+        page('Options', 'options', { icon: 'options' })
+        page('How to play', 'guide', { icon: 'book' })
+        if (game.presenting) ui.act('Leave VR', game.leave, { icon: 'exit' })
+        if (!game.headset) foot = 'To play in VR, open this page in the browser on a Meta Quest.'
+        break
+      }
+      case 'new': {
+        title = 'New game'
+        const slot = saves.free()
+        if (!slot) {
+          desc = 'All five save slots are full. Delete a game to make room.'
+          page('Manage saved games', 'load', { icon: 'save' })
+          break
+        }
+        desc = 'How hard should it be?'
+        for (const [level, v] of Object.entries(levels))
+          ui.act(level, () => game.start(level, slot), {
+            icon: { Easy: 'farm', Normal: 'shield', Hard: 'zombie' }[level],
+            sub: v.people + ' survivors, ' + v.zombies + ' zombies. ' + about[level],
+          })
+        break
+      }
+      case 'load':
+        title = 'Load game'
+        icon = 'save'
+        saves.keys.forEach((k, i) => {
+          const v = saves.summary(k)
+          if (v)
+            ui.link(v.level + ', ' + v.when, () => game.inspect(k), {
+              icon: v.people ? 'save' : 'zombie',
+              tag: 'Slot ' + (i + 1),
+              sub:
+                (v.people
+                  ? plural(v.people, 'survivor') + ', ' + plural(v.claimed, 'building')
+                  : 'Everyone was lost') +
+                '. Saved ' +
+                ago(v.time),
+            })
+        })
+        desc = ui.rows.length
+          ? 'Games are kept in this browser, on this device.'
+          : 'No saved games in this browser yet.'
+        if (!game.presenting)
+          ui.act('Bring in a saved file', game.importSave, {
+            icon: 'plus',
+            sub: 'From another phone, computer or headset',
+          })
+        break
+      case 'slot':
+      case 'delete': {
+        const v = saves.summary(game.slot)
+        if (!v) {
+          title = 'Load game'
+          desc = 'That game is no longer here.'
+          break
+        }
+        title = mode === 'slot' ? 'Slot ' + (saves.keys.indexOf(game.slot) + 1) : 'Delete this game?'
+        icon = mode === 'slot' ? 'save' : 'trash'
+        desc = v.level + '. ' + describe(v) + '. Saved ' + ago(v.time) + '.'
+        if (mode === 'slot') {
+          ui.act('Load game', () => game.load(game.slot), { icon: 'play', style: 'primary' })
+          if (!game.presenting)
+            ui.act('Save a copy as a file', () => game.exportSave(game.slot), {
+              icon: 'save',
+              sub: 'To keep safe, or to play on another device',
+            })
+          page('Delete game', 'delete', { icon: 'trash', style: 'danger' })
+        } else {
+          ui.act('Delete it', () => game.erase(game.slot), {
+            icon: 'trash',
+            style: 'danger',
+            sub: 'This cannot be undone',
+          })
+          page('Keep it', 'slot', { icon: 'back' })
+        }
+        break
+      }
+      case 'pause':
+        title = 'Paused'
+        icon = 'pause'
+        desc = s.level + ', ' + game.when + '. ' + game.saved
+        ui.act('Resume', game.resume, { icon: 'play', style: 'primary' })
+        if (s.sleeping || game.night)
+          ui.act(s.sleeping ? 'Wake up' : 'Sleep until dawn', game.sleep, {
+            icon: s.sleeping ? 'sun' : 'moon',
+            sub: 'Time runs 30 times faster. Work and fighting carry on',
+          })
+        ui.pick('Game speed', game.speeds, prefs.speed, game.setSpeed, { icon: 'clock' })
+        page('Options', 'options', { icon: 'options' })
+        page('How to play', 'guide', { icon: 'book' })
+        ui.act('Save now', game.save, { icon: 'save' })
+        if (game.presenting)
+          ui.act('Leave VR', game.leave, { icon: 'headset', sub: 'Carry on in the browser window' })
+        ui.act('Save and quit to title', game.quit, { icon: 'exit' })
+        break
+      case 'lost':
+        title = 'Alderwick has fallen'
+        icon = 'zombie'
+        desc = 'Your last survivor is gone. You held out until ' + game.when.replace(', ', ' at ') + '.'
+        ui.act('Return to title', game.quit, { icon: 'exit', style: 'primary' })
+        ui.act('Look around', () => go(''), { icon: 'map' })
+        break
+      case 'options':
+        title = 'Options'
+        icon = 'options'
+        ui.pick('Game speed', game.speeds, prefs.speed, game.setSpeed, {
+          icon: 'clock',
+          sub: 'At 1× a day lasts 17 minutes',
+        })
+        page('Sound', 'sound', {
+          icon: 'sound',
+          sub: prefs.audio.master ? 'Volume ' + prefs.audio.master + '%' : 'Muted',
+        })
+        page('Headset', 'headset', { icon: 'headset', sub: 'Menu distance, surroundings and picture' })
+        page('Zombie strength', 'difficulty', { icon: 'zombie', sub: 'How much worse each dawn gets' })
+        page('Families', 'population', { icon: 'family', sub: 'Children, growing up and population limits' })
+        page('How to play', 'guide', { icon: 'book' })
+        break
+      case 'sound':
+        title = 'Sound'
+        icon = 'sound'
+        desc = 'Voices and groans play when the map is fully zoomed in.'
+        ui.toggle(
+          'Sound on',
+          prefs.audio.master > 0,
+          (on) => game.setVolume('master', on ? prefs.audio.kept || 75 : 0),
+          { icon: 'sound' },
+        )
+        for (const [k, label] of Object.entries({
+          master: 'Everything',
+          effects: 'Bell, work and buttons',
+          people: 'Survivor voices',
+          zombies: 'Zombies',
+          ambience: 'Birds, insects and wind',
+        }))
+          ui.dial(label, prefs.audio[k], percent, (v) => game.setVolume(k, v), {
+            text: prefs.audio[k] ? prefs.audio[k] + '%' : 'Off',
+          })
+        ui.act('Test the bell', game.testBell, { icon: 'bell', sub: 'Zombies will not hear it' })
+        foot =
+          !prefs.audio.effects && prefs.audio.master
+            ? 'The bell and buttons are switched off'
+            : game.audioStatus()
+        break
+      case 'headset':
+        title = 'Headset'
+        icon = 'headset'
+        ui.pick(
+          'Menus',
+          [
+            [false, 'Further away'],
+            [true, 'Within reach'],
+          ],
+          prefs.near,
+          (v) => game.prefer('near', v),
+          { sub: prefs.near ? 'Close enough to touch with a finger' : 'Easier on the eyes. Point and press' },
+        )
+        if (game.passthrough)
+          ui.pick(
+            'Around you',
+            [
+              ['moor', 'Moorland'],
+              ['room', 'Your room'],
+            ],
+            prefs.around,
+            (v) => game.prefer('around', v),
+            {
+              sub: game.presenting
+                ? 'Changes the next time you enter VR'
+                : 'Your room uses the headset cameras',
+            },
+          )
+        ui.pick(
+          'Picture',
+          [
+            ['auto', 'Automatic'],
+            ['sharp', 'Sharpest'],
+            ['light', 'Lightest'],
+          ],
+          prefs.picture,
+          (v) => game.prefer('picture', v),
+          { sub: 'Automatic protects a steady 72 frames a second' },
+        )
+        ui.toggle('Open buildings by holding still', prefs.dwell, (v) => game.prefer('dwell', v), {
+          icon: 'locate',
+          sub: 'Keep the dot on a roof for 0.6 seconds',
+        })
+        ui.toggle('Controller vibration', prefs.vibration, (v) => game.prefer('vibration', v), {
+          icon: 'hand',
+        })
+        page('Aim and watch position', 'adjust', {
+          icon: 'clock',
+          sub: 'Fine tune the dot and the wristwatch',
+        })
+        break
+      case 'difficulty': {
+        const e = game.scenario.evolution,
+          m = modifiers(e, s?.evolution?.days || 0),
+          set = (obj, k) => (v) => game.setScenario(obj, k, v)
+        title = 'Zombie strength'
+        icon = 'zombie'
+        desc = s
+          ? 'Today: speed ×' +
+            m.speed.toFixed(2) +
+            ', health ×' +
+            m.health.toFixed(2) +
+            ', damage ×' +
+            m.damage.toFixed(2) +
+            '.'
+          : 'How much stronger zombies get each dawn.'
+        ui.toggle('Stronger every dawn', e.enabled, set(e, 'enabled'), { icon: 'sun' })
+        if (e.enabled)
+          for (const [k, label, icon] of [
+            ['speed', 'Speed', 'fast'],
+            ['health', 'Health', 'heart'],
+            ['damage', 'Damage', 'danger'],
+          ]) {
+            ui.dial(
+              label + ' each day',
+              e[k][0],
+              [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25],
+              set(e[k], 0),
+              { icon, text: '+' + e[k][0] + '%' },
+            )
+            ui.dial(label + ' at most', e[k][1], [0, 25, 50, 75, 100, 125, 150, 175, 200], set(e[k], 1), {
+              icon,
+              text: '+' + e[k][1] + '%',
+            })
+          }
+        foot = 'Saved with this game and used for new ones.'
+        break
+      }
+      case 'population': {
+        const z = game.scenario.family,
+          set = (k) => (v) => game.setScenario(z, k, v)
+        title = 'Families'
+        icon = 'family'
+        desc = 'Only adults who choose to. Pregnancy lasts one to two game days.'
+        ui.toggle('Allow children', z.growth, set('growth'), { icon: 'family' })
+        if (z.growth) {
+          ui.dial('Chance for each home', z.chance, [0, 10, 20, 30, 40, 50, 60, 75, 90, 100], set('chance'), {
+            unit: '%',
+          })
+          ui.dial('Happiness needed', z.happiness, [50, 55, 60, 65, 70, 75, 80, 85, 90], set('happiness'), {
+            unit: '%',
+          })
+          ui.dial('Spare beds needed', z.comfort, [1, 2, 3, 4], set('comfort'))
+          ui.dial('Clinic bed rank needed', z.medical, [1, 2, 3, 4, 5], set('medical'))
+        }
+        ui.dial('Growing up', z.maturation, [0.5, 1, 1.5, 2, 3], set('maturation'), {
+          text: z.maturation + '×',
+          sub: 'Five game days to become an adult at 1×',
+        })
+        ui.dial('Population limit', z.capacity, [5, 8, 12, 16, 20, 24, 28, 32, 36], set('capacity'), {
+          icon: 'people',
+        })
+        foot = 'Saved with this game and used for new ones.'
+        break
+      }
+      case 'guide':
+        title = 'How to play'
+        icon = 'book'
+        for (const [k, [label, icon, lead]] of Object.entries(lessons))
+          if (k !== 'screen' || !game.presenting) ui.link(label, () => game.learn(k), { icon, sub: lead })
+        link = !game.presenting
+        break
+      case 'lesson': {
+        const [label, mark, lead, lines, last] = lessons[game.lesson] || lessons.start
+        title = label
+        icon = mark
+        desc = lead
+        for (const [text, sub, tag] of lines) ui.stat(text, { sub, tag, style: 'wide' })
+        foot = last || ''
+        break
+      }
+      case 'adjust':
+        title = 'Aim and watch'
+        icon = 'locate'
+        desc = 'Line the dot and the watch up with your own hands.'
+        page('Aiming dot', 'laser', { icon: 'locate', sub: 'Where each finger points from' })
+        page('Wristwatch', 'watch', { icon: 'clock', sub: 'Which wrist, and where it sits' })
+        foot = 'Y closes this.'
+        break
+      case 'laser':
+      case 'watch': {
+        const beam = mode === 'laser',
+          { lasers, watch, side, fine } = game.setup,
+          values = beam ? lasers[side] : watch.v,
+          by = (k) => (fine ? 1 : k < 3 ? 5 : 10)
+        title = beam ? 'Aiming dot' : 'Wristwatch'
+        icon = beam ? 'locate' : 'clock'
+        ui.pick(
+          beam ? 'Hand' : 'Wrist',
+          [
+            [0, 'Left'],
+            [1, 'Right'],
+          ],
+          beam ? side : watch.side,
+          (v) => game.tune((t) => (beam ? (t.side = v) : (t.watch.side = v))),
+        )
+        ui.pick(
+          'Steps',
+          [
+            [true, 'Fine'],
+            [false, 'Big'],
+          ],
+          fine,
+          (v) => game.tune((t) => (t.fine = v)),
+        )
+        axes.forEach((name, k) => {
+          const cap = k < 3 ? 90 : 180
+          const move = (n) => () =>
+            game.tune((t) => {
+              const list = beam ? t.lasers[t.side] : t.watch.v
+              t.axis = k
+              list[k] = Math.max(-cap, Math.min(cap, list[k] + n * by(k)))
+            })
+          ui.step(
+            hints[k],
+            values[k] + unit(k),
+            values[k] > -cap ? move(-1) : null,
+            values[k] < cap ? move(1) : null,
+          )
+        })
+        ui.act('Save', game.keepSetup, { icon: 'check', style: 'primary' })
+        ui.act('Put back to normal', () => game.resetSetup(beam), { icon: 'back' })
+        foot = game.setupChanged ? 'Not saved yet.' : 'Saved.'
+        break
+      }
+    }
+    return { title, desc, foot, icon, link, rows: ui.rows }
+  }
+}

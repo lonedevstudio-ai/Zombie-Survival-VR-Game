@@ -1,32 +1,45 @@
 # Alderwick
 
-[Play on phone, desktop or Quest](https://lonedevstudio-ai.github.io/the-last-county/alderwick/) · [Open the 2D map](https://lonedevstudio-ai.github.io/the-last-county/alderwick/?map=2d) · [Search the settlement handbook](https://lonedevstudio-ai.github.io/the-last-county/alderwick/handbook.html)
+A village survival game for Meta Quest, phones and computers.
 
-## Start or resume
+- [Play Alderwick](https://lonedevstudio-ai.github.io/the-last-county/alderwick/)
+- [Play on the 2D map](https://lonedevstudio-ai.github.io/the-last-county/alderwick/?map=2d), for browsers that cannot draw the 3D one
+- [Settlement handbook](https://lonedevstudio-ai.github.io/the-last-county/alderwick/handbook.html), with every workplace, job, study and store
 
-Open the game in a browser. If a preview or in-app browser shows a blank page, open the 2D link in your regular browser. Progress lives in five slots on the same browser and device. Both map modes use those slots. Choose **Load game**, select the slot, then choose **Load game** again. Clearing site data will erase those saves.
+## Starting out
 
-For a first run, choose **New game → Easy**. Find Chapel 01 for your starter supplies, clear any threats, scavenge, take over and build a barricade. Convert the chapel to a Construction Workshop. Gather timber, claim another building and arrange your first shipment in **Settlement → Logistics**. The resource totals count goods across town. Workers need the actual goods on site before a job can begin.
+Choose **New game**, then **Easy**. Your starter supplies are in Chapel 01. Clear out any zombies, scavenge, take it over and build the barricade. Then turn it into a Construction Workshop. **Settlement** always shows a next step, with one press to go there.
 
-In **Options**, use **Population growth** to change household requirements and **Zombie Difficulty** to change daily evolution. **Settlement → Population** and **Settlement → Outbreak** show their effects. The clock stops while the game is closed.
+The game saves itself into one of five slots in that browser. **Continue** on the title carries on with the latest. **Load game** can also save a copy as a file and bring one in, for moving a village between a phone, a computer and a headset. Clearing the site's data in the browser erases the slots, so keep a copy of any village you care about.
 
-## Survivor safety
+## On a Quest
 
-Each survivor learns the location of bases they see nearby or visit. They go the other way when they see a zombie nearby, running for a known refuge or cover. Two or more survivors standing together at or beside a base with weapons hold their ground instead. Zombies run at anyone they can see, across open ground as well as roads, and return to a shamble when they lose sight. **Settlement → Survivors** shows their activity and known bases. Explicit work orders still tell them where to go.
+Open the first link in the Quest Browser and choose **Enter VR**. Point with either hand. The dot shows where you are aiming.
 
-Barricade builders, repair crews and workers installing perimeter defences are exposed even when the site has an intact wall. If a zombie approaches, they leave the job. The red bar marks saved progress. They return when the danger passes and reuse the reserved materials. Couriers keep their loads while retreating.
-
-## Quest controllers
-
-Open the standard link in Quest Browser and select **Enter VR**. Point either controller at a roof. The dot highlights the building and opens its floating panel after 0.6 seconds. Turn this off in **Options → VR building dwell**. Use the trigger or touch to select immediately. Menu actions always require a press or touch. To move the map, lift your thumb off the stick, reach the board, then squeeze the grip. Use both grips to resize.
-
-| Button | Action |
+| Control | What it does |
 | --- | --- |
+| Trigger | Choose what the dot is on. Touching it with a fingertip works too |
+| Hold still on a roof | Opens the building after 0.6 seconds |
+| Grip | Pick up the map. Use both hands to resize it. Point at a menu and squeeze to move that |
+| Right stick | Turn and zoom the map, or turn the pages of a menu |
+| Left stick | Slide the map |
 | A | Ring the bell |
-| B | Settlement menu or back |
-| X | Recenter the map |
-| Y | Adjust and save the watch and finger aim |
+| B | Open Settlement, or go back |
+| X | Bring the map and menu back in front of you |
+| Y | Line up the dot and the watch with your own hands |
 
-## Source and tests
+Put the controllers down to use bare hands: pinch to choose, tap with a fingertip, and close your fist beside the map to pick it up. Tap your watch for the menu.
 
-See [build and test instructions](source/SETTLEMENT.md). Use [the catalogue](source/catalog.mjs) and [simulation rules](source/rules.mjs) when adding recipes. Rebuild the game and handbook together to keep requirements in sync.
+**Options**, then **Headset**, moves the menus within reach, swaps the moor for your own room, and sets how sharp the picture is. Automatic lowers the detail for a moment whenever frames would be late.
+
+## On a computer or phone
+
+Choose any roof. Drag to move the map, and scroll or pinch to zoom. On a keyboard, Space pauses, 1 to 4 set the speed, M opens Settlement, B rings the bell and Escape goes back.
+
+## Zombies and survivors
+
+Zombies run at anyone they can see, across open ground as well as roads, and drop to a shamble when they lose sight. Survivors who see one go the other way, towards a base they know or out of sight. Two or more armed survivors together stand their ground. Weapons are kept at bases, so people count as armed only at or beside a base that stocks them. Anyone working outdoors stops when a zombie comes close and carries on where they left off once it is safe.
+
+## Building it
+
+See [the technical notes](source/SETTLEMENT.md).

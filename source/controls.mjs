@@ -1,5 +1,5 @@
 import * as T from './three.mjs'
-import { makeHand } from './hands.mjs'
+import { makeHand, jointNames } from './hands.mjs'
 import { followGrip } from './surface.mjs'
 
 const $ = (id) => document.getElementById(id),
@@ -9,6 +9,8 @@ export const offsets = [
   [5, -10, 35, -24, -9, 10],
   [-5, 10, 50, -24, 9, -10],
 ]
+const DEAD = 0.18
+const bend = (x) => (Math.abs(x) < DEAD ? 0 : (Math.sign(x) * (Math.abs(x) - DEAD)) / (1 - DEAD))
 export function controllers(scene, camera, renderer, board, grab, index, bell, ui) {
   const hands = ['left', 'right'].map((side, i) => {
     const mount = new T.Group(),
@@ -18,7 +20,7 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     mount.visible = false
     const cursor = new T.Mesh(
       new T.SphereGeometry(0.007, 10, 6),
-      new T.MeshBasicMaterial({ color: 0xffc16b }),
+      new T.MeshBasicMaterial({ color: 0x49ffd8 }),
     )
     cursor.visible = false
     scene.add(cursor)
@@ -34,12 +36,29 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       buttons: [false, false],
       locked: false,
       tracked: false,
+      bare: false,
+      carrying: false,
+      holding: false,
+      steering: false,
+      flick: 0,
+      joints: new Float32Array(16 * jointNames.length),
+      // A short tap you can feel. Bare hands have nothing to shake.
+      buzz(strength, ms) {
+        const motor = this.source?.gamepad?.hapticActuators?.[0]
+        if (ui.vibrate() && motor?.pulse) motor.pulse(strength, ms)?.catch?.(() => {})
+      },
     }
   })
   const yaw = new T.Quaternion(),
     forward = new T.Vector3(),
     origin = new T.Vector3(),
-    viewerQ = new T.Quaternion()
+    viewerQ = new T.Quaternion(),
+    normal = new T.Vector3(),
+    right = new T.Vector3(),
+    ahead = new T.Vector3(),
+    pivot = new T.Vector3(),
+    arm = new T.Vector3(),
+    spin = new T.Quaternion()
   let spawn = true
   function clear() {
     grab.clear()
@@ -53,6 +72,7 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       h.buttons.fill(false)
       h.locked = false
       h.tracked = false
+      h.carrying = h.holding = false
     }
   }
   function start() {
@@ -70,6 +90,54 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     else bell()
   }
   const matrix = (i) => (hands[i].tracked ? hands[i].hand.root.matrixWorld : null)
+  // Thumbsticks turn, zoom and slide the map, so one hand is enough. With a
+  // menu open they turn its pages instead.
+  function sticks(i, h, dt, now) {
+    const axes = h.source.gamepad.axes || [],
+      x = bend(axes[2] ?? 0),
+      y = bend(axes[3] ?? 0)
+    if (ui.menu?.()) {
+      if (Math.abs(y) < 0.35) h.flick = 0
+      else if (now >= h.flick) {
+        ui.turnPage?.(Math.sign(y))
+        h.flick = now + (h.flick ? 260 : 420)
+      }
+      return
+    }
+    if ((!x && !y) || !ui.map() || grab.count) return
+    hands[0].steering = hands[1].steering = true
+    normal.set(0, 0, 1).applyQuaternion(board.quaternion)
+    if (i) {
+      // Turn about the middle of the map, zoom towards whatever the dot is on.
+      if (Math.abs(x) > Math.abs(y))
+        board.quaternion.premultiply(spin.setFromAxisAngle(normal, -x * 1.5 * dt)).normalize()
+      else {
+        const scale = T.MathUtils.clamp(board.scale.x * Math.exp(-y * 1.3 * dt), grab.min, grab.max)
+        pivot.copy(ui.aim?.(i) || board.position)
+        board.position
+          .sub(pivot)
+          .multiplyScalar(scale / board.scale.x)
+          .add(pivot)
+        board.scale.setScalar(scale)
+      }
+    } else {
+      right.set(1, 0, 0).applyQuaternion(viewerQ)
+      right.addScaledVector(normal, -right.dot(normal)).normalize()
+      ahead.crossVectors(normal, right)
+      board.position.addScaledVector(right, x * 0.4 * dt).addScaledVector(ahead, -y * 0.4 * dt)
+      // Never let it wander off out of reach.
+      arm.subVectors(board.position, origin)
+      const limit = 1.1 + 0.25 * board.scale.x
+      if (arm.length() > limit) board.position.copy(origin).add(arm.setLength(limit))
+    }
+    board.updateMatrixWorld()
+  }
+  function bareHand(h, src, frame, space) {
+    const list = (h.spaces = h.owner === src.hand ? h.spaces : [...src.hand.values()])
+    h.owner = src.hand
+    if (list.length !== jointNames.length || !frame.fillPoses?.(list, space, h.joints)) return false
+    return h.joints.every(Number.isFinite)
+  }
   function xr(frame, now, dt) {
     const space = renderer.xr.getReferenceSpace(),
       view = frame.getViewerPose(space)
@@ -78,49 +146,69 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       ui.hidePointers?.()
       return
     }
+    const t = view.transform,
+      q = t.orientation
+    viewerQ.set(q.x, q.y, q.z, q.w)
+    origin.copy(t.position)
     hands[0].tracked = hands[1].tracked = false
     for (const src of frame.session.inputSources) {
       const i = src.handedness === 'left' ? 0 : src.handedness === 'right' ? 1 : -1
-      if (i < 0 || !src.gripSpace || !src.gamepad) continue
+      // Some browsers list a hand and a controller for the same side at once.
+      if (i < 0 || hands[i].tracked || !src.gripSpace || !(src.gamepad || src.hand)) continue
       const pose = frame.getPose(src.gripSpace, space)
       if (!pose) continue
       const h = hands[i],
-        g = src.gamepad,
-        b = g.buttons,
+        b = src.gamepad?.buttons || [],
         m = h.mount
+      if (src.hand && !bareHand(h, src, frame, space)) continue
       if (h.source !== src) {
         grab.release(i)
         h.locked = (b[1]?.value || 0) > 0.32
         h.was = true
+        h.buttons.fill(true)
       }
       followGrip(m, pose.transform, dt, h.source !== src || dt > 0.08)
       h.tracked = m.visible = true
       h.source = src
-      for (let j = 0; j < 2; j++) {
-        const pressed = !!b[j + 4]?.pressed
-        if (pressed && !h.buttons[j]) button(i, j)
-        h.buttons[j] = pressed
+      h.bare = !!src.hand
+      let trigger, thumb
+      if (h.bare) {
+        m.updateMatrixWorld()
+        h.hand.follow(h.joints)
+        h.grip = h.hand.squeeze()
+        thumb = false
+        // A closing fist brings the thumb and finger together too.
+        trigger = h.grip > 0.6 ? 0 : (b[0]?.value ?? h.hand.pinch())
+        // Browsers that report thumb swipes put left and right on 5 and 6.
+        for (let j = 0; j < 2; j++) {
+          const on = !!b[j + 5]?.pressed
+          if (on && !h.buttons[j]) ui.turnPage?.(j ? 1 : -1)
+          h.buttons[j] = on
+        }
+      } else {
+        for (let j = 0; j < 2; j++) {
+          const pressed = !!b[j + 4]?.pressed
+          if (pressed && !h.buttons[j]) button(i, j)
+          h.buttons[j] = pressed
+        }
+        h.grip = b[1]?.value || 0
+        thumb = !!(b[3]?.touched || b[3]?.pressed)
+        trigger = b[0]?.value || 0
       }
-      h.grip = b[1]?.value || 0
       h.edge = !h.down && h.grip >= 0.55
       h.down = h.grip >= 0.55 || (h.down && h.grip >= 0.32)
-      const thumb = !!(b[3]?.touched || b[3]?.pressed)
       h.aiming = h.down && thumb && !grab.slots[i].held
       // Trigger clicks are independent of the visible hand. The index always points.
-      const trigger = b[0]?.value || 0
       h.trigger = trigger >= 0.55 || (h.was && trigger >= 0.32)
       h.click = h.trigger && !h.was
       h.was = h.trigger
-      h.hand.pose(0, h.grip, thumb ? 1 : 0, offsets[i])
+      if (!h.bare) h.hand.pose(0, h.grip, thumb ? 1 : 0, offsets[i])
       h.hand.root.updateWorldMatrix(true, false)
     }
     if (spawn) {
-      const t = view.transform,
-        q = t.orientation
-      viewerQ.set(q.x, q.y, q.z, q.w)
       forward.set(0, 0, -1).applyQuaternion(viewerQ)
       yaw.setFromAxisAngle(up, Math.atan2(-forward.x, -forward.z))
-      board.position.set(0, -0.245, -0.435).applyQuaternion(yaw).add(origin.copy(t.position))
+      board.position.set(0, -0.245, -0.435).applyQuaternion(yaw).add(origin)
       board.quaternion.copy(yaw).multiply(base)
       board.scale.setScalar(1)
       spawn = false
@@ -134,6 +222,7 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
         h.was = true
         h.source = null
         h.mount.visible = false
+        h.carrying = false
         grab.release(i)
         h.buttons.fill(false)
       } else if (h.grip < 0.32) {
@@ -142,29 +231,34 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       }
     }
     grab.move(matrix(0), matrix(1))
-    if (ui.map())
-      for (let i = 0; i < 2; i++) {
-        const h = hands[i]
-        if (!h.tracked || h.locked || h.aiming) continue
-        const slot = grab.slots[i],
-          p = h.cursor.position
-        if (slot.held) p.copy(slot.local).applyMatrix4(board.matrixWorld)
-        else {
-          h.point.copy(h.tip).applyMatrix4(matrix(i))
-          if (!index.nearest(h.point, 0.046, p)) continue
-          if (h.edge && grab.begin(i, matrix(i), p)) {
-            const actuator = h.source.gamepad.hapticActuators?.[0]
-            if (ui.vibrate() && actuator?.pulse) actuator.pulse(0.25, 26)?.catch(() => {})
-          }
-        }
-        h.cursor.material.color.setHex(slot.held ? 0x49ffd8 : 0xffbf63)
-        h.cursor.visible = slot.held
+    hands[0].steering = hands[1].steering = false
+    for (let i = 0; i < 2; i++)
+      if (hands[i].tracked && !hands[i].bare && hands[i].source.gamepad) sticks(i, hands[i], dt, now)
+    // Squeeze close to the map to pick it up, with or without a menu open.
+    // Squeeze while pointing at a menu to move that somewhere better instead.
+    for (let i = 0; i < 2; i++) {
+      const h = hands[i],
+        slot = grab.slots[i],
+        p = h.cursor.position
+      if (h.tracked && h.edge && !h.carrying) {
+        if (h.bare) h.hand.grasp(h.point)
+        else h.point.copy(h.tip).applyMatrix4(matrix(i))
+        const close = ui.map() && !h.locked && !h.aiming && index.nearest(h.point, h.bare ? 0.07 : 0.046, p)
+        h.carrying = !close && !!ui.menu?.() && !hands[1 - i].carrying && !!ui.carry?.(i, matrix(i), true)
+        if (h.carrying || (close && grab.begin(i, matrix(i), p))) h.buzz(0.25, 26)
+      } else if (h.carrying) {
+        if (h.tracked && h.down) ui.carry(i, matrix(i), false)
+        else h.carrying = false
       }
-    ui.frame(hands, view, frame, space, grab.count, now, index)
+      h.holding = slot.held
+      h.cursor.visible = slot.held
+      if (slot.held) p.copy(slot.local).applyMatrix4(board.matrixWorld)
+    }
+    ui.frame(hands, view, frame, space, grab.count, now, index, dt)
   }
   return { xr, start, clear, hands }
 }
-export function pointerControls(canvas, camera, root, grab, tap, hover) {
+export function pointerControls(canvas, camera, root, grab, tap, hover, centre = () => [0, 0]) {
   const ray = new T.Raycaster(),
     uv = new T.Vector2(),
     p = new T.Vector3(),
@@ -201,6 +295,11 @@ export function pointerControls(canvas, camera, root, grab, tap, hover) {
     root.scale.setScalar(scale)
     labels()
   }
+  // The buttons zoom about the middle of what can be seen beside any menu.
+  const middle = () => {
+    ray.setFromCamera(uv.set(...centre()), camera)
+    return (ray.ray.intersectPlane(plane, p) || root.position).clone()
+  }
   function move() {
     grab.move(records[0].id === null ? null : records[0].m, records[1].id === null ? null : records[1].m)
     labels()
@@ -222,7 +321,7 @@ export function pointerControls(canvas, camera, root, grab, tap, hover) {
     a.tap = e.button === 0
     if (grab.count > 1) records.forEach((r) => (r.tap = false))
     a.turn = e.button === 2 || e.shiftKey
-    hover(a.tap ? ray : null)
+    hover(a.tap ? ray : null, e)
     canvas.setPointerCapture(e.pointerId)
   }
   canvas.onpointerleave = () => hover(null)
@@ -230,7 +329,7 @@ export function pointerControls(canvas, camera, root, grab, tap, hover) {
     const a = records.find((b) => b.id === e.pointerId)
     if (!point(e)) return
     if (!a) {
-      if (!grab.count) hover(ray)
+      if (!grab.count) hover(ray, e)
       return
     }
     if (Math.hypot(e.clientX - a.startX, e.clientY - a.startY) > 6) a.tap = false
@@ -254,12 +353,12 @@ export function pointerControls(canvas, camera, root, grab, tap, hover) {
     'wheel',
     (e) => {
       e.preventDefault()
-      if (point(e)) zoom(Math.exp(-e.deltaY * 0.0014), p)
+      if (point(e)) zoom(Math.exp(-e.deltaY * 0.0014), p.clone())
     },
     { passive: false },
   )
-  $('more').onclick = () => zoom(1.2, root.position.clone())
-  $('less').onclick = () => zoom(1 / 1.2, root.position.clone())
+  $('more').onclick = () => zoom(1.2, middle())
+  $('less').onclick = () => zoom(1 / 1.2, middle())
   $('rotate').onclick = () => {
     clear()
     root.rotateZ(-Math.PI / 6)

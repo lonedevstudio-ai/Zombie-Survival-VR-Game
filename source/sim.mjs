@@ -273,7 +273,13 @@ export class VillageSim {
       const m = Math.min(1, 0.22 / Math.max(0.001, Math.sqrt(x * x + y * y)))
       d[i * F] += m * x
       d[i * F + 1] += m * y
-      if (i >= this.people && near[i] >= 4 && a.mode !== flags.HUNT && a.disperse <= this.tick && this.rand() < 0.14) {
+      if (
+        i >= this.people &&
+        near[i] >= 4 &&
+        a.mode !== flags.HUNT &&
+        a.disperse <= this.tick &&
+        this.rand() < 0.14
+      ) {
         a.disperse = this.tick + 90 + Math.floor(this.rand() * 140)
         a.goal = Math.floor(this.rand() * L)
       }

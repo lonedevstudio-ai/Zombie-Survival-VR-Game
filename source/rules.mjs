@@ -71,13 +71,6 @@ export function operational(q) {
   if (!q.staffed) return 'Awaiting crew'
   return 'Operational'
 }
-export function stage(q, joined) {
-  if (!q.owned) return 'Unclaimed'
-  if (!q.wall) return 'Claimed'
-  if (q.sector < 0) return joined ? 'Connected fortress' : 'Secured'
-  if (joined) return 'Connected fortress'
-  return q.rank > 1 ? 'Upgraded' : operational(q) === 'Operational' ? 'Operational' : 'Specialised'
-}
 export const nextCosts = [
   null,
   null,
@@ -110,44 +103,85 @@ export function spec(s, id, op) {
     ...extra,
   })
   if (op === 'clear' && !q.owned && q.threat)
-    return job('Clear ' + q.threat + ' zombies', {}, {}, 4 + q.threat * 4, 'Guard')
+    return job(
+      'Clear out ' + (q.threat === 1 ? 'a zombie' : q.threat + ' zombies'),
+      {},
+      {},
+      4 + q.threat * 4,
+      'Guard',
+      1,
+      [],
+      {
+        info: 'Makes it safe to search and take over',
+      },
+    )
   if (op === 'scavenge' && !q.looted) return job('Scavenge', {}, loot(id), 5, 'Supply runner')
-  if (op === 'claim' && !q.owned) return job('Take over', {}, {}, 6)
-  if (op === 'hide') return job('Hideaway', {}, {}, 0)
+  if (op === 'claim' && !q.owned)
+    return job('Take over', {}, {}, 6, 'Builder', 1, [], { info: 'Make it one of your bases' })
+  if (op === 'hide')
+    return job('Send someone to hide here', {}, {}, 0, 'Builder', 1, [], {
+      info: 'They stay inside until you call them back',
+    })
   if (!q.owned) return
   if (op === 'wall' && defences[q.wall]) {
     const [label, cost, out, sec] = defences[q.wall]
-    return job(label, cost, out, sec, 'Builder', Math.max(q.wall, 1), [], { needWall: q.wall })
+    return job(label, cost, out, sec, 'Builder', Math.max(q.wall, 1), [], {
+      needWall: q.wall,
+      info: 'Strength ' + [150, 350, 700, 1250][q.wall],
+    })
   }
   if (/^field[0-5]$/.test(op)) {
     const [name, out] = field[+op.slice(5)]
     return job(name, {}, out, 14, 'Supply runner')
   }
   if (op === 'repair' && q.wall && q.integrity < wallHP(q))
-    return job('Repair perimeter', q.local.RepairKits ? { RepairKits: 1 } : { Wood: 3, Stone: 1 }, {}, 8)
+    return job(
+      'Repair the walls',
+      q.local.RepairKits ? { RepairKits: 1 } : { Wood: 3, Stone: 1 },
+      {},
+      8,
+      'Builder',
+      1,
+      [],
+      {
+        info: 'Back to full strength',
+      },
+    )
   if (!q.wall) return
-  if (op === 'residence' && !q.residence) return job('Build residential wing', { Wood: 6, Cloth: 2 }, {}, 14)
+  if (op === 'residence' && !q.residence)
+    return job('Build a residential wing', { Wood: 6, Cloth: 2 }, {}, 14, 'Builder', 1, [], {
+      info: 'Two beds, and room for a family',
+    })
   if (op === 'nursery' && (q.residence || q.sector === 6) && !q.nursery)
-    return job('Build nursery', { Beds: 1, Cloth: 2, Wood: 4 }, {}, 18, 'Nurse')
+    return job('Build a nursery', { Beds: 1, Cloth: 2, Wood: 4 }, {}, 18, 'Nurse', 1, [], {
+      info: 'Children can be cared for here',
+    })
   if (op === 'school' && (q.residence || q.sector === 6) && !q.school)
-    return job('Build schoolroom', { Planks: 3, Notes: 3 }, {}, 20, 'Researcher')
-  if (op === 'bed' && (q.beds || 0) < 3) return job('Install bed', { Beds: 1 }, {}, 6)
-  if (op === 'crate' && (q.extra || 0) < 200) return job('Add storage · +40', { Crates: 1 }, {}, 6)
+    return job('Build a schoolroom', { Planks: 3, Notes: 3 }, {}, 20, 'Researcher', 1, [], {
+      info: 'Children grow up more skilled',
+    })
+  if (op === 'bed' && (q.beds || 0) < 3)
+    return job('Install a bed', { Beds: 1 }, {}, 6, 'Builder', 1, [], { info: 'Room for one more' })
+  if (op === 'crate' && (q.extra || 0) < 200) return job('Add storage for 40 more', { Crates: 1 }, {}, 6)
   if (op.startsWith('fit:')) {
     const key = op.slice(4),
       m = installations[key]
     if (m && !q.mods[key])
       return job(
-        'Install ' + m[0],
+        'Fit ' + m[0].toLowerCase(),
         { [key]: 1 },
         {},
         6 * m[1],
         'Builder',
         Math.max(1, m[1] - 1),
         m[1] > 1 ? ['fortification' + m[1]] : [],
+        { info: 'Adds ' + m[2] + ' strength' },
       )
   }
-  if (op === 'guard') return job('Guard perimeter', {}, {}, 0, 'Guard')
+  if (op === 'guard')
+    return job('Guard the walls', {}, {}, 0, 'Guard', 1, [], {
+      info: 'Halves the damage, and shoots if there are weapons and ammo',
+    })
   if (/^sector\d+$/.test(op)) {
     const sec = sectors[+op.slice(6)]
     if (sec && f !== sec) return job('Build ' + sec.title, sec.cost, {}, 10)
@@ -206,7 +240,7 @@ export function spec(s, id, op) {
     if (level >= 5 && who.role === role) return
     const tier = Math.min(level, 4)
     return job(
-      'Train ' + names[i] + ' · ' + role,
+      'Train ' + names[i] + ' as ' + role,
       { Food: 2, Water: 1 },
       {},
       10 * tier,
@@ -221,40 +255,42 @@ export function lock(s, id, op, r = spec(s, id, op)) {
   const q = s.sites[id],
     f = sectors[q.sector],
     a = r?.action
-  if (!r) return 'Already complete or unavailable here'
+  if (!r) return 'Already done, or not possible here'
   if (q.threat && ['claim', 'scavenge', 'hide'].includes(op)) return 'Clear the building first'
-  if (r.rank > q.rank) return 'Building ' + rankName(r.rank)
-  if (r.station != null && q.bench[r.station] < r.rank) return f.stations[r.station] + ' ' + rankName(r.rank)
+  if (r.rank > q.rank) return 'Building must be rank ' + roman[r.rank]
+  if (r.station != null && q.bench[r.station] < r.rank)
+    return 'Improve the ' + f.stations[r.station].toLowerCase() + ' to rank ' + roman[r.rank]
   if (r.needWall > s.research.walls)
-    return 'Research ' + tech.walls[r.needWall - 1][0] + ' at Construction Workshop'
+    return 'Study ' + tech.walls[r.needWall - 1][0] + ' at a Construction Workshop'
   const missing = r.tech.filter((k) => !s.learned[k])
-  if (missing.length) return 'Research ' + missing.map((k) => studies[k].label).join(' + ')
+  if (missing.length) return 'Study ' + missing.map((k) => studies[k].label).join(' and ') + ' first'
   if (r.key || r.branch) {
     const same = (o) => (r.key ? o.op === op : o.op === 'research' && o.branch === r.branch)
-    if (s.jobs.some((j) => j && same(j))) return 'Study in progress'
+    if (s.jobs.some((j) => j && same(j))) return 'Someone is already studying this'
   }
   if (a === 'rescue' && !s.signals) return 'Detect a distress signal first'
   if (a === 'recruit' || a === 'rescue') {
     const need = a === 'recruit' ? 1 : 2
     const reserved = (s.young?.length || 0) + (s.pregnancies?.length || 0)
     if (population(s) + need + reserved > (s.settings?.family.capacity || 36))
-      return 'Population limit · check settings'
-    if (population(s) + need + reserved > beds(s)) return 'Install beds or build Barracks'
+      return 'Population limit reached. See Family settings'
+    if (population(s) + need + reserved > beds(s)) return 'Not enough beds. Install some or build a Barracks'
   }
   if (['rack', 'service', 'trailer'].includes(a) && !q.vehicle) return 'Build transport here first'
   if (a === 'service' && q.condition >= 100) return 'Already serviced'
   if (['cart', 'van', 'truck'].includes(a) && q.vehicle >= { cart: 1, van: 2, truck: 3 }[a])
-    return 'Vehicle already fitted'
+    return 'You already have one at least as good'
   if (['rack', 'trailer', 'grid', 'battery', 'turbine', 'dispatch', 'relay'].includes(a) && q[a])
     return 'Already installed'
-  if (['expand', 'shelves'].includes(a) && q.extra >= 1500) return 'Storage expansion limit'
+  if (['expand', 'shelves'].includes(a) && q.extra >= 1500)
+    return 'This building cannot take any more shelves'
   if (q.wall && !q.integrity && !['repair', 'hide'].includes(op) && !op.startsWith('field'))
-    return 'Repair the breach'
+    return 'Repair the walls first'
   if (r.station != null) {
-    if (q.off) return 'Switch utilities on'
-    if (r.rank >= 3 && !q.powered && q.sector !== 8) return 'Supply electricity'
+    if (q.off) return 'Switch the power on here'
+    if (r.rank >= 3 && !q.powered && q.sector !== 8) return 'Needs electricity'
   }
-  if (r.train && s.crew[r.who].home !== id) return 'Assign trainee here'
+  if (r.train && s.crew[r.who].home !== id) return 'Post them here first'
   return ''
 }
 export function qualified(s, id, i, r) {
@@ -268,22 +304,11 @@ export function needs(s, id, op, r = spec(s, id, op)) {
   if (l) return l
   const q = s.sites[id],
     m = describe(shortage(q.local, r.cost))
-  if (m) return 'Request ' + m
-  if (count(q.local) - count(r.cost) + count(r.out) > cap(q)) return 'Storage full · export goods'
+  if (m) return 'Short of ' + m
+  if (count(q.local) - count(r.cost) + count(r.out) > cap(q)) return 'No room here. Send something away first'
   if (!s.crew.some((_, i) => qualified(s, id, i, r) && (!s.jobs[i] || s.jobs[i].op === 'standby')))
-    return 'Need free ' + r.role + ' ' + roman[r.level]
+    return 'Waiting for a free ' + r.role + ' ' + roman[r.level]
   return ''
-}
-export function explain(r, f) {
-  return [
-    r.rank ? 'Facility ' + roman[r.rank] : '',
-    r.station != null ? f.stations[r.station] + ' ' + roman[r.rank] : '',
-    r.role + ' ' + roman[r.level],
-    r.sec ? r.sec + 's' : 'Until recalled',
-    r.tech.map((k) => studies[k].label).join(' + '),
-  ]
-    .filter(Boolean)
-    .join(' · ')
 }
 export const result = (r) => describe(r.out) || effects[r.action] || r.info || ''
 export const incoming = (s, id, k) =>

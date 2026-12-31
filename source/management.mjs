@@ -50,6 +50,9 @@ import {
   population,
   groupOf,
   unwell,
+  boost,
+  present,
+  efficiency,
 } from './rules.mjs'
 import { nextStep, warnings, status, profile, plural, fighters, minutesOf } from './advice.mjs'
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
@@ -87,6 +90,7 @@ const groups = [
   ['Tools, power and parts', ['craft', 'power']],
   ['Everything else', ['research', 'bed', 'stores']],
 ]
+const percent = (n) => Math.round(n * 100) + '%'
 const share = (j) => (j.total ? Math.min(1, j.done / j.total) : 0)
 const progress = (j) =>
   j.evacuated
@@ -604,7 +608,16 @@ export function management({ refresh, select, go, send }) {
               tile('Research', 'research', { icon: 'research', sub: 'Studies here' })
             if (q.sector === 6) tile('Training', 'trainees', { icon: 'school', sub: 'Teach new skills' })
           }
-          tile('Crew and errands', 'staff', { icon: 'people', sub: crew(id) || 'Nobody posted here' })
+          tile('Crew', 'staff', {
+            icon: 'people',
+            sub: !staff(s, id).length
+              ? f
+                ? 'Post people to work faster'
+                : 'Nobody posted here'
+              : f
+                ? 'Work is ' + percent(efficiency(s, id)) + ' faster'
+                : crew(id),
+          })
           tile('Building work', 'build', { icon: 'wall', sub: 'Walls, upgrades, storage' })
           if (q.wall) tile('Housing', 'residence', { icon: 'bed', sub: plural(space(q), 'bed') })
         }
@@ -618,18 +631,43 @@ export function management({ refresh, select, go, send }) {
         break
       }
       case 'staff':
-        h = 'Crew and errands'
+        h = 'Crew'
         icon = 'people'
-        desc =
-          staff(s, id).length +
-          ' of ' +
-          seats(q) +
-          ' places taken. Free survivors help wherever they are needed.'
-        link('Post someone here', 'assign', { icon: 'plus' })
-        for (const i of staff(s, id)) member(i)
-        ui.note('To gather wood, stone, food or water, press a tree, rock, crop or spring on the map.', {
-          icon: 'hand',
-        })
+        desc = staff(s, id).length + ' of ' + seats(q) + ' places taken.'
+        if (f) {
+          const now = efficiency(s, id)
+          desc += ' Everyone posted here speeds up all the work, and a ' + f.role + ' most of all.'
+          ui.stat('Efficiency', {
+            icon: 'fast',
+            style: 'wide',
+            tag: '+' + percent(now),
+            fill: now,
+            tone: now ? 'good' : '',
+            sub: now ? 'Work here is this much faster' : 'Nobody is adding to it yet',
+          })
+        } else desc += ' Choose what this building becomes, and its crew will speed up the work.'
+        if (staff(s, id).length < seats(q))
+          link('Post someone here', 'assign', {
+            icon: 'plus',
+            style: staff(s, id).length ? '' : 'primary',
+          })
+        for (const i of staff(s, id))
+          link(
+            names[i] + ', ' + s.crew[i].role + (f ? '' : ' ' + roman[skill(s.crew[i], s.crew[i].role)]),
+            'person',
+            f
+              ? {
+                  icon: 'people',
+                  tag: '+' + percent(boost(s, id, i)),
+                  tone: present(s, id, i) ? 'good' : 'warn',
+                  sub: [
+                    f.role + ' ' + roman[skill(s.crew[i], f.role)],
+                    present(s, id, i) ? work(i) : 'Counts when they are back. ' + work(i),
+                  ].join('. '),
+                }
+              : { icon: 'people', sub: work(i) },
+            { who: i },
+          )
         break
       case 'crew': {
         h = 'Survivors'
@@ -800,20 +838,26 @@ export function management({ refresh, select, go, send }) {
           }
         if (!ui.rows.length) desc = 'Take over another building to post people there.'
         break
-      case 'assign':
+      case 'assign': {
         h = 'Post someone here'
         icon = 'people'
-        desc = 'Anyone in the middle of a job has to be called back first.'
-        s.crew.forEach((c, i) => {
+        desc =
+          (f ? 'Best for this building first. ' : '') +
+          'Anyone in the middle of a job has to be called back first.'
+        const order = s.crew.map((c, i) => [c, i])
+        if (f) order.sort((a, b) => boost(s, id, b[1]) - boost(s, id, a[1]))
+        order.forEach(([c, i]) => {
           if (!s.hp[i] || c.home === id) return
           const occupied = (s.jobs[i] && s.jobs[i].op !== 'standby') || unwell(s, i)
           ui.act(names[i] + ', ' + c.role, () => act('assign', { who: i }, true), {
             icon: 'people',
             sub: assignment(i) + '. ' + work(i),
             off: !!occupied,
+            ...(f ? { tag: '+' + percent(boost(s, id, i)) } : {}),
           })
         })
         break
+      }
       case 'trainees':
         h = 'Training'
         icon = 'school'

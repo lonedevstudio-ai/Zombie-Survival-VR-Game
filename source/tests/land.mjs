@@ -20,6 +20,7 @@ import { buildBoard } from '../board.mjs'
 import { SurfaceIndex } from '../surface.mjs'
 import { management } from '../management.mjs'
 import { neighbours, sectors, names } from '../economy.mjs'
+import { efficiency } from '../rules.mjs'
 
 const gather = (spot) => msg({ command: { op: 'gather', spot } })
 const far = (p) => Math.hypot(p.x - B[5].x, p.y - B[5].y)
@@ -181,4 +182,35 @@ const board = buildBoard(),
   assert.equal(show('building').tabs, null)
   assert.equal(drawn, names.length)
   console.log('Tabs:', names.join(', '))
+}
+// --------------------------------------------------------- posted crews
+{
+  const build = (crew) => {
+    const v = quiet()
+    site(v, 5, 0, 1, { Food: 40, Water: 40, Wood: 40 })
+    // One Carpenter does the work. The others are only there to speed it up.
+    v.s.crew.forEach((c, i) => Object.assign(c, { role: i > 1 ? 'Farmer' : 'Carpenter', home: -1 }))
+    v.s.crew.forEach((c) => (c.xp = { [c.role]: 12 }))
+    start(v)
+    for (const who of crew) msg({ command: { op: 'assign', id: 5, who } })
+    until(() => crew.every((i) => m.s.jobs[i]?.arrived), 600)
+    const now = efficiency(m.s, 5)
+    msg({ command: { op: 'recipe1', id: 5 } })
+    until(() => m.s.jobs.some((j) => j?.op === 'recipe1' && j.arrived), 600)
+    const j = m.s.jobs.find((j) => j?.op === 'recipe1'),
+      from = j.done
+    step()
+    return { now, pace: m.s.jobs.find((j) => j?.op === 'recipe1').done - from }
+  }
+  const none = build([]),
+    one = build([0]),
+    pair = build([0, 1]),
+    mixed = build([0, 2])
+  assert.equal(none.now, 0)
+  assert(one.now > 0 && one.pace > none.pace, JSON.stringify([none, one]))
+  assert(pair.now > mixed.now && mixed.now > one.now, 'their own trade counts for more')
+  assert(Math.abs(pair.pace / none.pace - (1 + pair.now)) < 0.01, JSON.stringify([none, pair]))
+  msg({ command: { op: 'assign', id: -1, who: 1 } })
+  assert(efficiency(m.s, 5) < pair.now, 'nothing from anyone who has left')
+  console.log('Crews speed up their building', none, one, mixed, pair)
 }

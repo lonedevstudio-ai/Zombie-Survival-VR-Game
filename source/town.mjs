@@ -24,6 +24,7 @@ import {
   groupOf,
   unwell,
   reveal,
+  efficiency,
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
 import { armed, equip, wants, word } from './kit.mjs'
@@ -970,6 +971,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     const tier = skill(c, j.role)
     j.done +=
       (1 + 0.5 * helpers(i, j)) *
+      (1 + efficiency(s, j.id)) *
       (j.op === 'clear' && !armed(c.kit) ? 0.65 : 1) *
       (c.hungry ? 0.5 : 1) *
       (c.dry ? 0.8 : 1) *

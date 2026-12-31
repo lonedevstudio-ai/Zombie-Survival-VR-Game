@@ -16,7 +16,7 @@ import {
   MEAL,
 } from './economy.mjs'
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
-import { nextCosts, benchCosts, result } from './rules.mjs'
+import { nextCosts, benchCosts, result, MOST_BOOST } from './rules.mjs'
 import { kinds } from './harvest.mjs'
 import { hands, guns, armour, word, POUCH } from './kit.mjs'
 import { range, SWING, FISTS, SHOT_HEARD, WITNESS } from './combat.mjs'
@@ -54,7 +54,7 @@ section(
     ),
     card(
       'Start a workshop',
-      'Turn the chapel into a Construction Workshop. It cuts timber, stone and planks for everything else. Add farming and clean water before you grow. Any base can also send someone out to gather, under Crew and errands.',
+      'Turn the chapel into a Construction Workshop. It cuts timber, stone and planks for everything else. Add farming and clean water before you grow. For more of anything, press a tree, rock, crop or spring on the map.',
     ),
     card(
       'Keep people armed',
@@ -303,6 +303,17 @@ section(
       [
         ['Experience', 'Ranks I to V need ' + list(thresholds.map(String))],
         ['Uses', '2 food, 1 water and 1 note for each rank already held'],
+      ],
+    ),
+    card(
+      'Crews',
+      'Post people to a specialist building, under Crew, and everything done there goes faster. Each one counts while they are there and well, up to ' +
+        percent(MOST_BOOST) +
+        ' between them.',
+      [
+        ['Anyone', percent(0.05) + ', and ' + percent(0.03) + ' for each rank in its trade'],
+        ['Their own trade', percent(0.06) + ' more'],
+        ['Places', 'Three at rank I, and one more for each rank'],
       ],
     ),
     card(

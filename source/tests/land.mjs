@@ -65,8 +65,9 @@ for (const kind of Object.keys(kinds)) {
   )
   until(() => m.s.cut[p.key] !== undefined, 2500)
   assert.equal(growth(m.s, p.key, m.tick) < 0.01, true)
-  const all = () => m.s.log.some((l) => l.includes('delivered ' + n))
-  until(all, 1500)
+  // What is too much for one trip is left, and fetched after.
+  const all = () => !m.s.drops.length && !m.s.jobs.some((j) => j?.op === 'trade' && j.good === good)
+  until(all, 2500)
   assert(good === 'Food' || good === 'Water' || (m.s.sites[5].local[good] || 0) === had + n, kind)
   gather(p.key)
   assert.deepEqual(m.s.wanted, [], 'not twice in a day')

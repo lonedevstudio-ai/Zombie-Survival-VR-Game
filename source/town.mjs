@@ -894,7 +894,7 @@ export function settlement(
       [want, m] = o.want
     if ((q.local[want] || 0) - reserved(s, id, want) < m)
       return note('There is not enough ' + plain(want) + ' at ' + title(id, q))
-    if (room(s, id) + m < n) return note('There is no room for it at ' + title(id, q))
+    if (n > m && room(s, id) + m < n) return note('There is no room for it at ' + title(id, q))
     use(q, want, m)
     credit(q.local, { [give]: n })
     o.left--

@@ -1,3 +1,4 @@
+import { within } from '../yards.mjs'
 import assert from 'node:assert/strict'
 import { terrain, distance } from '../navigation.mjs'
 import {
@@ -67,6 +68,8 @@ for (const upgrade of [false, true]) {
   const id = 5
   const q = site(v, id, -1, 1, upgrade ? { Stone: 12, Planks: 3 } : { Wood: 8, Stone: 3 })
   if (!upgrade) q.wall = q.integrity = 0
+  // Home is here, so nobody has been told about the other one.
+  v.s.hub = 5
   v.s.research.walls = 3
   v.s.crew[0].xp.Builder = 100
   q.manual = true
@@ -85,6 +88,15 @@ for (const upgrade of [false, true]) {
   threaten(before, p)
   start(before)
   step()
+  if (upgrade) {
+    // Behind a fence that still stands, there is no need to run from the street.
+    advance(9)
+    assert(m.s.jobs[0].done > done, 'works on in the yard')
+    until(() => !m.s.jobs[0], 500)
+    assert.equal(m.s.sites[id].wall, 2)
+    console.log('Barricade upgrade went on with a zombie outside the fence')
+    continue
+  }
   const next = pos(),
     mode = m.frame.people[3],
     running = read()
@@ -141,10 +153,22 @@ for (const upgrade of [false, true]) {
   start(v)
   order(5, 'trade', { who: 0, to: 41, good: 'Wood', once: true, vehicle: false, target: 3 })
   until(() => m.s.jobs[0]?.cargo === 3, 100)
+  // Out through the gate, where a fence is no help.
+  until(() => m.s.yards.every((v) => !within(v.line, ...pos())), 200)
+  advance(8)
   const carrying = read()
   carrying.agents[0].observeAt = 0
   // On an errand people go round a zombie, until one is close and after them.
-  threaten(carrying, gate, 8)
+  threaten(carrying, pos(), 8)
+  {
+    // On the far side of them from the base.
+    const p = pos(),
+      n = Math.hypot(p[0] - B[5].x, p[1] - B[5].y),
+      x = (p[0] - B[5].x) / n,
+      y = (p[1] - B[5].y) / n
+    carrying.data.splice(45, 4, p[0] + x * 7, p[1] + y * 7, -x, -y)
+    Object.assign(carrying.agents[5], { free: true, from: [p[0] + x * 7, p[1] + y * 7] })
+  }
   start(carrying)
   step()
   const saved = read()
@@ -218,8 +242,15 @@ for (const op of ['repair', 'fit:Panels']) {
   threaten(snap, p)
   start(snap)
   step()
-  assert.equal(m.s.jobs[0].done, done)
-  assert.equal(m.s.jobs[0].evacuated, true)
-  assert.equal(m.frame.people[3], 1)
-  console.log(op, 'crew leaves exposed job immediately')
+  assert(m.s.jobs[0].done > done, 'the fence is still up, so they carry on')
+  // Once it is down there is nothing between them and it.
+  const open = read()
+  Object.assign(open.s.sites[5], { integrity: 0 })
+  open.agents[0].observeAt = 0
+  threaten(open, p, 5)
+  start(open)
+  const from = m.s.jobs[0]?.done
+  step()
+  assert(!m.s.jobs[0] || m.s.jobs[0].evacuated || m.s.jobs[0].done === from)
+  console.log(op, 'crew works on behind the fence, and stops when it is down')
 }

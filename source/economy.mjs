@@ -304,9 +304,12 @@ export const MEAL = 1200
 // the next one was due, and only then does going without start to hurt.
 export const fed = (due, t) => Math.max(0, Math.min(1, ((due ?? t) + MEAL - t) / (2 * MEAL)))
 export const mealsIn = (stock) => (stock.Food || 0) + 2 * (stock.Rations || 0)
+// How close two walled buildings must be to share one fence. Far enough to reach
+// over a road.
+export const JOIN = 18
 export function neighbours(buildings) {
   return buildings.map((b) =>
-    buildings.filter((q) => b !== q && Math.hypot(b.x - q.x, b.y - q.y) <= 14.5).map((q) => q.id),
+    buildings.filter((q) => b !== q && Math.hypot(b.x - q.x, b.y - q.y) <= JOIN).map((q) => q.id),
   )
 }
 export function forts(sites, near) {

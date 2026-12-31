@@ -4,6 +4,7 @@ import { nodes } from './layout.mjs'
 import { protectedSite, groupOf } from './rules.mjs'
 import { armed, fires, blow, shot, stops, wear, word, guns, hands } from './kit.mjs'
 import { win } from './mindset.mjs'
+import { yardAt, beside } from './yards.mjs'
 export const REACH = 2.4,
   BITE = 1.9
 // Ticks between one person's blows, one person's shots and one zombie's bites.
@@ -11,6 +12,7 @@ export const SWING = 14,
   RELOAD = 18,
   CHEW = 24,
   GRIP = 12,
+  AT_FENCE = 1.3,
   range = [7, 9, 12, 16],
   // How far off a gunshot brings them.
   SHOT_HEARD = 35,
@@ -18,7 +20,7 @@ export const SWING = 14,
   FISTS = 18,
   // How close the rest of a group must be to see one of them bitten.
   WITNESS = 15
-export function combat(s, B, sim, near, { note, lost, town, leave }) {
+export function combat(s, B, sim, { note, lost, town, leave }) {
   const d = sim.data
   const away = (a, z) => {
     a.goal = (z * 7 + sim.tick) % nodes.length
@@ -162,8 +164,7 @@ export function combat(s, B, sim, near, { note, lost, town, leave }) {
     const list = []
     s.sites.forEach((q, id) => {
       if (!protectedSite(q)) return
-      const b = B[id],
-        m = q.mods,
+      const m = q.mods,
         crew = []
       let guard = false
       for (let i = 0; i < sim.people; i++) {
@@ -186,9 +187,7 @@ export function combat(s, B, sim, near, { note, lost, town, leave }) {
       crew.sort((a, b) => b.duty - a.duty)
       list.push({
         id,
-        x: b.x,
-        y: b.y,
-        radius: Math.max(b.w, b.h) / 2 + [0, 2, 4, 6, 9][q.wall] + extra,
+        reach: [0, 1.5, 3, 4.5, 7][q.wall] + extra,
         guard,
         crew,
       })
@@ -231,35 +230,45 @@ export function combat(s, B, sim, near, { note, lost, town, leave }) {
     const t = sim.tick,
       night = daytime(t, s.clockOffset).night,
       walls = forts(night)
-    // Protect the middle of a joined street as well as the two buildings.
-    const paths = []
-    for (const w of walls)
-      for (const k of near[w.id])
-        if (k > w.id && protectedSite(s.sites[k])) {
-          const dx = B[k].x - w.x,
-            dy = B[k].y - w.y
-          paths.push({ w, dx, dy, len: dx * dx + dy * dy })
-        }
-    function corridor(x, y) {
-      for (const { w, dx, dy, len } of paths) {
-        const u = ((x - w.x) * dx + (y - w.y) * dy) / len
-        if (u > 0 && u < 1 && (x - w.x - u * dx) ** 2 + (y - w.y - u * dy) ** 2 < 3.24) return w
-      }
-    }
+    const byId = new Map(walls.map((w) => [w.id, w])),
+      fences = s.yards || []
+    for (let i = 0; i < sim.people; i++) sim.agents[i].yard = yardAt(fences, d[i * 9], d[i * 9 + 1])
     for (let z = sim.people; z < sim.count; z++) {
-      const a = sim.agents[z],
-        x = d[z * 9],
-        y = d[z * 9 + 1]
+      const a = sim.agents[z]
       if (a.riseUntil || a.dead) continue
-      const fort =
-        a.disperse > t
-          ? null
-          : walls.find((w) => (w.x - x) ** 2 + (w.y - y) ** 2 < w.radius * w.radius) || corridor(x, y)
-      if (fort) {
-        const q = s.sites[fort.id]
+      const now = yardAt(fences, d[z * 9], d[z * 9 + 1])
+      // However it was pushed, a zombie never ends up on the other side.
+      if (a.last_ && now !== a.yard && a.yard !== undefined) {
+        d[z * 9] = a.last_[0]
+        d[z * 9 + 1] = a.last_[1]
+      } else {
+        a.yard = now
+        a.last_ = [d[z * 9], d[z * 9 + 1]]
+      }
+      const x = d[z * 9],
+        y = d[z * 9 + 1]
+      // The nearest stretch of fence, and whoever is behind it.
+      let fort = null,
+        gap = Infinity
+      for (const v of fences) {
+        const at = beside(v.line, x, y)
+        if (at.r >= gap || at.r > 20) continue
+        gap = at.r
+        fort = byId.get(
+          v.ids.reduce((k, n) =>
+            Math.hypot(B[n].x - at.at[0], B[n].y - at.at[1]) <
+            Math.hypot(B[k].x - at.at[0], B[k].y - at.at[1])
+              ? n
+              : k,
+          ),
+        )
+      }
+      if (fort && (gap < fort.reach || a.yard >= 0))
         for (const { i, duty } of fort.crew)
           if (fight(i, z, duty && fires(s.crew[i].kit) ? 0 : REACH, 99, duty ? 1 : 1.7)) break
-        if (a.dead) continue
+      if (a.dead) continue
+      if (fort && gap < AT_FENCE && !(a.disperse > t)) {
+        const q = s.sites[fort.id]
         if (a.hold > t || a.stun > t) continue
         // It beats on the wall for a while, then loses interest and wanders off.
         a.pound ??= 3 + Math.floor(sim.rand() * (night ? 7 : 4))
@@ -280,12 +289,15 @@ export function combat(s, B, sim, near, { note, lost, town, leave }) {
           a.hold = 0
           a.disperse = t + 130
           away(a, z)
+          // Back the way it came.
+          if (!a.free) Object.assign(a, { a: a.b, b: a.a, progress: 1 - a.progress })
         }
         continue
       }
       for (let i = 0; i < sim.people; i++) {
         const h = sim.agents[i]
         if (h.safe || !s.hp[i]) continue
+        const apart = h.yard !== a.yard
         const r = Math.hypot(x - d[9 * i], y - d[9 * i + 1])
         // Even the longest upgraded shot is limited to 23 metres.
         if (r >= (h.stand ? 23 : REACH) || !sim.sight(x, y, d[9 * i], d[9 * i + 1])) continue
@@ -299,7 +311,7 @@ export function combat(s, B, sim, near, { note, lost, town, leave }) {
             : REACH
         fight(i, z, r, reach)
         if (a.dead) break
-        if (r < BITE && !(a.stun > t) && !(a.bite > t) && !(h.cool > t)) {
+        if (r < BITE && !apart && !(a.stun > t) && !(a.bite > t) && !(h.cool > t)) {
           a.bite = t + CHEW
           h.cool = t + 8
           // It grabs hold. One is easy to shake off. Several are not, unless

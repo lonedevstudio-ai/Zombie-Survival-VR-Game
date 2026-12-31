@@ -14,7 +14,9 @@ export function terrain(buildings, trees = []) {
   const key = JSON.stringify([buildings, trees])
   if (cache?.key === key) return cache
   const walls = new Uint16Array(4 * W * H),
-    blocked = new Uint8Array(walls.length)
+    blocked = new Uint8Array(walls.length),
+    // Fences: 1 stops everybody, and 2 is a gate, which only stops zombies.
+    barred = new Uint8Array(walls.length)
   for (let j = 0; j < H * 2; j++) {
     const py = (j + 0.5) / 2
     for (let i = 0; i < W * 2; i++) {
@@ -56,12 +58,15 @@ export function terrain(buildings, trees = []) {
     }
     return true
   }
-  function clear(ax, ay, bx, by, exit = false) {
+  // Zombies cannot open gates.
+  const shut = (ax, ay, bx, by, exit) => clear(ax, ay, bx, by, exit, 0)
+  function clear(ax, ay, bx, by, exit = false, gate = 2) {
     const n = Math.max(1, Math.ceil(4 * Math.max(Math.abs(bx - ax), Math.abs(by - ay))))
     const dx = (bx - ax) / n,
       dy = (by - ay) / n
     for (let i = 0; i <= n; i++) {
-      if (!blocked[idx(ax + dx * i, ay + dy * i)]) exit = false
+      const k = idx(ax + dx * i, ay + dy * i)
+      if (!blocked[k] && (!barred[k] || barred[k] === gate)) exit = false
       else if (!exit) return false
     }
     return !exit
@@ -90,6 +95,101 @@ export function terrain(buildings, trees = []) {
       links[k].push(i)
     }
   }
+  // Put the fences up. Only the few links that cross one are looked at again.
+  let base = null,
+    front = null,
+    every = null,
+    cut = []
+  const middle = (g) => [g.x, g.y]
+  function mark(yard) {
+    yard.line.forEach((a, i) => {
+      const b = yard.line[(i + 1) % yard.line.length],
+        len = distance(a, b),
+        ways = yard.gates.filter((g) => g.side === i)
+      for (let n = 0; n <= len * 5; n++) {
+        const t = n / (len * 5),
+          p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+          way = ways.some((g) => distance(p, middle(g)) < g.wide / 2)
+        // Two cells thick, or somebody could slip through on the slant.
+        for (const [u, v] of [
+          [0, 0],
+          [0.5, 0],
+          [0, 0.5],
+        ]) {
+          const k = idx(p[0] + u, p[1] + v)
+          barred[k] = way ? 2 : barred[k] || 1
+        }
+      }
+    })
+  }
+  function relink() {
+    for (const k of cut) links[k] = [...base[k]]
+    const close = new Set()
+    for (let k = 0; k < barred.length; k++) {
+      if (!barred[k]) continue
+      const u = Math.floor((k % (W * 2)) / 4),
+        v = Math.floor(k / (W * 2) / 4)
+      for (let j = Math.max(0, v - 1); j <= Math.min(rows - 1, v + 1); j++)
+        for (let i = Math.max(0, u - 1); i <= Math.min(cols - 1, u + 1); i++) close.add(i + j * cols)
+    }
+    cut = [...close]
+    for (const k of cut) links[k] = links[k].filter((n) => clear(x(k), y(k), x(n), y(n)))
+    for (const k of cut)
+      for (const n of base[k]) if (!links[k].includes(n)) links[n] = links[n].filter((m) => m !== k)
+    cut = [...new Set(cut.flatMap((k) => [k, ...base[k]]))]
+  }
+  function flood(from) {
+    const seen = new Set([from])
+    for (const k of seen) for (const n of links[k]) seen.add(n)
+    return seen
+  }
+  // `more` turns a place on a fence into a gate. One is added wherever trees or
+  // houses would otherwise leave part of a yard with no way out.
+  function fence(yards, more) {
+    base ??= links.map((l) => [...l])
+    every ??= doors.map((v) => [...v])
+    front ??= every.flat().map((p) => nearest(p))
+    for (let tries = 0; ; tries++) {
+      barred.fill(0)
+      yards.forEach(mark)
+      relink()
+      if (!yards.length || tries > 24) {
+        open = null
+        every.forEach((v, i) => (doors[i] = [...v]))
+        return
+      }
+      open = null
+      const start = nearest(
+          nodes.find((p) => yards.every((v) => !v.gates.some((g) => distance(p, middle(g)) < 6))) || nodes[0],
+        ),
+        out = flood(start),
+        // Nobody may be left with a door they cannot get to.
+        steps = new Set(every.flat().map((p) => nearest(p)))
+      let found = null
+      for (const k of cut) {
+        if (!out.has(k) || found) continue
+        for (const n of base[k]) {
+          if (out.has(n)) continue
+          const pocket = flood(n)
+          if (pocket.size < 3 && ![...pocket].some((q) => steps.has(q))) continue
+          found = [points[k], points[n]]
+          break
+        }
+      }
+      if (found && more(...found)) continue
+      open = out
+      const lost = every.flat().find((p, i) => front[i] >= 0 && nearest(p) < 0 && more(p, points[front[i]]))
+      if (lost) continue
+      // A back door shut in between a fence and a tree is not used.
+      every.forEach((v, i) => {
+        const some = v.filter((p) => nearest(p) >= 0)
+        doors[i] = some.length ? some : v
+      })
+      return
+    }
+  }
+  // The places that can be walked to from the road, once there are fences.
+  let open = null
   function nearest(p) {
     const [a, b] = p,
       ix = Math.floor(a / 2),
@@ -101,7 +201,8 @@ export function terrain(buildings, trees = []) {
         for (let i = Math.max(ix - r, 0); i <= Math.min(ix + r, cols - 1); i++) {
           const k = i + j * cols,
             d = sq(x(k) - a, y(k) - b)
-          if (!links[k].length || d >= best || !clear(a, b, x(k), y(k), true)) continue
+          if (!links[k].length || (open && !open.has(k)) || d >= best || !clear(a, b, x(k), y(k), true))
+            continue
           winner = k
           best = d
         }
@@ -239,5 +340,19 @@ export function terrain(buildings, trees = []) {
     }
     return out
   }
-  return (cache = { key, doors, plan, clear, sight, danger, blocked, idx, points, nearest, links })
+  return (cache = {
+    key,
+    doors,
+    plan,
+    clear,
+    shut,
+    fence,
+    sight,
+    danger,
+    blocked,
+    idx,
+    points,
+    nearest,
+    links,
+  })
 }

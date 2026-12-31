@@ -64,6 +64,10 @@ Wood, stone, food, water and the rest are out on the map. Press a tree, rock, cr
 
 Give a building a job and the old house comes down. In its place goes a farm with a barn and silo, a forge with a tall chimney, a water plant with tanks and a tower, or whichever of the thirteen it is.
 
+The first building you wall becomes your **main settlement**, marked by a gold banner. Free people wait inside it, and run there when zombies come. Everything else is an outpost, and you can move home at any time.
+
+Walled buildings within 18 metres of each other share one fence with a yard inside, even across a road. Survivors go in and out by the gates. Zombies cannot open them, so they beat on the fence.
+
 Post people to a specialist building, under **Crew**, and all the work there goes faster. Somebody whose trade it is adds the most.
 
 **Settlement** has five tabs along the top: Home, Survivors, Stores, Routes and Buildings.

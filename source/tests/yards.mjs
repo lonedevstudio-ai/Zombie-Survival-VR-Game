@@ -1,0 +1,136 @@
+// Fences: every door can be reached, and no zombie ever gets in while they
+// stand. Then the main settlement, where people wait and hide.
+import assert from 'node:assert/strict'
+import {
+  m,
+  start,
+  step,
+  advance,
+  fixture,
+  read,
+  site,
+  until,
+  msg,
+  trees,
+  buildings as B,
+} from './harness.mjs'
+import { yards, within, yardAt } from '../yards.mjs'
+import { neighbours } from '../economy.mjs'
+import { terrain } from '../navigation.mjs'
+import { nodes, randomSeed } from '../layout.mjs'
+const near = neighbours(B),
+  rand = randomSeed(77),
+  T = terrain(B, trees)
+let gates = 0,
+  count = 0
+for (let k = 0; k < B.length * 2; k++) {
+  const v = fixture(),
+    id = k % B.length
+  site(v, id)
+  if (k >= B.length) for (const q of near[id]) if (rand() < 0.6) site(v, q)
+  start(v)
+  for (const y of m.s.yards) {
+    count++
+    gates += y.gates.length
+    assert(y.gates.length > 1)
+    for (const i of y.ids) assert(within(y.line, B[i].x, B[i].y))
+  }
+  B.forEach((_, i) => assert(T.plan(nodes[0], T.doors[i][0], []).length, 'door ' + i + ' with ' + id))
+}
+console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every door in reach')
+{
+  // A pair either side of a road share one yard with the road through it.
+  const pairs = near.flatMap((l, i) => l.filter((j) => j > i).map((j) => [i, j]))
+  const joined = pairs.filter(([i, j]) => {
+    const list = yards(
+      B.map((_, k) => ({ wall: +(k === i || k === j), integrity: 150 })),
+      near,
+      B,
+    )
+    return list.length === 1 && list[0].ids.length === 2
+  })
+  assert.equal(joined.length, pairs.length)
+  console.log(pairs.length, 'pairs of neighbours all join up')
+}
+{
+  // Three nights of zombies round a small fort.
+  const v = fixture()
+  for (const i of [0, ...near[0].slice(0, 2)]) site(v, i, -1, 1, { Food: 200, Water: 200 })
+  for (const q of v.s.sites) if (q.wall) q.integrity = 1e9
+  v.s.sites.forEach((q) => (q.manual = true))
+  start(v)
+  const yard = m.s.yards[0]
+  let through = 0,
+    out = 0
+  const was = new Map()
+  for (let t = 0; t < 12000; t++) {
+    step()
+    const { zombies, people } = m.frame
+    for (let k = 0; k < zombies.length; k += 4)
+      if (zombies[k + 3] >= 0) assert(!within(yard.line, zombies[k], zombies[k + 1]), 'zombie inside at ' + t)
+    for (let i = 0; i < m.s.hp.length; i++) {
+      if (!m.s.hp[i]) continue
+      const p = [people[i * 4], people[i * 4 + 1]],
+        now = within(yard.line, ...p)
+      if (was.has(i) && was.get(i) !== now) {
+        // In or out only by a gate.
+        assert(
+          yard.gates.some((g) => Math.hypot(g.x - p[0], g.y - p[1]) < g.wide / 2 + 1.2),
+          'over the fence at ' + p,
+        )
+        now ? through++ : out++
+      }
+      was.set(i, now)
+    }
+  }
+  assert(through > 0)
+  console.log('No zombie got in.', through, 'trips in and', out, 'out, all by a gate')
+}
+{
+  const v = fixture()
+  site(v, 5, -1, 1, { Food: 80, Water: 80 }).manual = true
+  site(v, 20).manual = true
+  const n = v.s.hp.length
+  for (let z = n; z < v.agents.length; z++) Object.assign(v.agents[z], { dead: true, busy: true })
+  v.s.nextSpawn = 1e9
+  start(v)
+  advance(11)
+  assert(m.s.hub >= 0, 'the first base is home')
+  msg({ command: { op: 'hub', id: 5 } })
+  assert.equal(m.s.hub, 5)
+  until(() => m.s.inside[5] === n, 1500)
+  assert.equal(yardAt(m.s.yards, B[5].x, B[5].y) >= 0, true)
+  console.log('Everybody free goes home and indoors, with no beds there')
+  msg({ command: { op: 'habit', key: 'stay' } })
+  until(() => m.s.inside[5] < n, 300)
+  msg({ command: { op: 'habit', key: 'stay' } })
+  // Armed or not, whoever is outside runs in when a zombie comes.
+  until(() => m.s.inside[5] === n, 1500)
+  const w = read()
+  w.data.splice(0, 2, B[5].x + 18, B[5].y)
+  w.agents[0].escape = w.agents[0].travel = null
+  w.agents[0].observeAt = 0
+  w.s.crew[0].kit = { hand: ['Melee', 90] }
+  Object.assign(w.agents[n], {
+    dead: false,
+    busy: false,
+    free: true,
+    safe: false,
+    from: [B[5].x + 32, B[5].y],
+  })
+  w.data.splice(n * 9, 4, B[5].x + 32, B[5].y, -1, 0)
+  start(w)
+  until(() => m.s.inside[5] === n, 400)
+  assert(m.s.hp[0] > 0)
+  // Nothing new is started while everyone is to stay in.
+  msg({ command: { op: 'habit', key: 'lock' } })
+  msg({ command: { op: 'gather', spot: 40 } })
+  advance(200)
+  assert(!m.s.jobs.some((j) => j?.op === 'gather'))
+  msg({ command: { op: 'habit', key: 'lock' } })
+  until(() => m.s.jobs.some((j) => j?.op === 'gather'), 300)
+  const again = read()
+  start(again)
+  assert.equal(m.s.hub, 5)
+  console.log('They hide when zombies come, and stay in when told to')
+}

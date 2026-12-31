@@ -1,5 +1,6 @@
 // Weapons people carry, fights in the street and at the walls, bites and what
 // follows them, and the bell.
+import { within } from '../yards.mjs'
 import assert from 'node:assert/strict'
 import { nodes } from '../layout.mjs'
 import { equip, wants, wear, armed, fires, carrying, hands, guns } from '../kit.mjs'
@@ -55,11 +56,17 @@ Date.now = () => seed
   console.log('One each from the stores, best first, reserves kept, worn out with use')
 }
 const bare = (v) => v.s.crew.forEach((c) => (c.kit = {}))
-// Just inside the ring that walls of the first kind defend, away from someone.
+// Just outside the fence round a building, away from someone.
 function wallside(id, from = [B[id].x, B[id].y + 9]) {
-  const r = Math.max(B[id].w, B[id].h) / 2 + 1.2
-  return Array.from({ length: 16 }, (_, k) => (k * Math.PI) / 8)
-    .map((a) => [B[id].x + r * Math.cos(a), B[id].y + r * Math.sin(a)])
+  const { line } = m.s.yards.find((v) => v.ids.includes(id))
+  return Array.from({ length: 32 }, (_, k) => (k * Math.PI) / 16)
+    .map((a) => {
+      let r = 0
+      const at = () => [B[id].x + r * Math.cos(a), B[id].y + r * Math.sin(a)]
+      while (within(line, ...at())) r += 0.1
+      r += 0.5
+      return at()
+    })
     .sort(
       (p, q) => Math.hypot(q[0] - from[0], q[1] - from[1]) - Math.hypot(p[0] - from[0], p[1] - from[1]),
     )[0]

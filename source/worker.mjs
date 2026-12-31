@@ -1,3 +1,4 @@
+import { yards, yardAt, beside, within, crossing, gate } from './yards.mjs'
 import { initialise, evolve, populationTick } from './chronicle.mjs'
 import { behaviour } from './behaviour.mjs'
 import { combat } from './combat.mjs'
@@ -137,7 +138,7 @@ function start(d) {
     reach,
     scuffle: (i) => fights.scuffle(i),
   })
-  fights = combat(s, B, sim, near, {
+  fights = combat(s, B, sim, {
     note,
     lost,
     town,
@@ -148,6 +149,8 @@ function start(d) {
   beckon()
   s.limit = populationLimit(s.level, sim.tick, s.clockOffset)
   s.nextSpawn ??= sim.tick
+  fenced = undefined
+  enclose()
   headcount()
   dirty = true
 }
@@ -372,10 +375,7 @@ function waves() {
     const f = 0.08 + 0.84 * sim.rand(),
       x = nodes[a][0] * (1 - f) + nodes[b][0] * f,
       y = nodes[a][1] * (1 - f) + nodes[b][1] * f
-    if (
-      B.some((q, i) => protectedSite(s.sites[i]) && Math.hypot(q.x - x, q.y - y) < Math.max(q.w, q.h) / 2 + 3)
-    )
-      continue
+    if (s.yards.some((v) => within(v.line, x, y) || beside(v.line, x, y).r < 4)) continue
     let distance = 100
     for (let i = 0; i < sim.count; i++) {
       if (sim.agents[i].dead) continue
@@ -398,6 +398,64 @@ function waves() {
 }
 // After dark zombies are drawn to the places where people are.
 let streets
+// Keep the fences, the gates and the ways round them up to date.
+let fenced
+function enclose() {
+  const key = s.sites.flatMap((q, id) => (protectedSite(q) ? [id] : [])).join()
+  if (key === fenced) return
+  fenced = key
+  const was = JSON.stringify(s.yards)
+  s.yards = yards(s.sites, near, B)
+  ai.map.fence(s.yards, (a, b) => {
+    for (const v of s.yards)
+      for (let i = 0; i < v.line.length; i++) {
+        const p = v.line[i],
+          q = v.line[(i + 1) % v.line.length],
+          t = crossing(p, q, a, b)
+        if (t < 0) continue
+        const g = gate(v.line, i, t)
+        if (v.gates.some((o) => Math.hypot(o.x - g.x, o.y - g.y) < 0.5)) continue
+        v.gates.push(g)
+        return true
+      }
+    return false
+  })
+  const over = []
+  edges.forEach(([u, v], k) => {
+    for (const { line } of s.yards)
+      line.forEach((a, i) => {
+        const t = crossing(nodes[u], nodes[v], a, line[(i + 1) % line.length])
+        if (t >= 0) over.push([k, t])
+      })
+  })
+  sim.block(over)
+  footing = null
+  // A saved game carries on exactly as it was.
+  if (JSON.stringify(s.yards) === was) return
+  for (let i = 0; i < sim.count; i++) {
+    const a = sim.agents[i],
+      k = i * 9
+    a.travel = null
+    if (i < sim.people) {
+      a.patrol = a.company = null
+      continue
+    }
+    a.trail = a.last_ = null
+    a.yard = undefined
+    const v = s.yards[yardAt(s.yards, sim.data[k], sim.data[k + 1])]
+    if (!v || a.dead) continue
+    // Nobody fences zombies in. They are driven out as it goes up.
+    const { at } = beside(v.line, sim.data[k], sim.data[k + 1]),
+      dx = at[0] - sim.data[k],
+      dy = at[1] - sim.data[k + 1],
+      n = Math.hypot(dx, dy) || 1
+    sim.data[k] = at[0] + (dx / n) * 1.6
+    sim.data[k + 1] = at[1] + (dy / n) * 1.6
+    a.free = true
+    a.from = [sim.data[k], sim.data[k + 1]]
+  }
+  dirty = true
+}
 function beckon() {
   sim.beacons = B.flatMap((b, id) => (protectedSite(s.sites[id]) ? [streets[id]] : []))
   sim.pull = daytime(sim.tick, s.clockOffset).night ? 0.55 : 0.12
@@ -405,6 +463,7 @@ function beckon() {
 function work() {
   const d = sim.data,
     t = sim.tick
+  enclose()
   town.tick()
   for (const drop of s.drops) if (drop.auto <= t) recover(drop)
   if (t % 50 === 0) beckon()

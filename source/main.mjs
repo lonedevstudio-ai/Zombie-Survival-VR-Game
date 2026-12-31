@@ -12,7 +12,7 @@ import { makeRenderer } from './flat.mjs'
 import { neutral } from './laser.mjs'
 import { setupPages } from './readout.mjs'
 import { soundscape, volumes } from './sound.mjs'
-import { daytime, neighbours, forts, names } from './economy.mjs'
+import { daytime, neighbours, names } from './economy.mjs'
 import { defaults as scenarioDefaults } from './chronicle.mjs'
 import { management } from './management.mjs'
 import { screens } from './screens.mjs'
@@ -261,6 +261,8 @@ function storeSave(d) {
 }
 function buildWalls() {
   const key = JSON.stringify([
+    s.yards,
+    s.hub,
     s.drops.map((v) => v.key),
     s.sites.map((q) =>
       q.owned
@@ -282,7 +284,7 @@ function buildWalls() {
   ])
   if (key === fortKey) return
   fortKey = key
-  walls.update(forts(s.sites, near), s)
+  walls.update(s)
 }
 // Leave the game and go back to the title.
 function close() {
@@ -291,7 +293,7 @@ function close() {
   worker.onmessage = null
   crowd.dispose()
   worker = crowd = s = heard = null
-  walls.update([], null)
+  walls.update(null)
   title()
 }
 function title() {

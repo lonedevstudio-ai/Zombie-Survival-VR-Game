@@ -1,6 +1,14 @@
 import { nodes, W, H } from './layout.mjs'
 import { daytime, names, levels, BITE_DAMAGE } from './economy.mjs'
-import { protectedSite, perimeterJob, afield, outdoors as outside, groupOf, unwell } from './rules.mjs'
+import {
+  protectedSite,
+  perimeterJob,
+  afield,
+  outdoors as outside,
+  groupOf,
+  unwell,
+  homeOf,
+} from './rules.mjs'
 import { terrain, distance } from './navigation.mjs'
 import { workPoint, indoors } from './town.mjs'
 import { armed as carries, nerve, stops } from './kit.mjs'
@@ -9,6 +17,8 @@ import { LAST_STAND } from './mindset.mjs'
 // off running feet are heard.
 const QUIET = 3.4
 export const STEPS_HEARD = 9
+// How far from the main settlement people still run for it.
+const HOME_REACH = 45
 const sq = (x, y) => x * x + y * y
 const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1]
 
@@ -17,7 +27,7 @@ const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1]
 export function behaviour(sim, s, B, trees, road) {
   const map = terrain(B, trees)
   sim.sight = map.sight
-  sim.ground = { clear: map.clear, plan: map.plan, road }
+  sim.ground = { clear: map.shut, plan: map.plan, road }
   const d = sim.data,
     sites = s.sites
   let clockAt = -1,
@@ -28,6 +38,13 @@ export function behaviour(sim, s, B, trees, road) {
       dark = daytime(sim.tick, s.clockOffset).night
     }
     return dark
+  }
+  // Free people wait indoors at the main settlement, all day and not only at night.
+  const homing = () => (s.habits.stay || s.habits.lock) && homeOf(s) >= 0
+  // Within reach of home, they get behind its doors instead of standing to fight.
+  const hides = (p) => {
+    const id = s.habits.hide ? homeOf(s) : -1
+    return id >= 0 && Math.hypot(B[id].x - p[0], B[id].y - p[1]) < HOME_REACH
   }
   const inRefuge = (i, j) =>
     j?.arrived && !outside(j) && (j === s.care[i] || j.op === 'hide' || protectedSite(sites[j.id]))
@@ -122,6 +139,8 @@ export function behaviour(sim, s, B, trees, road) {
     for (let z = sim.people; z < sim.count; z++) {
       const enemy = sim.agents[z]
       if (enemy.dead || enemy.riseUntil) continue
+      // Nobody at work behind a fence minds what is on the other side of it.
+      if (j && a.yard >= 0 && enemy.yard !== a.yard) continue
       const k = z * 9,
         x = d[k],
         y = d[k + 1],
@@ -157,7 +176,7 @@ export function behaviour(sim, s, B, trees, road) {
     if (a.travel && a.knownThreats.some((e) => e.r < 30 * 30 && !previous?.some((old) => old.id === e.id)))
       a.travel.refresh = a.travel.check = now
     const sheltering = a.escape?.id >= 0 && protectedSite(sites[a.escape.id])
-    let holds = danger && !sheltering && brave(i, foes)
+    let holds = danger && !sheltering && !hides(p) && brave(i, foes)
     // With nowhere left to run, everyone there may turn and fight, armed or not.
     a.last =
       danger &&
@@ -229,7 +248,8 @@ export function behaviour(sim, s, B, trees, road) {
         distance(p, goal) +
         map.danger(...goal, z) * (defend ? 0.45 : 3) +
         towards(p, goal, z) -
-        (defend ? 14 : 0)
+        (defend ? 14 : 0) -
+        (id === s.hub && defend ? 12 : 0)
       if (medical && defend && q.sector === 2 && !q.off) score -= 300
       if (score < best) {
         best = score
@@ -530,9 +550,12 @@ export function behaviour(sim, s, B, trees, road) {
       }
     }
     // After dark, people with nothing to do go indoors.
-    if (a.escape?.rest && (j || !night())) a.escape = a.travel = null
+    if (a.escape?.rest && (j || !(night() || homing()))) a.escape = a.travel = null
     else if (a.escape?.rest && alarm) delete a.escape.rest
-    if (!a.escape && !j && !job && !alarm && night()) {
+    if (!a.escape && !j && !job && !alarm && homing()) {
+      const id = homeOf(s)
+      a.escape = { id, goal: closestDoor(id, p, z), score: 0, until: t, rest: true }
+    } else if (!a.escape && !j && !job && !alarm && night()) {
       const friend = lead === undefined ? null : sim.agents[lead].escape
       const base = refuge(i, p),
         home = friend?.rest ? follow(friend, t) : base && protectedSite(sites[base.id]) ? base : house(p, z)
@@ -616,7 +639,9 @@ export function behaviour(sim, s, B, trees, road) {
     if (flee && remaining < 0.16) {
       a.safe = flee.indoors || (flee.id >= 0 && !!protectedSite(sites[flee.id]))
       c.intent = rest
-        ? 'Indoors for the night'
+        ? night()
+          ? 'Indoors for the night'
+          : 'At home, ready for work'
         : flee.id >= 0
           ? 'Sheltering at ' + (flee.id + 1)
           : flee.indoors
@@ -678,7 +703,7 @@ export function behaviour(sim, s, B, trees, road) {
       ? 'Waiting for a clear path'
       : flee
         ? rest
-          ? 'Going indoors'
+          ? 'Going home'
           : flee.id >= 0
             ? 'Retreating to ' + (flee.id + 1)
             : flee.room

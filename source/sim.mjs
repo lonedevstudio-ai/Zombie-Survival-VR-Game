@@ -1,6 +1,7 @@
 import { nodes, edges, exits, distance, CHURCH, SURVIVORS, N, ZOMBIES, randomSeed } from './layout.mjs'
 import { stepMotion, FIELDS as F, DT } from './motion.mjs'
-const L = nodes.length
+const L = nodes.length,
+  TOLL = 300
 export const paths = nodes.map((_, i) =>
   Float64Array.from(nodes, (_, j) => (i === j ? 0 : exits[i].includes(j) ? distance(i, j) : Infinity)),
 )
@@ -24,6 +25,9 @@ export class VillageSim {
     this.tick = 0
     this.noiseUntil = 0
     this.lure = CHURCH
+    // Roads that run into a fence. Zombies go round when they can.
+    this.paths = paths
+    this.bars = new Map()
     // Streets beside occupied bases, and how often a wandering zombie picks one.
     this.beacons = []
     // Blows, shots and bites since the last picture: kind, x, y.
@@ -82,6 +86,29 @@ export class VillageSim {
   bell(node = CHURCH) {
     this.lure = node
     this.noiseUntil = this.tick + 180
+  }
+  // `crossings` lists [road, how far along it] for every fence over a road.
+  block(crossings) {
+    this.bars = new Map()
+    for (const [k, t] of crossings) {
+      const [a, b] = edges[k]
+      for (const [key, at] of [
+        [a * L + b, t],
+        [b * L + a, 1 - t],
+      ])
+        this.bars.set(key, [...(this.bars.get(key) || []), at])
+    }
+    const far = (i, j) => distance(i, j) + (this.bars.has(i * L + j) ? TOLL : 0)
+    this.paths = nodes.map((_, i) =>
+      Float64Array.from(nodes, (_, j) => (i === j ? 0 : exits[i].includes(j) ? far(i, j) : Infinity)),
+    )
+    for (let k = 0; k < L; k++)
+      for (const row of this.paths)
+        for (let j = 0; j < L; j++) row[j] = Math.min(row[j], row[k] + this.paths[k][j])
+  }
+  // Is there a fence between here and the end of this road they are facing?
+  toll(a, b, t) {
+    return this.bars.get(a * L + b)?.some((at) => at > t) ? TOLL : 0
   }
   wander() {
     const near = this.beacons
@@ -173,8 +200,8 @@ export class VillageSim {
       // Reverse mid-street if a threat or goal moves behind us.
       if (this.tick % 4 === 0 || old !== h.mode) {
         const length = distance(h.a, h.b)
-        let viaA = paths[h.a][h.goal] + h.progress * length
-        let viaB = paths[h.b][h.goal] + (1 - h.progress) * length
+        let viaA = this.paths[h.a][h.goal] + h.progress * length + this.toll(h.b, h.a, 1 - h.progress)
+        let viaB = this.paths[h.b][h.goal] + (1 - h.progress) * length + this.toll(h.a, h.b, h.progress)
         if (near >= 0 && (h.mode === 1 || h.mode === 3)) {
           const ax = nodes[h.a],
             bx = nodes[h.b],
@@ -359,8 +386,8 @@ export class VillageSim {
         let next = prev,
           score = -Infinity
         for (const n of exits[h.a]) {
-          const cost = paths[n][h.goal],
-            span = distance(h.a, n)
+          const cost = this.paths[n][h.goal],
+            span = distance(h.a, n) + (this.bars.has(h.a * L + n) ? TOLL : 0)
           // Prefer streets that increase distance from danger. Avoid instant U-turns.
           const value =
             (h.mode === 1 ? cost - 0.45 * span : -(cost + span)) - (n === prev ? 3 : 0) + this.rand() * 0.5

@@ -51,17 +51,18 @@ function job(i, op) {
 for (const i of [5, 7]) {
   for (const op of ['scavenge', 'claim', 'wall']) job(i, op)
 }
+step()
 const fs = forts(s.sites, neighbours(B))
 assert.deepEqual(fs, [[5, 7]])
 const walls = defences(board),
   planks = () => walls.mesh.geometry.instanceCount
 assert.equal(planks(), 0)
-walls.update(fs, s)
+walls.update(s)
 assert(planks() > 100)
 const both = planks()
-walls.update(fs, { ...s, drops: [{ pos: [20, 20] }] })
+walls.update({ ...s, drops: [{ pos: [20, 20] }] })
 assert.equal(planks(), both + 4)
-walls.update([], null)
+walls.update(null)
 assert(!walls.mesh.visible)
 job(5, 'sector0')
 job(5, 'recipe0')

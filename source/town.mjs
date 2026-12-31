@@ -25,6 +25,8 @@ import {
   unwell,
   reveal,
   efficiency,
+  homeOf,
+  HABITS,
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
 import { armed, equip, wants, word } from './kit.mjs'
@@ -69,6 +71,8 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     walk(i, { id, op, label: op === 'guard' ? 'Guard duty' : 'On station', total: 0, done: 0 })
   }
   function choose(id, r, haul = false) {
+    // Everybody is to stay in, so only what can be done at home is started.
+    if (s.habits.lock && homeOf(s) >= 0 && id !== s.hub) return -1
     let best = -Infinity,
       who = -1
     for (let i = 0; i < s.crew.length; i++) {
@@ -129,6 +133,17 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       return
     }
     if (op === 'gather') return want(c.spot)
+    if (op === 'hub') {
+      if (!q?.owned || !protectedSite(q)) return note('The main settlement needs walls around it')
+      return settle(id)
+    }
+    if (op === 'habit') {
+      if (!(c.key in HABITS)) return
+      s.habits[c.key] = !s.habits[c.key]
+      if (c.key === 'lock' && s.habits.lock)
+        for (const [i, j] of s.jobs.entries()) if (j?.op === 'gather') release(i)
+      return
+    }
     if (op === 'check') {
       const care = s.care[who]
       if (!care?.hidden || !s.hp[who]) return
@@ -437,6 +452,11 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     gather()
     outfit()
   }
+  // Waiting at home by day does not count, and after dark they stay there.
+  const fleeing = (i) => {
+    const e = sim.agents[i].escape
+    return !!e && !(e.rest && !daytime(sim.tick, s.clockOffset).night)
+  }
   // When a builder has been driven off, somebody free who is standing at the gate
   // picks up where they stopped.
   function handOver() {
@@ -446,7 +466,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       let best = Math.min(16, away(i) - 8),
         who = -1
       for (const k of s.crew.keys())
-        if (k !== i && free(s.jobs[k]) && !unwell(s, k) && !sim.agents[k].escape && away(k) < best)
+        if (k !== i && free(s.jobs[k]) && !unwell(s, k) && !fleeing(k) && away(k) < best)
           if (qualified(s, j.id, k, j)) {
             best = away(k)
             who = k
@@ -480,6 +500,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
   function gather() {
     s.wanted = s.wanted.filter((k) => spots[k] && grown(s, k, sim.tick))
     for (const k in s.cut) if (grown(s, k, sim.tick)) delete s.cut[k]
+    if (s.habits.lock && homeOf(s) >= 0) return
     for (const key of s.wanted) {
       if (worker(s, key) >= 0) continue
       const p = spots[key],
@@ -492,7 +513,8 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
         near = Infinity
       for (const [k, q] of sites.entries()) {
         if (!table(k) || room(s, k) - coming(k) < n) continue
-        const r = away(B[k]) + (protectedSite(q) ? 0 : 20)
+        // Home first, if they have been asked to bring everything there.
+        const r = away(B[k]) + (protectedSite(q) ? 0 : 20) - (s.habits.haul && k === homeOf(s) ? 60 : 0)
         if (r < near) {
           near = r
           id = k
@@ -502,7 +524,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       let who = -1,
         best = Infinity
       for (const [i, c] of s.crew.entries()) {
-        if (!s.hp[i] || !free(s.jobs[i]) || s.care[i]?.route || sim.agents[i].escape) continue
+        if (!s.hp[i] || !free(s.jobs[i]) || s.care[i]?.route || fleeing(i)) continue
         // The field crew go first, then whoever is waiting about at a base.
         const r = away({ x: sim.data[i * 9], y: sim.data[i * 9 + 1] }) + (c.home < 0 ? 0 : 60)
         if (r < best) {
@@ -818,7 +840,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       adult: true,
       uid: child?.uid ?? s.uid++,
       ...(child ? { parents: child.parents } : {}),
-      known: [id],
+      known: [...new Set([id, ...(s.hub >= 0 ? [s.hub] : [])])],
       born: atTime(s, sim.tick) - 18 * 365 * 1440,
       happiness: 70,
     }
@@ -984,8 +1006,27 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
         ((j.branch || j.op.startsWith('study:')) && buff('oversight', j.id) ? 0.45 : 0))
     if (j.done >= j.total) complete(i, j, q)
   }
+  function settle(id) {
+    s.hub = id
+    for (const [i, c] of s.crew.entries()) {
+      // Everybody is told where it is.
+      if (s.hp[i] && !c.known?.includes(id)) (c.known ??= []).push(id)
+      if (sim.agents[i].escape?.rest) sim.agents[i].escape = sim.agents[i].travel = null
+    }
+    note(title(id, sites[id]) + ' is now the main settlement')
+  }
   function tick() {
     starve()
+    // The first place with walls is home, until the player chooses another.
+    if (!sites[s.hub]?.owned && sim.tick % 10 === 0) {
+      const safe = sites.flatMap((q, id) => (q.owned && protectedSite(q) ? [id] : []))
+      if (safe.length)
+        settle(
+          safe.includes(s.cache)
+            ? s.cache
+            : safe.sort((a, b) => count(sites[b].local) - count(sites[a].local))[0],
+        )
+    }
     if (sim.tick % 10 === 0) {
       utilities(true)
       meals()

@@ -1,6 +1,7 @@
 import * as T from './three.mjs'
 import { W, H, U, edges, nodes, river, randomSeed } from './layout.mjs'
 import { SPOT, growth } from './harvest.mjs'
+import { JOIN } from './economy.mjs'
 import { raise as raiseLandmark, stature } from './landmarks.mjs'
 
 export const textures = { ground: [2048, 1408], display: [512, 256], menu: [1024, 1024] }
@@ -816,12 +817,12 @@ void main(){
 // towers, wings and vehicles of every building, and any loads left in the road.
 export function defences(board) {
   const batch = new Blocks('Defences')
-  function update(groups, s) {
+  function update(s) {
     batch.start()
-    if (s) raise(groups, s)
+    if (s) raise(s)
     batch.finish()
   }
-  function raise(groups, s) {
+  function raise(s) {
     for (const {
       pos: [x, y],
     } of s.drops) {
@@ -830,7 +831,7 @@ export function defences(board) {
       batch.box(x, y, 2, 0.65, 2.5, 0.2, 0xffefac)
       batch.box(x, y, 4, 2.55, 2.55, 2, 0xffb532, Math.PI / 4, 0)
     }
-    for (const ids of groups) {
+    for (const { ids, line, gates } of s.yards || []) {
       for (const i of ids)
         for (const j of ids)
           if (i < j) {
@@ -839,77 +840,88 @@ export function defences(board) {
               dx = b.x - a.x,
               dy = b.y - a.y,
               len = Math.hypot(dx, dy)
-            if (len <= 14.5)
+            if (len <= JOIN)
               batch.box((a.x + b.x) / 2, (a.y + b.y) / 2, 0.025, len, 1.8, 0.08, 0xb79668, Math.atan2(dy, dx))
           }
-      const points = []
-      for (const id of ids) {
-        const b = board.buildings[id],
-          c = Math.cos(b.angle),
-          a = Math.sin(b.angle)
-        for (const i of [-1, 1])
-          for (const j of [-1, 1]) {
-            const x = i * (b.w / 2 + 1.45),
-              y = j * (b.h / 2 + 1.45)
-            points.push([b.x + c * x - a * y, b.y + a * x + c * y, id])
-          }
-      }
-      points.sort((a, b) => a[0] - b[0] || a[1] - b[1])
-      function chain(list) {
-        const out = []
-        for (const p of list) {
-          while (out.length > 1) {
-            const a = out.at(-2),
-              b = out.at(-1)
-            if ((b[0] - a[0]) * (p[1] - a[1]) > (b[1] - a[1]) * (p[0] - a[0])) break
-            out.pop()
-          }
-          out.push(p)
-        }
-        out.pop()
-        return out
-      }
-      const hull = chain(points).concat(chain(points.reverse()))
-      hull.forEach(([x, y, id], i) => {
-        const [u, v, o] = hull[(i + 1) % hull.length],
+      line.forEach(([x, y, id], i) => {
+        const [u, v, o] = line[(i + 1) % line.length],
           angle = Math.atan2(v - y, u - x),
           len = Math.hypot(u - x, v - y),
-          n = Math.ceil(len / 0.85)
-        const gate = ids.length > 1 || s.sites[id].mods?.Gates || s.sites[id].mods?.PoweredGates
-        for (let k = 0; k < n; k++) {
-          if (gate && len > 6 && Math.abs(k + 0.5 - n / 2) < 1.65) {
+          // The stretches between one gate and the next.
+          ways = gates
+            .filter((g) => g.side === i)
+            .map((g) => [Math.hypot(g.x - x, g.y - y), g.wide / 2])
+            .sort((a, b) => a[0] - b[0]),
+          at = (f) => [x + ((u - x) * f) / len, y + ((v - y) * f) / len],
+          tier = (f) => s.sites[f < len / 2 ? id : o].wall,
+          metal = (f) => !!s.sites[f < len / 2 ? id : o].mods?.PoweredGates
+        let from = 0
+        for (const [mid, half] of [...ways, [len, 0]]) {
+          const to = mid - half,
+            n = Math.max(1, Math.ceil((to - from) / 0.85)),
+            size = (to - from) / n
+          for (let k = 0; k < n && size > 0.05; k++) {
+            const f = from + (k + 0.5) * size,
+              t = tier(f),
+              h = 1.65 + t * 0.47
+            batch.box(...at(f), 0, size, 0.82, 0.56, 0x78695a, angle)
             batch.box(
-              x + ((u - x) * (k + 0.5)) / n,
-              y + ((v - y) * (k + 0.5)) / n,
-              0,
-              0.76,
-              0.32,
-              2.15,
-              s.sites[id].mods?.PoweredGates ? 0x67cac9 : 0x745641,
+              ...at(f),
+              0.5,
+              size * 0.93,
+              0.48,
+              h + (k % 3 === 0 ? 0.36 : 0),
+              [0, 0xa9632d, 0xb2a79a, 0x596971, 0x334356][t],
               angle,
             )
-            continue
           }
-          const f = (k + 0.5) / n,
-            t = s.sites[f < 0.5 ? id : o].wall,
-            h = 1.65 + t * 0.47
-          const cx = x + (u - x) * f,
-            cy = y + (v - y) * f
-          batch.box(cx, cy, 0, len / n, 0.82, 0.56, 0x78695a, angle)
-          batch.box(
-            cx,
-            cy,
-            0.5,
-            (len / n) * 0.93,
-            0.48,
-            h + (k % 3 === 0 ? 0.36 : 0),
-            [0, 0xa9632d, 0xb2a79a, 0x596971, 0x334356][t],
-            angle,
-          )
+          if (to > from) batch.box(...at((from + to) / 2), 1.4, to - from, 0.64, 0.24, 0x523728, angle)
+          if (half) {
+            const wood = metal(mid) ? 0x67cac9 : 0x8a6238,
+              top = 3.4 + tier(mid) * 0.5
+            for (const e of [mid - half, mid + half]) batch.box(...at(e), 0, 0.75, 0.95, top, 0x4b3726, angle)
+            batch.box(...at(mid), top - 0.5, half * 2 + 0.6, 0.5, 0.5, 0x4b3726, angle)
+            // Both leaves stand open, swung in towards the yard.
+            for (const e of [-1, 1]) {
+              const [gx, gy] = at(mid + e * half)
+              batch.box(
+                gx - Math.sin(angle) * 0.62 * half,
+                gy + Math.cos(angle) * 0.62 * half,
+                0.15,
+                0.2,
+                half * 1.15,
+                2.1,
+                wood,
+                angle + e * 0.18,
+              )
+            }
+          }
+          from = mid + half
         }
-        batch.box((x + u) / 2, (y + v) / 2, 1.4, len, 0.64, 0.24, 0x523728, angle)
         batch.box(x, y, 0, 1, 1, 2.6 + s.sites[id].wall * 0.5, 0x584533, angle)
       })
+    }
+    // Where the walls have been beaten down, only the stumps are left.
+    for (const b of board.buildings) {
+      const q = s.sites[b.id]
+      if (!q.wall || q.integrity) continue
+      const c = Math.cos(b.angle),
+        a = Math.sin(b.angle)
+      for (let k = 0; k < 18; k++) {
+        const w = (k / 18) * Math.PI * 2,
+          u = Math.cos(w) * (b.w / 2 + 1.9),
+          v = Math.sin(w) * (b.h / 2 + 1.9)
+        batch.box(
+          b.x + c * u - a * v,
+          b.y + a * u + c * v,
+          0,
+          0.6,
+          0.4,
+          0.4 + (k % 3) * 0.3,
+          0x6b4a30,
+          b.angle + w,
+        )
+      }
     }
     for (const b of board.buildings) {
       const q = s.sites[b.id]
@@ -952,9 +964,16 @@ export function defences(board) {
         1.7,
         q.wall && !q.integrity ? 0xd74824 : q.sector >= 0 ? paints[q.sector] : 0x13f5ce,
       )
+      // A tall gold banner flies over the main settlement.
+      if (s.hub === b.id) {
+        batch.box(b.x - 1.6, b.y, 0, 0.45, 0.45, b.height + 9, 0x4b3726)
+        batch.box(b.x - 0.1, b.y, b.height + 5.4, 2.8, 0.4, 3, 0xffc93d)
+        batch.box(b.x - 0.1, b.y - 0.03, b.height + 6.5, 2.8, 0.44, 0.8, 0xfff3c4)
+        batch.box(b.x - 1.6, b.y, b.height + 9, 0.8, 0.8, 0.8, 0xffe08a, Math.PI / 4)
+      }
     }
   }
-  update([], null)
+  update(null)
   return { mesh: batch.mesh, update, boxes: batch }
 }
 

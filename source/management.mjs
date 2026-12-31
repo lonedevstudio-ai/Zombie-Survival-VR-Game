@@ -20,6 +20,7 @@ import {
   names,
   describe,
   forts,
+  JOIN,
   tech,
   researchFor,
   daytime,
@@ -53,6 +54,7 @@ import {
   boost,
   present,
   efficiency,
+  homeOf,
 } from './rules.mjs'
 import { nextStep, warnings, status, profile, plural, fighters, minutesOf } from './advice.mjs'
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
@@ -357,6 +359,16 @@ export function management({ refresh, select, go, send }) {
             style: step.busy ? '' : 'primary',
             sub: step.busy ? 'Someone is on it. ' + step.why : 'Next step. ' + step.why,
           })
+        if (s.hub >= 0)
+          link('Main settlement', 'hub', {
+            icon: 'star',
+            sub:
+              here(s.hub) +
+              '. ' +
+              (s.habits.lock
+                ? 'Everyone is to stay in'
+                : plural(s.inside?.[s.hub] || 0, 'person', 'people') + ' at home'),
+          })
         tile('Research', 'research', {
           icon: 'research',
           sub: Object.keys(s.learned).length + ' of ' + Object.keys(studies).length + ' done',
@@ -380,6 +392,43 @@ export function management({ refresh, select, go, send }) {
         else foot = s.log[0]
         break
       }
+      case 'hub': {
+        const id = s.hub,
+          v = s.sites[id]
+        h = 'Main settlement'
+        icon = 'star'
+        if (!v) {
+          desc = 'Build walls round a building and it becomes home.'
+          break
+        }
+        desc =
+          here(id) +
+          '. ' +
+          (homeOf(s) < 0
+            ? 'Its walls are down, so nobody can use it until they are repaired.'
+            : 'Free people wait here, and everyone nearby runs here when zombies come.')
+        ui.chips([
+          { icon: 'people', text: plural(s.inside?.[id] || 0, 'person', 'people') + ' at home' },
+          { icon: 'food', text: String(mealsIn(v.local)) },
+          { icon: 'water', text: String(v.local.Water || 0) },
+          { icon: 'wall', text: Math.ceil(v.integrity) + ' / ' + wallHP(v), tone: v.integrity ? '' : 'bad' },
+        ])
+        ui.act('Open ' + here(id), () => select(id), {
+          icon: 'shelter',
+          sub: 'Build, make things and post crew',
+        })
+        const habit = (key, label, icon, sub) =>
+          ui.toggle(label, !!s.habits[key], () => act('habit', { key }), { icon, sub })
+        ui.head('How people behave')
+        habit('stay', 'Wait at home when free', 'star', 'Off, they scout and keep each other company outside')
+        habit('hide', 'Hide when zombies come', 'shield', 'Off, armed people near home stand and fight')
+        habit('haul', 'Bring gathered goods here', 'stores', 'Off, they go to the nearest building')
+        habit('lock', 'Keep everyone in', 'lock', 'Nobody starts work outside until you switch this off')
+        const others = owned.filter((i) => i !== id)
+        if (others.length) ui.head('Outposts')
+        for (const i of others) place(i, s.sites[i].wall ? undefined : 'No walls yet')
+        break
+      }
       case 'sites': {
         const lens = data.lens || 'work'
         h = 'Buildings'
@@ -396,7 +445,11 @@ export function management({ refresh, select, go, send }) {
             (v) => edit(data, { lens: v }),
           )
         if (lens === 'walls')
-          desc = plural(clusters.length, 'walled area') + '. Walls within 14.5 m of each other join up.'
+          desc =
+            plural(clusters.length, 'walled area') +
+            '. Walls within ' +
+            JOIN +
+            ' m of each other share one fence, even across a road.'
         if (lens === 'power')
           desc =
             s.sites.reduce((n, q) => n + (q.sector === 8 ? q.supply || 0 : 0), 0) +
@@ -406,8 +459,11 @@ export function management({ refresh, select, go, send }) {
         const others = s.sites.flatMap((v, k) =>
           !v.owned && (busy(s, k) || v.looted || v.queue.length || k === s.cache) ? [k] : [],
         )
-        if (owned.length && others.length && lens === 'work') ui.head('Yours')
-        for (const i of owned) {
+        const home = owned.includes(s.hub) ? s.hub : -1
+        if (home >= 0) ui.head('Main settlement')
+        else if (owned.length && others.length && lens === 'work') ui.head('Yours')
+        for (const i of [...owned].sort((a, b) => (b === home) - (a === home) || a - b)) {
+          if (home >= 0 && i !== home && !ui.rows.some((r) => r.label === 'Outposts')) ui.head('Outposts')
           const v = s.sites[i],
             work = busy(s, i)
           if (lens === 'walls')
@@ -621,6 +677,9 @@ export function management({ refresh, select, go, send }) {
           tile('Building work', 'build', { icon: 'wall', sub: 'Walls, upgrades, storage' })
           if (q.wall) tile('Housing', 'residence', { icon: 'bed', sub: plural(space(q), 'bed') })
         }
+        if (s.hub === id) tile('Main settlement', 'hub', { icon: 'star', sub: 'How people behave' })
+        else if (q.owned && q.wall && q.integrity)
+          ui.tile('Make this home', () => act('hub'), { icon: 'star', sub: 'The main settlement' })
         tile('Stores', 'stock', { icon: 'stores', sub: plural(count(q.local), 'item') })
         if (q.owned || q.looted || s.cache === id)
           tile('Supply routes', 'routes', { icon: 'route', sub: plural(routes.length, 'route') })

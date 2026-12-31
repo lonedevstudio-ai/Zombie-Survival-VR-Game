@@ -14,6 +14,7 @@ import {
   typeOf,
   nest,
   MEAL,
+  JOIN,
 } from './economy.mjs'
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
 import { nextCosts, benchCosts, result, MOST_BOOST } from './rules.mjs'
@@ -306,6 +307,16 @@ section(
       ],
     ),
     card(
+      'The main settlement',
+      'The first building with walls becomes home, and a gold banner flies over it. Open any other walled building and choose Make this home to move. Free people wait inside, and anyone within 45 metres runs there when zombies come. Nobody needs a bed to go indoors. Beds only limit how many can join you. Every other base is an outpost.',
+      [
+        ['Wait at home when free', 'Off, they scout and keep watch outside'],
+        ['Hide when zombies come', 'Off, armed people near home stand and fight'],
+        ['Bring gathered goods here', 'Off, they go to the nearest base'],
+        ['Keep everyone in', 'Nobody starts work anywhere else until it is off'],
+      ],
+    ),
+    card(
       'Crews',
       'Post people to a specialist building, under Crew, and everything done there goes faster. Each one counts while they are there and well, up to ' +
         percent(MOST_BOOST) +
@@ -454,7 +465,9 @@ for (const f of sectors)
 section(
   'forts',
   'Taking over and defending',
-  'Walled buildings within 14.5 metres of each other join into one fort, and the wall protects the path between them. When a wall falls to nothing, repair it with a repair kit, or 3 wood and 1 stone.',
+  'Walled buildings within ' +
+    JOIN +
+    ' metres of each other share one fence, with a yard inside. It runs across roads if it has to, with a gate wherever it does. Survivors use the gates, and zombies cannot. When a wall falls to nothing, repair it with a repair kit, or 3 wood and 1 stone.',
   [
     card('Taking a building', 'Clear it, search it for supplies, then make it yours.', [
       [

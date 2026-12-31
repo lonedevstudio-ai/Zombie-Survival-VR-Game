@@ -69,6 +69,10 @@ export const perimeterJob = (j) => j?.op === 'wall' || j?.op === 'repair' || !!j
 export const afield = (j) => j?.op === 'gather'
 export const outdoors = (j) => perimeterJob(j) || afield(j)
 export const protectedSite = (q) => q.wall && q.integrity > 0
+// The main settlement, while its walls are up. Everything else is an outpost.
+export const homeOf = (s) => (s.hub >= 0 && protectedSite(s.sites[s.hub]) ? s.hub : -1)
+// What the player can ask of the people who live there.
+export const HABITS = { stay: true, hide: true, haul: true, lock: false }
 export const seats = (q) => (q.sector === 6 ? 3 + q.rank + q.bench[0] : 2 + q.rank)
 export const beds = (s) =>
   s.initialPeople +
@@ -379,6 +383,8 @@ export function migrate(s) {
   s.groups ??= []
   s.loose ??= []
   s.wanted ??= []
+  s.hub ??= -1
+  s.habits = { ...HABITS, ...s.habits }
   s.cut ??= {}
   s.nextRoute ??= 1
   s.serial ??= 1

@@ -390,9 +390,29 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await q.tap('right', 'b-button')
     assert(await q.spot('Weapons'), 'B opens Survivors')
     await q.tap('right', 'b-button')
-    // Y does nothing for now.
+    // Y brings up everybody, two presses from an order. They light up on the map.
     await q.tap('left', 'y-button')
-    assert.equal((await q.look()).mode, 'overview')
+    assert.equal((await q.look()).mode, 'quick')
+    const lit = () =>
+      q.p.evaluate(() => {
+        let n = 0
+        lab.scene.traverse((m) => m.name === 'Picked out' && (n = m.count))
+        return n
+      })
+    await wait(300)
+    assert((await lit()) > 1, 'everybody is lit up')
+    const name = await q.p.evaluate(() => lab.s.hp.findIndex((n) => n > 0))
+    await q.press(['Mae', 'Arthur', 'Priya', 'Jude', 'Finn'][name])
+    await wait(300)
+    assert.equal(await lit(), 1)
+    await q.press('Take cover')
+    await q.until((i) => ['hide', undefined].includes(lab.s.jobs[i]?.op) || lab.s.jobs[i], name)
+    assert.equal(await q.p.evaluate((i) => lab.s.jobs[i]?.op, name), 'hide')
+    await q.press('Back to work')
+    await q.tap('left', 'y-button')
+    assert.equal((await q.look()).mode, '')
+    await q.tap('right', 'b-button')
+    await q.tap('right', 'b-button')
     await q.press('Game menu')
     await q.press('Leave VR')
     await q.until(() => !lab.renderer.xr.isPresenting)

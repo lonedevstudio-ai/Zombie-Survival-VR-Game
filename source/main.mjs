@@ -368,7 +368,7 @@ document.addEventListener('visibilitychange', () => {
 })
 
 // ---------------------------------------------------------------- finding a menu
-const settled = (m) => m === 'overview' || m === 'building'
+const settled = (m) => m === 'overview' || m === 'building' || m === 'quick'
 function arrive(next, returning = false) {
   if (setupPages.includes(mode) || setupPages.includes(next)) {
     // Live edits are a preview until explicitly saved.
@@ -615,7 +615,7 @@ function draw(returning = false) {
   let screen = null
   if (settled(mode)) screen = mgr.render({ s, id, mode, tick, near, buildings: B, health, xr: presenting() })
   else if (mode) screen = system(mode)
-  marks.follow(screen?.who ?? -1)
+  marks.follow(screen?.lit || [])
   if (screen) {
     inspectRoom(!!screen.inside)
     if (screen.inside) interior.show(id, s.sites[id])
@@ -927,6 +927,14 @@ const vr = immersive(scene, board, {
     setSpeed(speeds[(i + 1) % speeds.length][0])
   },
 })
+// Everybody, and what to tell them. The Y button, or Y on a keyboard.
+function quick() {
+  if (!s) return
+  audio.cue(mode === 'quick' ? 'back' : 'press')
+  if (mode === 'quick') return go('')
+  go('')
+  go('quick')
+}
 const hands = controllers(scene, head, renderer, root, grab, index, bell, {
   map: () => !!s && !setupPages.includes(mode),
   menu: () => !!mode,
@@ -941,6 +949,7 @@ const hands = controllers(scene, head, renderer, root, grab, index, bell, {
     go('overview')
     mgr.open('crew')
   },
+  quick,
   turnPage: vr.turnPage,
   carry: vr.carry,
   frame: vr.frame,
@@ -978,6 +987,7 @@ window.addEventListener('keydown', (e) => {
   if (key === ' ') toggle()
   else if (key === 'b') bell()
   else if (key === 'm') $('base').click()
+  else if (key === 'y') quick()
   else if (speed) setSpeed(speed[0])
   else if (key === '+' || key === '=') $('more').click()
   else if (key === '-') $('less').click()

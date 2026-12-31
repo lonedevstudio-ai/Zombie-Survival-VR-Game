@@ -465,6 +465,18 @@ function enclose() {
     a.travel = null
     if (i < sim.people) {
       a.patrol = a.company = null
+      // Anybody standing right where it goes up steps in out of its way.
+      for (const v of s.yards) {
+        const x = sim.data[k],
+          y = sim.data[k + 1],
+          { r, at, side } = beside(v.line, x, y)
+        if (r > 0.5 || v.gates.some((g) => Math.hypot(g.x - x, g.y - y) < g.wide / 2)) continue
+        const p = v.line[side],
+          q = v.line[(side + 1) % v.line.length],
+          n = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1
+        sim.data[k] = at[0] - ((q[1] - p[1]) / n) * 0.9
+        sim.data[k + 1] = at[1] + ((q[0] - p[0]) / n) * 0.9
+      }
       continue
     }
     a.trail = a.last_ = null

@@ -37,6 +37,7 @@ export const did = {
   select: [],
   cue: [],
   back: 0,
+  quick: 0,
   close: 0,
   menu: 0,
   bell: 0,
@@ -57,6 +58,7 @@ export const vr = immersive(scene, board, {
   }),
   cue: (name) => did.cue.push(name),
   back: () => did.back++,
+  quick: () => did.quick++,
   close: () => did.close++,
   select(id) {
     did.select.push(id)
@@ -99,6 +101,7 @@ export const ctrl = controllers(
     menu: () => !!g.mode,
     adjust: () => (did.adjust = (did.adjust || 0) + 1),
     back: () => did.back++,
+    quick: () => did.quick++,
     recenter() {
       did.recentre++
       vr.reset(true)

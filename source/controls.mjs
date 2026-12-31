@@ -80,7 +80,6 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     spawn = true
   }
   function button(i, j) {
-    // Y, the left hand's second button, does nothing for now.
     if (!i && !j) {
       spawn = true
       grab.clear()
@@ -88,6 +87,7 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       ui.recenter()
     } else if (j) {
       if (i) ui.back()
+      else ui.quick?.()
     } else if (i) bell()
   }
   const matrix = (i) => (hands[i].tracked ? hands[i].hand.root.matrixWorld : null)

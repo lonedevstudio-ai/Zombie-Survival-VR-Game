@@ -54,7 +54,7 @@ export const branches = {
 export const folded = { fortification: 'construction', infection: 'medicine' }
 export const studies = {}
 const paper = {
-  construction: ['Stone', 'Planks'],
+  construction: ['Stone', 'Wood'],
   manufacturing: ['Metal', 'Scrap'],
   medicine: ['Herbs', 'Cloth'],
   agriculture: ['Water', 'Wood'],

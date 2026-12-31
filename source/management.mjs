@@ -21,8 +21,6 @@ import {
   describe,
   forts,
   JOIN,
-  tech,
-  researchFor,
   daytime,
   holds,
   likely,
@@ -55,6 +53,11 @@ import {
   present,
   efficiency,
   homeOf,
+  charter,
+  holding,
+  mostBuildings,
+  LEARNED,
+  studied,
 } from './rules.mjs'
 import { nextStep, warnings, status, profile, plural, fighters, minutesOf } from './advice.mjs'
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
@@ -67,21 +70,20 @@ const priorities = [
   [3, 'Essential'],
 ]
 const priorityName = (n) => priorities[n - 1][1]
-const branchIcons = {
-  construction: 'craft',
-  fortification: 'wall',
-  medicine: 'medical',
-  infection: 'heart',
-  agriculture: 'farm',
-  equipment: 'weapon',
-  engineering: 'options',
-  electricity: 'power',
-  manufacturing: 'anvil',
-  logistics: 'stores',
-  transport: 'route',
-  communications: 'radio',
-  automation: 'research',
-  training: 'school',
+const pupil = (branch) => sectors.find((f) => f.branch === branch)
+// Everything one study brings, in words.
+function brings(r) {
+  const n = r.rank + 1,
+    f = sectors[r.sector]
+  return [
+    r.branch === 'construction' && n < 5 && wallNames[n] + ' walls',
+    r.branch === 'equipment' && n < 5 && 'Longer reach for guns',
+    r.key === 'medicine2' && 'Fewer bites turn bad',
+    r.branch === 'training' && 'Courses to rank ' + roman[n],
+    ...f.recipes.filter((a) => a.rank === n).map((a) => a.label),
+    'Rank ' + roman[n] + ' here',
+    'Work ' + percent(LEARNED) + ' faster',
+  ].filter(Boolean)
 }
 // Sixty-six goods are easier to find in a handful of familiar groups.
 const groups = [
@@ -107,29 +109,31 @@ const progress = (j) =>
             Math.max(1, Math.ceil((j.total - j.done) / 10)) +
             's left')
 const opIcon = (op) =>
-  /^(wall|repair)/.test(op)
-    ? 'wall'
-    : /^fit:/.test(op)
-      ? 'shield'
-      : /^sector/.test(op)
-        ? trades[+op.slice(6)]
-        : /^(study|research)/.test(op)
-          ? 'research'
-          : /^train/.test(op)
-            ? 'school'
-            : {
-                clear: 'zombie',
-                scavenge: 'scavenge',
-                strip: 'scavenge',
-                claim: 'claim',
-                hide: 'shelter',
-                guard: 'shield',
-                bed: 'bed',
-                nursery: 'family',
-                residence: 'shelter',
-                school: 'school',
-                crate: 'stores',
-              }[op] || 'craft'
+  op.startsWith('town:')
+    ? charter[op.slice(5)].icon
+    : /^(wall|repair)/.test(op)
+      ? 'wall'
+      : /^fit:/.test(op)
+        ? 'shield'
+        : /^sector/.test(op)
+          ? trades[+op.slice(6)]
+          : /^(study|research)/.test(op)
+            ? 'research'
+            : /^train/.test(op)
+              ? 'school'
+              : {
+                  clear: 'zombie',
+                  scavenge: 'scavenge',
+                  strip: 'scavenge',
+                  claim: 'claim',
+                  hide: 'shelter',
+                  guard: 'shield',
+                  bed: 'bed',
+                  nursery: 'family',
+                  residence: 'shelter',
+                  school: 'school',
+                  crate: 'stores',
+                }[op] || 'craft'
 
 // Along the top of every Settlement page, so any of them is one press away.
 const tabs = [
@@ -419,6 +423,13 @@ export function management({ refresh, select, go, send }) {
         })
         const habit = (key, label, icon, sub) =>
           ui.toggle(label, !!s.habits[key], () => act('habit', { key }), { icon, sub })
+        const steps = Object.values(s.charter).reduce((n, k) => n + k, 0)
+        ui.act('Settlement research', () => (select(id), open('charter')), {
+          icon: 'research',
+          sub: steps + ' of 16 done. ' + holding(s) + ' of ' + mostBuildings(s) + ' buildings held',
+          fill: steps / 16,
+          tone: 'good',
+        })
         ui.head('How people behave')
         habit('stay', 'Wait at home when free', 'star', 'Off, they scout and keep each other company outside')
         habit('hide', 'Hide when zombies come', 'shield', 'Off, armed people near home stand and fight')
@@ -429,6 +440,32 @@ export function management({ refresh, select, go, send }) {
         for (const i of others) place(i, s.sites[i].wall ? undefined : 'No walls yet')
         break
       }
+      case 'charter':
+        h = 'Settlement research'
+        icon = 'research'
+        desc =
+          'Only studied here, and good for the whole village. ' +
+          holding(s) +
+          ' of ' +
+          mostBuildings(s) +
+          ' buildings held.'
+        if (s.hub !== id) desc = 'This belongs to the main settlement.'
+        else
+          for (const [k, c] of Object.entries(charter)) {
+            const n = s.charter[k]
+            ui.stat(c.title, {
+              icon: c.icon,
+              style: 'wide',
+              tag: n + ' of 4',
+              fill: n / 4,
+              tone: 'good',
+              sub: n || k === 'expand' ? c.gives(n) : 'Nothing yet',
+            })
+            if (j?.op === 'town:' + k)
+              link(j.label, 'queue', { icon: 'clock', sub: progress(j), fill: share(j), tone: 'good' })
+            else job('town:' + k)
+          }
+        break
       case 'sites': {
         const lens = data.lens || 'work'
         h = 'Buildings'
@@ -456,6 +493,8 @@ export function management({ refresh, select, go, send }) {
             ' kW made, ' +
             s.sites.reduce((n, q) => n + (q.powered && q.sector !== 8 ? q.demand || 0 : 0), 0) +
             ' kW used.'
+        if (lens === 'work' && owned.length)
+          desc = owned.length + ' of ' + mostBuildings(s) + ' buildings held.'
         const others = s.sites.flatMap((v, k) =>
           !v.owned && (busy(s, k) || v.looted || v.queue.length || k === s.cache) ? [k] : [],
         )
@@ -660,8 +699,15 @@ export function management({ refresh, select, go, send }) {
               icon: 'options',
               sub: 'Best is rank ' + roman[Math.max(...q.bench)],
             })
-            if (q.sector === 5 || researchFor(q.sector))
-              tile('Research', 'research', { icon: 'research', sub: 'Studies here' })
+            tile(
+              'Research',
+              'branch',
+              {
+                icon: 'research',
+                sub: studied(s, f.branch) + ' of 4 done',
+              },
+              { k: f.branch },
+            )
             if (q.sector === 6) tile('Training', 'trainees', { icon: 'school', sub: 'Teach new skills' })
           }
           tile('Crew', 'staff', {
@@ -677,8 +723,10 @@ export function management({ refresh, select, go, send }) {
           tile('Building work', 'build', { icon: 'wall', sub: 'Walls, upgrades, storage' })
           if (q.wall) tile('Housing', 'residence', { icon: 'bed', sub: plural(space(q), 'bed') })
         }
-        if (s.hub === id) tile('Main settlement', 'hub', { icon: 'star', sub: 'How people behave' })
-        else if (q.owned && q.wall && q.integrity)
+        if (s.hub === id) {
+          tile('Main settlement', 'hub', { icon: 'star', sub: 'How people behave' })
+          tile('Settlement research', 'charter', { icon: 'research', sub: 'Only studied here' })
+        } else if (q.owned && q.wall && q.integrity)
           ui.tile('Make this home', () => act('hub'), { icon: 'star', sub: 'The main settlement' })
         tile('Stores', 'stock', { icon: 'stores', sub: plural(count(q.local), 'item') })
         if (q.owned || q.looted || s.cache === id)
@@ -1024,7 +1072,6 @@ export function management({ refresh, select, go, send }) {
         desc = 'Rank ' + rankName(q.bench[data.n]) + '.'
         job('bench' + data.n)
         jobs(f.recipes.flatMap((r, i) => (r.station === data.n ? ['recipe' + i] : [])))
-        if (f.id === 5) link('All studies', 'research', { icon: 'research' })
         break
       case 'craft':
         h = 'Make things'
@@ -1171,7 +1218,8 @@ export function management({ refresh, select, go, send }) {
             )
           }
         }
-        if (r.tech.length && shut) link('See the research', 'research', { icon: 'research' })
+        const study = r.tech.find((k) => !s.learned[k])
+        if (study) link('See the research', 'branch', { icon: 'research' }, { k: studies[study].branch })
         // Whatever is missing, say where more of it comes from.
         for (const k of Object.keys(r.cost))
           if (!shut && (q.local[k] || 0) < r.cost[k] && (s.stock[k] || 0) < r.cost[k])
@@ -1184,123 +1232,74 @@ export function management({ refresh, select, go, send }) {
         if (q.owned && need && !shut) link('Set up a supply route', 'routes', { icon: 'route' })
         break
       }
-      case 'research': {
+      case 'research':
         h = 'Research'
         icon = 'research'
-        const labs = owned.filter((i) => s.sites[i].sector === 5)
-        desc = labs.length
-          ? 'Studies happen in a Research Laboratory.'
-          : 'Build a Research Laboratory to begin these studies.'
-        if (f && researchFor(f.id)) job('research')
-        if (f?.id !== 5) {
-          for (const i of labs) place(i)
-          for (const branch of ['arms', 'walls']) {
-            const z = s.research[branch],
-              i = owned.find((k) => researchFor(s.sites[k].sector) === branch)
-            tile(
-              branch === 'arms' ? 'Patrol weapons' : 'Stronger walls',
-              'legacy',
-              {
-                icon: branch === 'arms' ? 'weapon' : 'wall',
-                sub: tech[branch][z]?.[0] || 'Complete',
-                fill: z / 3,
-                tone: 'good',
-              },
-              { branch, i },
-            )
-          }
+        desc =
+          'Every building studies its own subject. Later studies need notes, which a Research Laboratory makes.'
+        if (s.hub >= 0) {
+          const done = Object.values(s.charter).reduce((n, k) => n + k, 0)
+          ui.act('Main settlement', () => (select(s.hub), open('charter')), {
+            icon: 'star',
+            tag: done + ' of 16',
+            sub: 'More buildings, stronger fences, more beds',
+            fill: done / 16,
+            tone: 'good',
+          })
         }
-        for (const [k, a] of Object.entries(branches)) {
-          const done = Object.values(studies).filter((r) => r.branch === k && s.learned[r.key]).length
+        for (const a of sectors) {
+          const done = studied(s, a.branch),
+            here_ = owned.find((i) => s.sites[i].sector === a.id)
           tile(
-            a[0],
+            branches[a.branch][0],
             'branch',
             {
-              icon: branchIcons[k],
-              sub: done === 4 ? 'Complete' : done + ' of 4',
-              fill: done / 4,
-              tone: 'good',
+              icon: here_ === undefined ? 'lock' : trades[a.id],
+              tint: here_ === undefined ? undefined : css(paints[a.id]),
+              sub: done === 4 ? 'Complete' : here_ === undefined ? 'Not built' : done + ' of 4',
+              ...(here_ === undefined && !done ? {} : { fill: done / 4, tone: 'good' }),
             },
-            { k },
+            { k: a.branch },
           )
         }
         break
-      }
-      case 'legacy':
-        h = data.branch === 'arms' ? 'Patrol weapons' : 'Stronger walls'
-        icon = data.branch === 'arms' ? 'weapon' : 'wall'
-        desc =
-          'Studied at the ' +
-          (data.branch === 'arms' ? 'Weapons Workshop' : 'Construction Workshop') +
-          ', one after another.'
-        tech[data.branch].forEach(([l, c, t, info], i) => {
-          const done = s.research[data.branch] > i
-          ui.stat(l, {
-            icon: done ? 'check' : i === s.research[data.branch] ? 'research' : 'lock',
-            sub: info + (done ? '' : ' Uses ' + describe(c) + '. ' + t + ' seconds.'),
-            tone: done ? 'good' : '',
-            style: 'wide',
-          })
-        })
-        if (data.i != null) place(data.i, 'Open this workshop', { fill: undefined })
-        break
-      case 'branch':
-        h = branches[data.k][0]
-        icon = branchIcons[data.k]
-        for (const a of Object.values(studies).filter((a) => a.branch === data.k)) {
-          const unlocks = sectors.flatMap((f) =>
-            f.recipes.filter((r) => r.tech.includes(a.key)).map((r) => r.label),
-          )
-          if (data.k === 'construction') unlocks.unshift('Buildings to rank ' + roman[a.rank + 1])
-          if (data.k === 'training') unlocks.unshift('Training to rank ' + roman[a.rank + 1])
-          for (const f of sectors)
-            if (f.branch === data.k) unlocks.push(f.title + ' stations to ' + roman[a.rank + 1])
-          const done = s.learned[a.key],
-            can = a.tech.every((k) => s.learned[k])
-          link(
-            a.label,
-            'study',
-            {
-              icon: done ? 'check' : can ? 'research' : 'lock',
-              off: !done && !can,
-              tone: done ? 'good' : '',
-              sub: 'Unlocks ' + (unlocks.slice(0, 3).join(', ') || 'further studies'),
-            },
-            { key: a.key, unlocks },
-          )
-        }
-        break
-      case 'study': {
-        const r = studies[data.key]
-        h = r.label
-        icon = 'research'
-        desc = 'Unlocks ' + (data.unlocks.join(', ') || 'further studies') + '.'
-        if (s.learned[r.key]) ui.note('You have finished this study.', { icon: 'check' })
-        else {
-          const missing = r.tech.filter((k) => !s.learned[k])
-          ui.chips([
-            ...Object.entries(r.cost).map(([k, n]) => ({
-              icon: goodIcon(k),
-              text: n + ' ' + slug(k).toLowerCase(),
-            })),
-            { icon: 'people', text: 'Researcher ' + roman[r.level] },
-            { icon: 'clock', text: r.sec + 's' },
-          ])
-          if (missing.length)
-            ui.note('First study ' + missing.map((k) => studies[k].label).join(' and ') + '.', {
-              icon: 'lock',
-            })
-          if (f?.id === 5) job('study:' + r.key, { style: 'primary' })
-          else {
-            const labs = owned.filter((i) => s.sites[i].sector === 5)
-            if (labs.length) ui.head('Study it at')
-            for (const i of labs)
-              place(i, undefined, { fill: undefined }).fn = () => {
-                select(i)
-                open('study', data)
-              }
-            if (!labs.length) ui.note('Build a Research Laboratory to start.', { icon: 'research' })
+      case 'branch': {
+        const k = data.k || f?.branch || 'construction',
+          a = pupil(k),
+          done = studied(s, k),
+          mine = f?.id === a.id,
+          places = owned.filter((i) => s.sites[i].sector === a.id)
+        h = branches[k][0] + ' research'
+        icon = trades[a.id]
+        tint = css(paints[a.id])
+        desc = 'Studied at a ' + a.title + '. ' + done + ' of 4 done.'
+        if (!mine && !places.length) ui.note('Build a ' + a.title + ' to start.', { icon: 'lock' })
+        for (let n = 2; n <= 5; n++) {
+          const r = studies[k + n],
+            next = n === done + 2,
+            gives = brings(r).join(', ')
+          if (mine && next && j?.op !== 'study:' + r.key) {
+            job('study:' + r.key)
+            ui.rows.at(-1).tag ??= roman[n]
+            ui.note(gives + '.')
+            continue
           }
+          ui.stat(r.label, {
+            icon: s.learned[r.key] ? 'check' : next ? 'research' : 'lock',
+            tag: roman[n],
+            tone: s.learned[r.key] ? 'good' : '',
+            style: 'wide',
+            sub: next && j?.op === 'study:' + r.key ? progress(j) : gives,
+            ...(next && j?.op === 'study:' + r.key ? { fill: share(j), tone: 'good' } : {}),
+          })
+        }
+        if (!mine && places.length && done < 4) {
+          ui.head('Study it at')
+          for (const i of places)
+            place(i, undefined, { fill: undefined }).fn = () => {
+              select(i)
+              open('branch', { k })
+            }
         }
         break
       }

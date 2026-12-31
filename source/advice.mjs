@@ -2,9 +2,19 @@
 // The page, the headset sign and the menus all read the same answers.
 import { names, title, daytime, legacyOffset, shortage, mealsIn, sectors, MEAL, fed } from './economy.mjs'
 import { armed } from './kit.mjs'
-import { busy, spec, protectedSite, operational, population, wallHP } from './rules.mjs'
+import {
+  busy,
+  spec,
+  protectedSite,
+  operational,
+  population,
+  wallHP,
+  holding,
+  mostBuildings,
+  studied,
+} from './rules.mjs'
 import { trades, paints, css } from './glyphs.mjs'
-import { roman } from './catalog.mjs'
+import { roman, studies } from './catalog.mjs'
 import { kindOf } from './harvest.mjs'
 
 export const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many)
@@ -210,6 +220,16 @@ export function nextStep(s, near, B) {
         'Build a barricade at ' + title(bare, s.sites[bare]),
         'Then it can become ' + what + '.',
       )
+    if (holding(s) >= mostBuildings(s)) {
+      if (s.hub < 0 || !s.sites[s.hub].owned || mostBuildings(s) >= 13) return null
+      return step(
+        s.hub,
+        'town:expand',
+        'Study Expansion at the main settlement',
+        'It lets you hold more buildings.',
+        'charter',
+      )
+    }
     let best = Infinity,
       pick
     for (const q of B)
@@ -223,15 +243,23 @@ export function nextStep(s, near, B) {
         }
     if (pick !== undefined) return secure(pick, 'It can become ' + what + '. ' + why)
   }
-  const lab = owned.find((i) => s.sites[i].sector === 5)
-  if (lab !== undefined && !s.learned.construction2)
+  // Then the next study wherever there is one to do, the least advanced tree first.
+  const trees = walled
+    .filter((i) => s.sites[i].sector >= 0)
+    .map((i) => [studied(s, sectors[s.sites[i].sector].branch), i])
+    .filter(([n, i]) => n < 4 && n < s.sites[i].rank)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  if (trees.length) {
+    const [n, i] = trees[0],
+      r = studies[sectors[s.sites[i].sector].branch + (n + 2)]
     return step(
-      lab,
-      'study:construction2',
-      'Study Measured plans',
-      'It lets you upgrade buildings to rank II.',
-      'research',
+      i,
+      'study:' + r.key,
+      'Study ' + r.label + ' at ' + title(i, s.sites[i]),
+      'It makes the building better, and lets you upgrade it.',
+      'branch',
     )
+  }
   return null
 }
 // The mark, colour and one-line state of any building, claimed or not.

@@ -85,7 +85,6 @@ for (const i of [5, 7]) {
   q.manual = true
 }
 for (const c of s.crew) c.xp = { Carpenter: 100, Guard: 100, Builder: 100 }
-for (const k of ['fortification', 'equipment']) for (const r of [2, 3, 4]) s.learned[k + r] = true
 Object.assign(s.sites[6], {
   sector: 8,
   rank: 3,
@@ -98,14 +97,14 @@ Object.assign(s.sites[6], {
   local: {},
 })
 for (let i = 0; i < 3; i++) {
-  job(5, 'research')
+  job(5, 'study:construction' + (i + 2))
   job(7, 'wall')
 }
 job(7, 'sector4')
 s.sites[7].rank = 3
 s.sites[7].bench = [3, 3, 3]
-for (let i = 0; i < 3; i++) job(7, 'research')
-assert.deepEqual(s.research, { arms: 3, walls: 3 })
+for (let i = 0; i < 3; i++) job(7, 'study:equipment' + (i + 2))
+assert.equal(Object.keys(s.learned).length, 6)
 order(5, 'recipe0', { repeat: true })
 advance(40)
 run({ save: true })

@@ -1,6 +1,6 @@
 // Monotone closure of production, research and expansion. No seed of advanced goods.
 import assert from 'node:assert/strict'
-import { sectors, resources, initial, tech } from '../economy.mjs'
+import { sectors, resources, initial } from '../economy.mjs'
 import { studies, branches, professions, installations } from '../catalog.mjs'
 import { nextCosts, benchCosts, field, cap, needs, spec, room, skill } from '../rules.mjs'
 import { m, step, order, advance, start, fixture, site, until, read, buildings } from './harness.mjs'
@@ -29,7 +29,7 @@ for (let pass = 0; pass < 48; pass++) {
     }
     if (!built[i]) continue
     const next = built[i] + 1
-    if (next <= 5 && can(nextCosts[next]) && learned.has('construction' + next)) built[i]++
+    if (next <= 5 && can(nextCosts[next]) && learned.has(f.branch + next)) built[i]++
     for (const [j, b] of benches[i].entries())
       if (b < built[i] && can(benchCosts[b + 1]) && learned.has(f.branch + (b + 1))) benches[i][j]++
     for (const r of f.recipes)
@@ -38,7 +38,7 @@ for (let pass = 0; pass < 48; pass++) {
         for (const k of Object.keys(r.out)) stock.add(k)
       }
   }
-  for (const r of Object.values(studies)) if (ok(5, r)) learned.add(r.key)
+  for (const r of Object.values(studies)) if (ok(r.sector, r)) learned.add(r.key)
 }
 assert.deepEqual(
   resources.filter((k) => !stock.has(k)),
@@ -52,7 +52,6 @@ assert(built.every((i) => i === 5))
 assert(benches.flat().every((i) => i === 5))
 assert.equal(plans.size, sectors.flatMap((f) => f.recipes).length)
 for (const k of Object.keys(installations)) assert(stock.has(k))
-for (const [, cost] of Object.values(tech).flat()) assert(can(cost))
 console.log(
   'Materials and prerequisite closure',
   stock.size,

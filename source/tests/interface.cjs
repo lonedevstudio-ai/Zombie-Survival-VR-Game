@@ -114,7 +114,7 @@ async function tidy(p, name) {
     await p.goto('http://game.test/handbook.html')
     assert.equal(await p.locator('section[id^="facility-"]').count(), 13)
     assert.equal(await p.locator('#stores article').count(), 66)
-    assert.equal(await p.locator('[id^="tech-"] article').count(), 56)
+    assert.equal(await p.locator('[id^="tech-"] article').count(), 52)
     assert.equal(await p.locator('#specialist article').count(), 6)
     await p.fill('input', 'suppression')
     assert((await p.locator('article:visible').count()) > 0)

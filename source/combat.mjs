@@ -1,7 +1,7 @@
 // Bites, blows, shots, and the walls in between. Called once a tick.
 import { names, title, daytime, refill, levels } from './economy.mjs'
 import { nodes } from './layout.mjs'
-import { protectedSite, groupOf } from './rules.mjs'
+import { protectedSite, groupOf, arms } from './rules.mjs'
 import { armed, fires, blow, shot, stops, wear, word, guns, hands } from './kit.mjs'
 import { win } from './mindset.mjs'
 import { yardAt, beside } from './yards.mjs'
@@ -37,7 +37,7 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
   function strike(z, i, damage) {
     const a = sim.agents[z],
       t = sim.tick,
-      arms = s.research.arms
+      steady = arms(s)
     sim.agents[i].swing = t + 4
     a.hp = Math.max(0, a.hp - damage)
     a.wounded = true
@@ -50,7 +50,7 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
       return fell(z)
     }
     // Some shake it off sooner than others.
-    a.stun = t + 6 + Math.floor(sim.rand() * 7) + 4 * arms
+    a.stun = t + 6 + Math.floor(sim.rand() * 7) + 4 * steady
     // Let go of whoever it had hold of.
     if (a.grip >= 0) sim.agents[a.grip].held = 0
     a.grip = -1
@@ -103,7 +103,7 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
       sim.events.push('shot', d[i * 9], d[i * 9 + 1])
       strike(z, i, shot(kit))
       worn(i, 'gun')
-      if (s.research.arms === 3)
+      if (arms(s) === 3)
         for (let k = sim.people; k < sim.count; k++)
           if (k !== z && Math.hypot(d[z * 9] - d[k * 9], d[z * 9 + 1] - d[k * 9 + 1]) < 5)
             sim.agents[k].stun = t + 16
@@ -133,7 +133,7 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
     if (kit?.armour) worn(i, 'armour')
     s.hp[i] = Math.max(0, Math.round((s.hp[i] - damage) * 100) / 100)
     note(names[i] + ' was hit and lost ' + Math.ceil(damage) + ' health')
-    if (sim.rand() < (s.learned.infection2 ? 0.54 : 0.65) && !care.infected) {
+    if (sim.rand() < (s.learned.medicine2 ? 0.54 : 0.65) && !care.infected) {
       care.infected = true
       care.since = sim.tick
     }
@@ -275,6 +275,7 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
         a.hold = t + 20
         const hit =
           (((night ? 2 : 1) * a.attack) / 10) *
+          (1 - 0.12 * s.charter.fences) *
           (q.mods.Shutters ? 0.8 : 1) *
           (q.mods.Doors ? 0.85 : 1) *
           (q.mods.Gates ? 0.9 : 1) *
@@ -304,7 +305,7 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
         const kit = s.crew[i].kit
         const reach =
           h.stand && kit?.gun
-            ? range[s.research.arms] +
+            ? range[arms(s)] +
               guns[kit.gun[0]].reach +
               (kit.mods ? 2 : 0) +
               (town.buff('patrol', s.jobs[i]?.id ?? s.cache) ? 2 : 0)

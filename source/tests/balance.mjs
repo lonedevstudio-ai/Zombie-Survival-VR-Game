@@ -1,7 +1,7 @@
 // Every job should be worth doing. Costs are counted in seconds of one person's
 // work, using only what can be made at the same rank or below.
 import assert from 'node:assert/strict'
-import { sectors, resources, defences, tech, levels, populationLimit, refill } from '../economy.mjs'
+import { sectors, resources, defences, levels, populationLimit, refill } from '../economy.mjs'
 import { studies } from '../catalog.mjs'
 import { field, nextCosts, benchCosts } from '../rules.mjs'
 
@@ -69,12 +69,6 @@ const ranks = [1, 2, 3, 4, 5].map(worth),
     1.4,
     'walls',
   )
-  for (const list of Object.values(tech))
-    rising(
-      list.map(([, cost, sec], i) => price(cost, i + 2) + sec),
-      1.4,
-      'workshop studies',
-    )
   console.log('Each rank earns more and costs more than the last')
 }
 {

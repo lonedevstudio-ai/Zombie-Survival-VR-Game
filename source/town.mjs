@@ -27,6 +27,8 @@ import {
   efficiency,
   homeOf,
   HABITS,
+  LEARNED,
+  studied,
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
 import { armed, equip, wants, word } from './kit.mjs'
@@ -327,7 +329,12 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     }
     for (const { id, o, r } of orders.sort(byPriority)) {
       const q = sites[id]
-      if (busy(s, id) || needs(s, id, o.op, r) || room(s, id) + count(r.cost) < count(r.out)) continue
+      if (
+        busy(s, id) ||
+        needs(s, id, o.op, r) ||
+        (count(r.out) && room(s, id) + count(r.cost) < count(r.out))
+      )
+        continue
       const i = choose(id, { ...r, op: o.op })
       if (i >= 0) startOrder(id, o, r, i)
     }
@@ -855,6 +862,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       scuffle(i)
     }
     if (op === 'claim') q.owned = true
+    if (op.startsWith('town:')) s.charter[op.slice(5)] = Math.min(4, s.charter[op.slice(5)] + 1)
     if (op === 'wall') {
       q.wall++
       q.integrity = wallHP(q)
@@ -866,7 +874,6 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     if (['residence', 'nursery', 'school'].includes(op)) q[op] = true
     if (op === 'bed') q.beds = (q.beds || 0) + 1
     if (op === 'crate') q.extra += 40
-    if (op === 'research') s.research[j.branch]++
     if (op.startsWith('study:')) s.learned[op.slice(6)] = true
     if (op.startsWith('fit:')) {
       const k = op.slice(4)
@@ -994,6 +1001,8 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     j.done +=
       (1 + 0.5 * helpers(i, j)) *
       (1 + efficiency(s, j.id)) *
+      (1 + 0.06 * s.charter.craft) *
+      (1 + (q.sector >= 0 ? LEARNED * studied(s, sectors[q.sector].branch) : 0)) *
       (j.op === 'clear' && !armed(c.kit) ? 0.65 : 1) *
       (c.hungry ? 0.5 : 1) *
       (c.dry ? 0.8 : 1) *
@@ -1003,7 +1012,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
         (c.role === j.role ? 0.13 : 0) +
         (q.local.FineTools ? 0.12 : 0) +
         (buff('organise', j.id) || buff('command', j.id) ? 0.24 : 0) +
-        ((j.branch || j.op.startsWith('study:')) && buff('oversight', j.id) ? 0.45 : 0))
+        ((j.op.startsWith('town:') || j.op.startsWith('study:')) && buff('oversight', j.id) ? 0.45 : 0))
     if (j.done >= j.total) complete(i, j, q)
   }
   function settle(id) {

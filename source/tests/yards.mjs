@@ -16,6 +16,7 @@ import {
 } from './harness.mjs'
 import { yards, within, yardAt } from '../yards.mjs'
 import { neighbours } from '../economy.mjs'
+import { beds } from '../rules.mjs'
 import { terrain } from '../navigation.mjs'
 import { nodes, randomSeed } from '../layout.mjs'
 const near = neighbours(B),
@@ -133,4 +134,54 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
   start(again)
   assert.equal(m.s.hub, 5)
   console.log('They hide when zombies come, and stay in when told to')
+}
+{
+  // Only so many buildings, until the main settlement learns to run more.
+  const v = fixture()
+  site(v, 5, -1, 1, { Food: 80, Water: 80, Wood: 60, Stone: 60, Cloth: 9, Scrap: 9 })
+  for (const i of [7, 20, 21]) site(v, i).manual = true
+  v.s.hub = 5
+  for (const i of [30, 31]) Object.assign(v.s.sites[i], { looted: true, threat: 0 })
+  v.agents.forEach((a, z) => z >= v.s.hp.length && Object.assign(a, { dead: true, busy: true }))
+  v.s.nextSpawn = 1e9
+  start(v)
+  const claim = (id) => msg({ command: { op: 'claim', id } })
+  claim(30)
+  claim(31)
+  assert.match(m.s.log[0], /5 of 5 buildings/)
+  until(() => m.s.sites[30].owned, 2500)
+  msg({ command: { op: 'town:expand', id: 7 } })
+  assert.equal(m.s.sites[7].queue.length, 0, 'only at the main settlement')
+  for (const k of ['expand', 'fences', 'quarters', 'craft']) {
+    const had = beds(m.s)
+    msg({ command: { op: 'town:' + k, id: 5 } })
+    until(() => m.s.charter[k] === 1, 3000)
+    assert.equal(beds(m.s) - had, k === 'quarters' ? 2 : 0)
+  }
+  claim(31)
+  until(() => m.s.sites[31].owned, 2500)
+  start(read())
+  assert.equal(m.s.charter.expand, 1)
+  console.log('Five buildings to begin with, and more once it has been studied at home')
+}
+{
+  // Research from before each building had its own tree is kept.
+  const v = fixture()
+  site(v, 5, 5, 3)
+  v.s.research = { arms: 2, walls: 1 }
+  v.s.learned = { fortification2: true, fortification3: true, electricity2: true, infection2: true }
+  delete v.s.charter
+  v.s.sites[5].queue = [{ key: 9, op: 'study:construction4', priority: 2, amount: 1, target: 0 }]
+  start(v)
+  assert.deepEqual(Object.keys(m.s.learned).sort(), [
+    'construction2',
+    'construction3',
+    'electricity2',
+    'equipment2',
+    'equipment3',
+    'medicine2',
+  ])
+  assert(!m.s.research)
+  assert.deepEqual(m.s.sites[5].queue, [], 'an order that has moved elsewhere is dropped')
+  console.log('Old research moves into the new trees')
 }

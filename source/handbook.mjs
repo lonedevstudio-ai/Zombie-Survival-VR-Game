@@ -4,7 +4,6 @@ import { writeFileSync } from 'node:fs'
 import {
   resources,
   sectors,
-  tech,
   wallNames,
   defences,
   describe,
@@ -17,7 +16,7 @@ import {
   JOIN,
 } from './economy.mjs'
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
-import { nextCosts, benchCosts, result, MOST_BOOST } from './rules.mjs'
+import { nextCosts, benchCosts, result, MOST_BOOST, charter, limits, LEARNED } from './rules.mjs'
 import { kinds } from './harvest.mjs'
 import { hands, guns, armour, word, POUCH } from './kit.mjs'
 import { range, SWING, FISTS, SHOT_HEARD, WITNESS } from './combat.mjs'
@@ -67,7 +66,7 @@ section(
     ),
     card(
       'Learn new things',
-      'Add a Forge, a Research Laboratory and a Power Station. Make notes in the laboratory, then study Measured plans to raise buildings to rank II. Each kind of workstation has its own line of research. If a job needs more skill than anyone has, repeat an easier one or train at a Barracks.',
+      'Every kind of building has its own research, studied there. The first study takes everyday goods. Later ones need notes, so add a Research Laboratory, then a Power Station for the best workstations. Each study lets that building go up a rank and work faster. If a job needs more skill than anyone has, repeat an easier one or train at a Barracks.',
     ),
     card(
       'When something is missing',
@@ -158,7 +157,7 @@ section(
           [
             'Reaches',
             range.map((n) => n + v.reach).join(', ') +
-              ' m, before and after each of the three weapon studies',
+              ' m, before and after each of the first three weapon studies',
           ],
           ['Out of ammo', v.blow + ' damage, up close'],
           ['Lasts', v.uses + ' shots'],
@@ -317,6 +316,18 @@ section(
       ],
     ),
     card(
+      'Settlement research',
+      'Studied only at the main settlement, and it helps the whole village. You can hold ' +
+        limits[0] +
+        ' buildings to begin with, and Expansion raises that to ' +
+        limits.at(-1) +
+        '. If home moves, everything learned comes too.',
+      Object.values(charter).map((c) => [
+        c.title,
+        c.gives(1) + ' at first, then ' + c.gives(4).toLowerCase(),
+      ]),
+    ),
+    card(
       'Crews',
       'Post people to a specialist building, under Crew, and everything done there goes faster. Each one counts while they are there and well, up to ' +
         percent(MOST_BOOST) +
@@ -393,8 +404,9 @@ section(
         seconds([0, 0, 14, 24, 40, 65][n]) +
           ', by a Builder ' +
           roman[i] +
-          ', after studying ' +
-          studies['construction' + n].label,
+          ', after study ' +
+          (n - 1) +
+          ' of its own research',
       ],
       ['Workstation uses', bag(benchCosts[n])],
       ['Workstation takes', seconds(6 * n) + ', by someone of the right trade at rank ' + roman[i]],
@@ -402,12 +414,12 @@ section(
   }),
 )
 const about = [
-  'Cuts timber, makes walls, beds and storage, and hosts the three studies that unlock stronger walls.',
+  'Cuts timber, makes walls, beds and storage. Its research unlocks stronger walls and defences.',
   'Makes fittings and plates, then steel, reinforcement and heavy armour. Leave some metal for a Power Station.',
   'Hurt people come here to be treated. Better beds, trained staff and medicine all shorten the wait. Families need one with a doctor or nurse.',
   'Grows the food your survivors eat. Send some to homes, clinics and barracks, and turn the rest into rations.',
-  'Makes weapons and ammunition, and studies longer ranges. Free people come and collect what they need.',
-  'Makes notes, circuits and data, and is the only place for general studies. All 56 are listed further down.',
+  'Makes weapons and ammunition. Its research makes guns reach further. Free people come and collect what they need.',
+  'Makes the notes, circuits and data that every other building needs for its later studies.',
   'Adds beds and teaches trades. Post someone here before choosing their course.',
   'Holds bulk goods, sorts scrap and speeds up deliveries. Each loading bay rank lets couriers carry two more.',
   'A generator makes 4 kW for each rank and burns fuel. A turbine adds 4 kW and needs none. Batteries hold up to 200 for each rack rank. Power reaches 26 metres, and 14 more for each switchboard rank, until a regional grid removes the limit.',
@@ -486,7 +498,7 @@ section(
           ['Strength', String([150, 350, 700, 1250][i])],
           ['Uses', bag(cost)],
           ['Takes', seconds(sec) + ', by a Builder ' + roman[Math.max(i, 1)]],
-          ['Study first', i && tech.walls[i - 1][0]],
+          ['Study first', i && studies['construction' + (i + 1)].label],
         ],
         wallNames[i + 1] + ' walls',
       ),
@@ -499,7 +511,7 @@ section(
           ['Adds', hp + ' strength'],
           ['Uses', describe({ [k]: 1 })],
           ['Takes', seconds(6 * r) + ', by a Builder ' + roman[Math.max(1, r - 1)]],
-          ['Study first', r > 1 && studies['fortification' + r].label],
+          ['Study first', r > 1 && studies['construction' + r].label],
         ],
         'Defences',
       ),
@@ -512,77 +524,45 @@ section(
 )
 for (const [key, [title]] of Object.entries(branches)) {
   const items = Object.values(studies).filter((r) => r.branch === key)
+  const f = sectors.find((a) => a.branch === key)
   section(
     'tech-' + key,
-    title,
-    items.length + ' studies at a Research Laboratory, one after another.',
+    title + ' research',
+    'Four studies at a ' +
+      f.title +
+      ', one after another. Each one makes all the work there ' +
+      percent(LEARNED) +
+      ' faster.',
     items.map((r) => {
-      const unlocks = recipes.filter((a) => a.tech.includes(r.key)).map((a) => a.label)
-      for (const f of sectors)
-        if (f.branch === key) unlocks.push(f.title + ' workstations to ' + roman[r.rank + 1])
-      if (key === 'construction') unlocks.push('Buildings to rank ' + roman[r.rank + 1])
-      if (key === 'fortification')
+      const n = r.rank + 1,
+        unlocks = [f.title + ' and its workstations to rank ' + roman[n]]
+      unlocks.push(...f.recipes.filter((a) => a.rank === n).map((a) => a.label))
+      if (key === 'construction')
         unlocks.push(
+          ...(n < 5 ? [wallNames[n] + ' walls'] : []),
           ...Object.values(installations)
-            .filter(([, n]) => n === r.rank + 1)
+            .filter((a) => a[1] === n)
             .map((a) => a[0]),
         )
-      if (key === 'training') unlocks.push('Training to rank ' + roman[r.rank + 1])
-      if (key === 'infection' && r.rank === 1) unlocks.push('A lower chance of infection')
+      if (key === 'training') unlocks.push('Training to rank ' + roman[n])
+      if (key === 'equipment' && n < 5) unlocks.push('Longer reach for guns')
+      if (r.key === 'medicine2') unlocks.push('A lower chance of infection')
       return card(
         r.label,
         '',
         [
           ['Uses', bag(r.cost)],
           ['Takes', seconds(r.sec)],
-          ['At', sectors[5].stations[r.station] + ' ' + roman[r.rank]],
-          ['Needs', 'Researcher ' + roman[r.level]],
+          ['At', f.stations[0] + ' ' + roman[r.rank]],
+          ['Needs', f.role + ' ' + roman[r.level]],
           ['Study first', studyNames(r.tech)],
           ['Unlocks', list(unlocks)],
-          [
-            'Leads to',
-            list(
-              Object.values(studies)
-                .filter((a) => a.tech.includes(r.key))
-                .map((a) => a.label),
-            ),
-          ],
         ],
-        'Rank ' + roman[r.rank + 1],
+        'Rank ' + roman[n],
       )
     }),
   )
 }
-section(
-  'specialist',
-  'Workshop studies',
-  'Six studies are carried out where the work is done, each one after the last.',
-  Object.entries(tech).flatMap(([k, all]) => {
-    const f = sectors[k === 'arms' ? 4 : 0]
-    return all.map(([name, cost, time, benefit], i) =>
-      card(
-        name,
-        benefit,
-        [
-          ['At', f.title + ' ' + roman[i + 1] + ', ' + f.stations[0].toLowerCase() + ' ' + roman[i + 1]],
-          ['Uses', bag(cost)],
-          ['Takes', seconds(time)],
-          ['Needs', f.role + ' ' + roman[i + 1]],
-          [
-            'Study first',
-            list(
-              [
-                i && all[i - 1][0],
-                studies[(k === 'arms' ? 'equipment' : 'fortification') + (i + 2)].label,
-              ].filter(Boolean),
-            ),
-          ],
-        ],
-        k === 'arms' ? 'Weapons' : 'Walls',
-      ),
-    )
-  }),
-)
 section(
   'families',
   'Families',
@@ -674,7 +654,7 @@ const draw = ({ title, body, facts, tag }) =>
       : ''
   }</article>`
 const workstations = sectors.reduce((n, f) => n + f.stations.length, 0),
-  projects = Object.keys(studies).length + Object.values(tech).flat().length
+  projects = Object.keys(studies).length + 4 * Object.keys(charter).length
 const page = `<!doctype html>
 <html lang="en">
 <head>

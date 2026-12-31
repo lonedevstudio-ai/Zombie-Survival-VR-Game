@@ -79,7 +79,6 @@ function start(d) {
     salt: Date.now() % 9973,
     sites: B.map((b, id) => ({ sector: -1, wall: 0, threat: nest(id) })),
     jobs: Array(people).fill(null),
-    research: { arms: 0, walls: 0 },
     log: ['Your starter supplies are in Chapel 01.'],
   }
   if (d.save) {

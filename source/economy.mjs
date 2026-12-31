@@ -169,43 +169,6 @@ const oldSectors = [
 import { populate, facilities, slug } from './catalog.mjs'
 export const resources = populate(oldSectors, originalResources)
 export const sectors = facilities
-export const tech = {
-  arms: [
-    [
-      'Field sights',
-      { Weapons: 2, Tools: 4, Metal: 8, Ammo: 10 },
-      45,
-      'Guns reach 9 m, and hits stun for longer.',
-    ],
-    [
-      'Precision optics',
-      { Weapons: 4, Tools: 8, Metal: 16, Ammo: 24, Gunpowder: 6 },
-      100,
-      'Guns reach 12 m, and hits stun for longer still.',
-    ],
-    [
-      'Elite arsenal',
-      { Weapons: 6, Metal: 30, Tools: 16, Ammo: 50, Gunpowder: 12 },
-      180,
-      'Guns reach 16 m. One shot stops a whole group.',
-    ],
-  ],
-  walls: [
-    ['Stonework', { Stone: 20, Planks: 8, Tools: 4 }, 45, 'Unlock stone walls with a 4 m safe zone.'],
-    [
-      'Steel plating',
-      { Stone: 36, Metal: 24, Tools: 10, Charcoal: 12 },
-      100,
-      'Unlock steel walls with a 6 m safe zone.',
-    ],
-    [
-      'Citadel walls',
-      { Stone: 60, Metal: 48, Planks: 30, Tools: 18 },
-      180,
-      'Unlock bastions with a 9 m safe zone.',
-    ],
-  ],
-}
 export const defences = [
   ['Build barricade', { Wood: 8, Stone: 3 }, {}, 8],
   ['Stone wall', { Stone: 12, Planks: 3 }, {}, 15],
@@ -293,7 +256,6 @@ export const shortage = (stock, cost) =>
       .filter(([k, n]) => (stock[k] || 0) < n)
       .map(([k, n]) => [k, n - (stock[k] || 0)]),
   )
-export const researchFor = (sector) => (sector === 0 ? 'walls' : sector === 4 ? 'arms' : null)
 export const clock = (tick) =>
   [Math.floor(tick / 36000), Math.floor(tick / 600) % 60, Math.floor(tick / 10) % 60]
     .map((v) => String(v).padStart(2, '0'))

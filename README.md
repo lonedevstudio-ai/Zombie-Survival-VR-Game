@@ -66,6 +66,8 @@ Give a building a job and the old house comes down. In its place goes a farm wit
 
 The first building you wall becomes your **main settlement**, marked by a gold banner. Free people wait inside it, and run there when zombies come. Everything else is an outpost, and you can move home at any time.
 
+You can hold 5 buildings to begin with. **Settlement research**, which is only done at the main settlement, raises that as far as 13. It also toughens fences, adds beds and speeds up work. Every other kind of building has a research tree of its own, studied in that building.
+
 Walled buildings within 18 metres of each other share one fence with a yard inside, even across a road. Survivors go in and out by the gates. Zombies cannot open them, so they beat on the fence.
 
 Post people to a specialist building, under **Crew**, and all the work there goes faster. Somebody whose trade it is adds the most.

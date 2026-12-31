@@ -86,16 +86,15 @@ function run(i, op, n = 2400) {
   const v = structuredClone(base)
   const q = ranked(v, 5, 5, 1)
   v.s.learned = {}
-  q.local = { Wood: 20, Notes: 12, Metal: 6, Tools: 2, Stone: 8, Scrap: 2 }
+  q.local = { Wood: 20, Notes: 12, Metal: 6, Tools: 2, Stone: 8, Scrap: 12 }
   start(v)
-  assert.match(lock(m.s, 5, 'upgrade'), /Measured/)
+  assert.match(lock(m.s, 5, 'upgrade'), /Instrument/)
+  assert(lock(m.s, 5, 'study:construction2'), 'that belongs to another building')
   assert.match(lock(m.s, 5, 'bench0'), /Building/)
-  run(5, 'study:construction2')
+  run(5, 'study:automation2')
   run(5, 'upgrade')
   assert.equal(m.s.sites[5].rank, 2)
   assert.equal(m.s.sites[5].bench[0], 1)
-  assert.match(lock(m.s, 5, 'bench0'), /Instrument/)
-  run(5, 'study:automation2')
   run(5, 'bench0')
   assert.deepEqual(m.s.sites[5].bench, [2, 1, 1])
   console.log('Lab research unlock, building rank separate from bench, gated station')
@@ -182,7 +181,7 @@ console.log(made, 'recipe and facility actions executed')
 let researched = 0
 for (const r of Object.values(studies)) {
   const v = structuredClone(base)
-  const q = ranked(v, 5, 5, r.rank)
+  const q = ranked(v, 5, r.sector, r.rank)
   q.local = { ...r.cost }
   v.s.learned = {}
   const op = 'study:' + r.key
@@ -193,4 +192,4 @@ for (const r of Object.values(studies)) {
   assert(m.s.learned[r.key])
   researched++
 }
-console.log(researched, 'lab studies executed at minimum station rank')
+console.log(researched, 'studies, each done in its own kind of building')

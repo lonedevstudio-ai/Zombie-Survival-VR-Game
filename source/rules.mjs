@@ -1,17 +1,25 @@
 import {
   sectors,
-  tech,
   defences,
   loot,
   likely,
   describe,
   shortage,
   resources,
-  researchFor,
   wallNames,
   names,
 } from './economy.mjs'
-import { thresholds, studies, installations, ranks, roman, professions, slug, effects } from './catalog.mjs'
+import {
+  thresholds,
+  studies,
+  installations,
+  ranks,
+  roman,
+  professions,
+  slug,
+  effects,
+  folded,
+} from './catalog.mjs'
 import { fresh } from './mindset.mjs'
 export const count = (bag) => Object.values(bag).reduce((a, b) => a + b, 0)
 export function credit(bag, goods, sign = 1) {
@@ -74,9 +82,59 @@ export const homeOf = (s) => (s.hub >= 0 && protectedSite(s.sites[s.hub]) ? s.hu
 // What the player can ask of the people who live there.
 export const HABITS = { stay: true, hide: true, haul: true, lock: false }
 export const seats = (q) => (q.sector === 6 ? 3 + q.rank + q.bench[0] : 2 + q.rank)
+// Studied only at the main settlement, and good for the whole village.
+export const charter = {
+  expand: {
+    title: 'Expansion',
+    icon: 'site',
+    names: ['A second street', 'Outlying yards', 'Village council', 'A town of your own'],
+    gives: (n) => 'Up to ' + limits[n] + ' buildings',
+    extra: 'Stone',
+  },
+  fences: {
+    title: 'Fences',
+    icon: 'wall',
+    names: ['Deeper posts', 'Cross bracing', 'Iron straps', 'Double palisade'],
+    gives: (n) => 'Zombies do ' + n * 12 + '% less damage to every fence',
+    extra: 'Stone',
+  },
+  quarters: {
+    title: 'Living quarters',
+    icon: 'bed',
+    names: ['Shared rooms', 'Loft beds', 'Family rooms', 'A full house'],
+    gives: (n) => n * 2 + ' more beds',
+    extra: 'Cloth',
+  },
+  craft: {
+    title: 'Working together',
+    icon: 'craft',
+    names: ['Shared tools', 'Work rota', 'Good habits', 'Old hands'],
+    gives: (n) => 'All work ' + n * 6 + '% faster',
+    extra: 'Scrap',
+  },
+}
+// The most buildings that can be held at each stage of Expansion.
+export const limits = [5, 7, 9, 11, 13]
+export const mostBuildings = (s) => limits[s.charter?.expand || 0]
+// Those already held, and those somebody is on the way to take.
+export const holding = (s) =>
+  s.sites.filter(
+    (q, id) =>
+      q.owned ||
+      q.queue.some((o) => o.op === 'claim') ||
+      s.jobs.some((j) => j?.op === 'claim' && j.id === id),
+  ).length
+// How many of a tree's four studies are done.
+export const studied = (s, branch) => [2, 3, 4, 5].filter((n) => s.learned[branch + n]).length
+// How much faster a kind of building works for what has been studied there.
+export const LEARNED = 0.05
+// Better sights and longer reach, from the first three weapon studies.
+export const arms = (s) => Math.min(3, studied(s, 'equipment'))
+const list = (a) => a.join(' and ')
 export const beds = (s) =>
   s.initialPeople +
   3 +
+  2 * (s.charter?.quarters || 0) +
   s.sites.reduce(
     (n, q) => n + (q.sector === 6 ? 2 + q.rank + q.bench[0] : 0) + (q.beds || 0) + (q.residence ? 2 : 0),
     0,
@@ -170,12 +228,40 @@ export function spec(s, id, op) {
       info: 'They stay inside until you call them back',
     })
   if (!q.owned) return
+  if (op.startsWith('town:')) {
+    const c = charter[op.slice(5)],
+      n = s.charter?.[op.slice(5)] || 0
+    if (!c || id !== s.hub || n >= 4) return
+    return job(
+      c.names[n],
+      [
+        { Wood: 10, [c.extra]: 5 },
+        { Planks: 8, [c.extra]: 8 },
+        { Planks: 10, [c.extra]: 10, Metal: 5, Tools: 1 },
+        { Planks: 14, [c.extra]: 12, Metal: 10, Tools: 3 },
+      ][n],
+      {},
+      [20, 35, 55, 80][n],
+      'Builder',
+      1,
+      [],
+      { info: c.gives(n + 1) },
+    )
+  }
   if (op === 'wall' && defences[q.wall]) {
     const [label, cost, out, sec] = defences[q.wall]
-    return job(label, cost, out, sec, 'Builder', Math.max(q.wall, 1), [], {
-      needWall: q.wall,
-      info: 'Strength ' + [150, 350, 700, 1250][q.wall],
-    })
+    return job(
+      label,
+      cost,
+      out,
+      sec,
+      'Builder',
+      Math.max(q.wall, 1),
+      q.wall ? ['construction' + (q.wall + 1)] : [],
+      {
+        info: 'Strength ' + [150, 350, 700, 1250][q.wall],
+      },
+    )
   }
   if (/^field[0-5]$/.test(op)) {
     const [name, out] = field[+op.slice(5)]
@@ -221,7 +307,7 @@ export function spec(s, id, op) {
         6 * m[1],
         'Builder',
         Math.max(1, m[1] - 1),
-        m[1] > 1 ? ['fortification' + m[1]] : [],
+        m[1] > 1 ? ['construction' + m[1]] : [],
         { info: 'Adds ' + m[2] + ' strength' },
       )
   }
@@ -242,7 +328,7 @@ export function spec(s, id, op) {
       [0, 0, 14, 24, 40, 65][n],
       'Builder',
       n - 1,
-      ['construction' + n],
+      [f.branch + n],
       { info: f.tiers[n - 1] },
     )
   if (/^bench\d+$/.test(op)) {
@@ -261,22 +347,9 @@ export function spec(s, id, op) {
       )
   }
   if (/^recipe\d+$/.test(op)) return f.recipes[+op.slice(6)]
-  if (op.startsWith('study:') && f.id === 5 && !s.learned[op.slice(6)]) return studies[op.slice(6)]
-  if (op === 'research') {
-    const branch = researchFor(f.id),
-      idx = s.research[branch],
-      a = tech[branch]?.[idx]
-    if (a)
-      return job(
-        a[0],
-        a[1],
-        {},
-        a[2],
-        f.role,
-        idx + 1,
-        [(branch === 'walls' ? 'fortification' : 'equipment') + (idx + 2)],
-        { rank: idx + 1, station: 0, info: a[3], branch },
-      )
+  if (op.startsWith('study:')) {
+    const r = studies[op.slice(6)]
+    return r && r.sector === f.id && !s.learned[r.key] ? r : undefined
   }
   if (op.startsWith('train:') && f.id === 6) {
     const [, i, r] = op.split(':'),
@@ -304,17 +377,36 @@ export function lock(s, id, op, r = spec(s, id, op)) {
     a = r?.action
   if (!r) return 'Already done, or not possible here'
   if (q.threat && ['claim', 'scavenge', 'strip', 'hide'].includes(op)) return 'Clear the building first'
+  if (
+    op === 'claim' &&
+    !q.queue.some((o) => o.op === 'claim') &&
+    !s.jobs.some((j) => j?.op === 'claim' && j.id === id) &&
+    holding(s) >= mostBuildings(s)
+  )
+    return (
+      'You have ' +
+      holding(s) +
+      ' of ' +
+      mostBuildings(s) +
+      ' buildings. ' +
+      (mostBuildings(s) < limits.at(-1)
+        ? 'Study Expansion at the main settlement for more'
+        : 'That is the most there can be')
+    )
   if (r.rank > q.rank) return 'Building must be rank ' + roman[r.rank]
   if (r.station != null && q.bench[r.station] < r.rank)
     return 'Improve the ' + f.stations[r.station].toLowerCase() + ' to rank ' + roman[r.rank]
-  if (r.needWall > s.research.walls)
-    return 'Study ' + tech.walls[r.needWall - 1][0] + ' at a Construction Workshop'
   const missing = r.tech.filter((k) => !s.learned[k])
-  if (missing.length) return 'Study ' + missing.map((k) => studies[k].label).join(' and ') + ' first'
-  if (r.key || r.branch) {
-    const same = (o) => (r.key ? o.op === op : o.op === 'research' && o.branch === r.branch)
-    if (s.jobs.some((j) => j && same(j))) return 'Someone is already studying this'
-  }
+  if (missing.length)
+    return (
+      'Study ' +
+      list(missing.map((k) => studies[k].label)) +
+      (missing.every((k) => studies[k].sector === q.sector)
+        ? ''
+        : ' at a ' + sectors[studies[missing[0]].sector].title) +
+      ' first'
+    )
+  if (r.key && s.jobs.some((j) => j?.op === op)) return 'Someone is already studying this'
   if (a === 'rescue' && !s.signals) return 'Detect a distress signal first'
   if (a === 'recruit' || a === 'rescue') {
     const need = a === 'recruit' ? 1 : 2
@@ -352,7 +444,8 @@ export function needs(s, id, op, r = spec(s, id, op)) {
   const q = s.sites[id],
     m = describe(shortage(q.local, r.cost))
   if (m) return 'Short of ' + m
-  if (count(q.local) - count(r.cost) + count(r.out) > cap(q)) return 'No room here. Send something away first'
+  if (count(r.out) && count(q.local) - count(r.cost) + count(r.out) > cap(q))
+    return 'No room here. Send something away first'
   if (!s.crew.some((_, i) => qualified(s, id, i, r) && idle(s.jobs[i])))
     return 'Waiting for a free ' + r.role + ' ' + roman[r.level]
   return ''
@@ -370,6 +463,7 @@ export function room(s, id) {
     j = busy(s, id)
   return cap(q) - count(q.local) - incoming(s, id) - Math.max(count(j?.out || {}), count(j?.cost || {}))
 }
+const fits = (s, o) => studies[o.op.slice(6)]?.sector === s.sites[o.id]?.sector
 export function migrate(s) {
   const legacy = !s.version || s.version < 5
   s.initialPeople ??= s.hp.length
@@ -379,11 +473,36 @@ export function migrate(s) {
     xp: { [professions[i % professions.length]]: 12 },
   }))
   s.learned ??= {}
+  // Research used to be split between the laboratory and two workshops. Whatever
+  // was finished carries over, one study for each in the tree it now belongs to.
+  if (s.research) {
+    const had = {}
+    for (const k of Object.keys(s.learned)) {
+      const [, name, n] = k.match(/^(.*)(\d)$/)
+      const branch = folded[name] || name
+      had[branch] = Math.max(had[branch] || 0, +n)
+    }
+    had.command = had.logistics || 0
+    if (s.research.walls) had.construction = Math.max(had.construction || 0, s.research.walls + 1)
+    if (s.research.arms) had.equipment = Math.max(had.equipment || 0, s.research.arms + 1)
+    s.learned = {}
+    for (const [branch, n] of Object.entries(had)) for (let k = 2; k <= n; k++) s.learned[branch + k] = true
+    const gone = (o) => o?.op === 'research' || (o?.op?.startsWith('study:') && !fits(s, o))
+    for (const [id, q] of s.sites.entries()) q.queue = (q.queue || []).filter((o) => !gone({ ...o, id }))
+    s.jobs.forEach((j, i) => {
+      if (!gone(j)) return
+      credit(s.sites[j.id].local, j.cost || {})
+      s.jobs[i] = null
+      if (s.crew?.[i]) s.crew[i].intent = ''
+    })
+    delete s.research
+  }
   s.routes ??= []
   s.groups ??= []
   s.loose ??= []
   s.wanted ??= []
   s.hub ??= -1
+  s.charter = { expand: 0, fences: 0, quarters: 0, craft: 0, ...s.charter }
   s.habits = { ...HABITS, ...s.habits }
   s.cut ??= {}
   s.nextRoute ??= 1

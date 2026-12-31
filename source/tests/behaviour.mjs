@@ -70,7 +70,7 @@ for (const upgrade of [false, true]) {
   if (!upgrade) q.wall = q.integrity = 0
   // Home is here, so nobody has been told about the other one.
   v.s.hub = 5
-  v.s.research.walls = 3
+  for (const n of [2, 3, 4]) v.s.learned['construction' + n] = true
   v.s.crew[0].xp.Builder = 100
   q.manual = true
   const base = upgrade ? 7 : 41

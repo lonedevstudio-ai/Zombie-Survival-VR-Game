@@ -15,130 +15,82 @@ export const professions = [
   'Mechanic',
 ]
 export const thresholds = [0, 12, 32, 60, 100]
+// One tree for each kind of building, studied in that building and nowhere else.
+// The first name is the tree's own.
 export const branches = {
-  construction: [
-    'Construction',
-    'Measured plans',
-    'Load-bearing frames',
-    'Industrial halls',
-    'Modular arcologies',
-  ],
-  fortification: [
-    'Fortification',
-    'Secure entrances',
-    'Sentry platforms',
-    'Active perimeter',
-    'Layered strongholds',
-  ],
-  medicine: ['Medicine', 'Sterile practice', 'Clinical surgery', 'Critical care', 'Regenerative care'],
-  infection: [
-    'Infection treatment',
-    'Exposure screening',
-    'Isolation wards',
-    'Infection therapy',
-    'Experimental suppression',
-  ],
+  construction: ['Construction', 'Stonework', 'Sentry platforms', 'Powered defences', 'Fortress works'],
+  manufacturing: ['Metalworking', 'Sheet rolling', 'Steel production', 'Reinforcement', 'Advanced alloys'],
+  medicine: ['Medicine', 'Sterile practice', 'Clinical surgery', 'Infection therapy', 'Regenerative care'],
   agriculture: ['Agriculture', 'Irrigation', 'Protected crops', 'Climate control', 'Vertical farms'],
-  equipment: [
-    'Weapons and equipment',
-    'Reliable gear',
-    'Field armoury',
-    'Specialist loadouts',
-    'Elite outfitting',
-  ],
-  engineering: [
-    'Engineering',
-    'Service tools',
-    'Pressure systems',
-    'Heavy machinery',
-    'Composite engineering',
-  ],
-  electricity: ['Electricity', 'Grid basics', 'Electrical systems', 'Battery banks', 'Interconnected grids'],
-  manufacturing: ['Manufacturing', 'Sheet rolling', 'Steel production', 'Reinforcement', 'Advanced alloys'],
-  logistics: [
-    'Logistics',
-    'Stock rotation',
-    'Freight handling',
-    'Dispatch planning',
-    'Regional distribution',
-  ],
-  transport: ['Transportation', 'Load carts', 'Motor transport', 'Convoys', 'Heavy haulage'],
-  communications: [
-    'Communications',
-    'Distress beacons',
-    'Long-range radio',
-    'Recon network',
-    'Regional relay',
-  ],
+  equipment: ['Weapons', 'Field sights', 'Precision optics', 'Elite arsenal', 'Elite outfitting'],
   automation: [
-    'Automation',
+    'Science',
     'Instrument design',
-    'Process controls',
-    'Automated lines',
-    'Autonomous industry',
+    'Systems theory',
+    'Automated analysis',
+    'Experimental science',
   ],
   training: [
-    'Survivor training',
+    'Training',
     'Apprenticeships',
     'Professional drills',
     'Specialist instruction',
     'Master classes',
   ],
+  logistics: [
+    'Storage',
+    'Stock rotation',
+    'Freight handling',
+    'Industrial shelving',
+    'Regional distribution',
+  ],
+  electricity: ['Power', 'Grid basics', 'Wind power', 'Battery banks', 'Interconnected grids'],
+  engineering: ['Water', 'Filtration', 'Deep pumps', 'Recycling', 'Closed-loop supply'],
+  transport: ['Transport', 'Load carts', 'Motor transport', 'Convoys', 'Heavy haulage'],
+  communications: ['Radio', 'Distress beacons', 'Rescue parties', 'Aerial scouting', 'Regional relay'],
+  command: ['Command', 'Dispatch planning', 'Sentry rota', 'Research oversight', 'Regional command'],
 }
-const depends = {
-  construction: 'engineering',
-  fortification: 'construction',
-  medicine: 'manufacturing',
-  infection: 'medicine',
-  agriculture: 'engineering',
-  equipment: 'manufacturing',
-  engineering: 'manufacturing',
-  electricity: 'engineering',
-  manufacturing: 'construction',
-  logistics: 'training',
-  transport: 'engineering',
-  communications: 'electricity',
-  automation: 'electricity',
-  training: 'communications',
-}
+// Older games kept two subjects that now belong to another tree.
+export const folded = { fortification: 'construction', infection: 'medicine' }
 export const studies = {}
-for (const [branch, labels] of Object.entries(branches)) {
+const paper = {
+  construction: ['Stone', 'Planks'],
+  manufacturing: ['Metal', 'Scrap'],
+  medicine: ['Herbs', 'Cloth'],
+  agriculture: ['Water', 'Wood'],
+  equipment: ['Metal', 'Wood'],
+  automation: ['Scrap', 'Notes'],
+  training: ['Food', 'Water'],
+  logistics: ['Cloth', 'Wood'],
+  electricity: ['Metal', 'Scrap'],
+  engineering: ['Stone', 'Scrap'],
+  transport: ['Scrap', 'Metal'],
+  communications: ['Scrap', 'Cloth'],
+  command: ['Wood', 'Food'],
+}
+// The first study in a tree takes only everyday goods. After that they need
+// notes, and later circuits and data, which a Research Laboratory makes.
+export function plan(f) {
+  const branch = f.branch,
+    [main, other] = paper[branch]
   for (let level = 2; level <= 5; level++) {
-    const key = branch + level
-    const prereqs = level === 2 ? [] : [branch + (level - 1), depends[branch] + (level - 1)]
-    if (level >= 4 && branch !== 'electricity' && !prereqs.includes('electricity3'))
-      prereqs.push('electricity3')
-    const extra = {
-      medicine: 'Herbs',
-      infection: 'Medicine',
-      agriculture: 'Water',
-      equipment: 'Metal',
-      engineering: 'Tools',
-      electricity: 'Metal',
-      manufacturing: 'Scrap',
-      logistics: 'Cloth',
-      transport: 'Tools',
-      communications: 'Scrap',
-      automation: 'Metal',
-      training: 'Food',
-      construction: 'Wood',
-      fortification: 'Stone',
-    }[branch]
     const rank = level - 1
-    studies[key] = {
-      key,
-      label: labels[rank],
+    studies[branch + level] = {
+      key: branch + level,
+      label: branches[branch][rank],
       branch,
+      sector: f.id,
       rank,
-      station: level === 2 ? 0 : level === 3 ? 1 : 2,
-      level: rank,
-      role: 'Researcher',
-      tech: prereqs,
+      station: 0,
+      level: Math.max(1, rank - 1),
+      role: f.role,
+      tech: level > 2 ? [branch + (level - 1)] : [],
       cost: {
-        Notes: [0, 5, 9, 14, 20][rank],
-        [extra]: 2 * rank,
-        ...(level >= 4 ? { Circuits: 2 * (level - 3) } : {}),
-        ...(level === 5 ? { Data: 4 } : {}),
+        [main]: [0, 6, 8, 12, 18][rank],
+        [other]: [0, 3, 4, 6, 9][rank],
+        ...(rank > 1 ? { Notes: (other === 'Notes' ? 4 : 0) + [0, 0, 8, 14, 20][rank] } : {}),
+        ...(rank > 2 ? { Circuits: 2 * (rank - 2) } : {}),
+        ...(rank > 3 ? { Data: 4 } : {}),
       },
       sec: [0, 20, 40, 70, 110][rank],
       out: {},
@@ -241,7 +193,7 @@ const data = [
   [
     'Command Centre',
     'Builder',
-    'logistics',
+    'command',
     'Planning table|Dispatch desk|Security console',
     'Site office|District office|Control room|Operations centre|Town command',
     { Wood: 6, Stone: 2, Tools: 1 },
@@ -257,6 +209,7 @@ export const facilities = data.map(([title, role, branch, stations, tiers, cost]
   cost,
   recipes: [],
 }))
+facilities.forEach(plan)
 export const slug = (id) => id.replace(/([a-z])([A-Z])/g, '$1 $2')
 const bag = (text) =>
   Object.fromEntries(
@@ -268,10 +221,9 @@ const bag = (text) =>
       : [],
   )
 const techFor = (branch, rank) => (rank > 1 ? [branch + rank] : [])
-function make(id, rank, station, label, cost, out, branch, secs, role, action) {
+function make(id, rank, station, label, cost, out, _, secs, role, action) {
   const f = facilities[id]
-  const tech = techFor(branch || f.branch, rank)
-  if (rank >= 4 && !tech.includes('electricity3')) tech.push('electricity3')
+  const tech = techFor(f.branch, rank)
   f.recipes.push({
     label,
     cost: bag(cost),
@@ -320,39 +272,39 @@ export function populate(original, base) {
     [1, 0, 'Carve bed frames', '2Wood Cloth', 'Beds'],
     [1, 1, 'Pack storage crates', '2Wood', '2Crates'],
     [1, 2, 'Timber barricade panels', '2Wood', '2Panels'],
-    [2, 0, 'Reinforced doors', '2Planks Fittings', 'Doors', 'fortification'],
-    [2, 2, 'Wooden gates', '2Planks Nails', 'Gates', 'fortification'],
-    [2, 1, 'Fit window shutters', 'Planks Nails', '2Shutters', 'fortification'],
-    [3, 2, 'Metal barricades', 'Plates Fittings', '2Barriers', 'fortification'],
-    [3, 0, 'Observation towers', '3Planks Plates Tools', 'Towers', 'fortification'],
-    [3, 1, 'Guard positions', 'Planks Plates', 'Posts', 'fortification'],
-    [4, 1, 'Reinforced wall modules', '2Steel 2Stone', '2WallKits', 'fortification'],
-    [4, 2, 'Powered gates', 'Reinforcement Circuits', 'PoweredGates', 'fortification'],
-    [4, 0, 'Floodlight masts', 'Circuits Plates', 'Lights', 'electricity'],
-    [5, 2, 'Fortress defences', 'Alloy 2Reinforcement Circuits', 'FortressKits', 'fortification'],
+    [2, 0, 'Reinforced doors', '2Planks Fittings', 'Doors'],
+    [2, 2, 'Wooden gates', '2Planks Nails', 'Gates'],
+    [2, 1, 'Fit window shutters', 'Planks Nails', '2Shutters'],
+    [3, 2, 'Metal barricades', 'Plates Fittings', '2Barriers'],
+    [3, 0, 'Observation towers', '3Planks Plates Tools', 'Towers'],
+    [3, 1, 'Guard positions', 'Planks Plates', 'Posts'],
+    [4, 1, 'Reinforced wall modules', '2Steel 2Stone', '2WallKits'],
+    [4, 2, 'Powered gates', 'Reinforcement Circuits', 'PoweredGates'],
+    [4, 0, 'Floodlight masts', 'Circuits Plates', 'Lights'],
+    [5, 2, 'Fortress defences', 'Alloy 2Reinforcement Circuits', 'FortressKits'],
     [1, 0, 'Rough weapons', '2Wood', 'Melee'],
   ])
   line(1, [
     [1, 1, 'Forge nails', 'Metal', '4Nails'],
     [1, 2, 'Make fittings', 'Metal Scrap', '3Fittings'],
     [2, 2, 'Roll metal plates', '2Metal', '4Plates'],
-    [2, 1, 'Improved tools', 'Tools Plates', '2FineTools', 'engineering'],
-    [2, 3, 'Repair kits', 'Fittings Cloth', '4RepairKits', 'engineering'],
+    [2, 1, 'Improved tools', 'Tools Plates', '2FineTools'],
+    [2, 3, 'Repair kits', 'Fittings Cloth', '4RepairKits'],
     [3, 0, 'Cast steel components', '3Metal Charcoal', '5Steel'],
-    [3, 1, 'Protective armour', 'Steel 2Cloth', 'Armour', 'equipment'],
+    [3, 1, 'Protective armour', 'Steel 2Cloth', 'Armour'],
     [4, 2, 'Reinforced structural components', '2Steel Plates', '4Reinforcement'],
     [5, 0, 'Advanced alloys', '2Steel Circuits', '4Alloy'],
-    [5, 1, 'High-grade armour', 'Alloy Armour', 'HeavyArmour', 'equipment'],
+    [5, 1, 'High-grade armour', 'Alloy Armour', 'HeavyArmour'],
   ])
   line(2, [
     [1, 1, 'Bandages', 'Cloth', '3Bandages', null, 6, 'Nurse'],
     [1, 0, 'Splints', 'Wood Cloth', '3Splints', null, 7, 'Nurse'],
     [2, 1, 'Medical kits', 'Medicine Bandages', '3Medkits'],
-    [2, 2, 'Disinfectant', 'Herbs Water', '5Disinfectant', 'infection', 12, 'Nurse'],
-    [3, 3, 'Antibiotics', '2Medicine Water', '5Antibiotics', 'infection'],
+    [2, 2, 'Disinfectant', 'Herbs Water', '5Disinfectant', null, 12, 'Nurse'],
+    [3, 3, 'Antibiotics', '2Medicine Water', '5Antibiotics'],
     [3, 1, 'Surgical kits', 'Medkits Tools', '3SurgicalKits'],
-    [4, 3, 'Advanced infection treatments', 'Antibiotics Disinfectant Data', '6Treatments', 'infection'],
-    [5, 1, 'Experimental suppressants', 'Treatments 2Data', '6Suppressants', 'infection'],
+    [4, 3, 'Advanced infection treatments', 'Antibiotics Disinfectant Data', '6Treatments'],
+    [5, 1, 'Experimental suppressants', 'Treatments 2Data', '6Suppressants'],
   ])
   line(3, [
     [1, 0, 'Prepare planting beds', 'Wood', '2PlantBeds'],
@@ -361,7 +313,7 @@ export function populate(original, base) {
     [2, 0, 'Irrigated crops', 'Water PlantBeds', '20Food'],
     [3, 0, 'Greenhouse crops', '2Water Fittings', '42Food'],
     [3, 2, 'Preserved food', '10Food Water', '14Rations'],
-    [4, 0, 'Automated irrigation', '2Water Filters', '80Food', 'automation'],
+    [4, 0, 'Automated irrigation', '2Water Filters', '80Food'],
     [4, 2, 'Cold storage', '20Food Water', '32Rations'],
     [5, 1, 'Vertical farm harvest', '3Water Filters', '140Food'],
   ])
@@ -379,12 +331,12 @@ export function populate(original, base) {
     [1, 0, 'Record blueprints', 'Wood', '4Notes'],
     [1, 1, 'Survey materials', '', '3Notes'],
     [1, 2, 'Recover electronics', '2Scrap', '2Circuits'],
-    [2, 0, 'Manufacturing diagrams', 'Scrap', '10Notes', 'manufacturing'],
-    [2, 1, 'Prototype circuits', 'Metal Scrap', '5Circuits', 'electricity'],
-    [3, 1, 'Systems analysis', '2Notes Circuits', '5Data', 'electricity'],
-    [3, 2, 'Specialist study', 'Notes Herbs', '5Data', 'medicine'],
+    [2, 0, 'Manufacturing diagrams', 'Scrap', '10Notes'],
+    [2, 1, 'Prototype circuits', 'Metal Scrap', '5Circuits'],
+    [3, 1, 'Systems analysis', '2Notes Circuits', '5Data'],
+    [3, 2, 'Specialist study', 'Notes Herbs', '5Data'],
     [4, 2, 'Automated analysis', '3Notes', '12Data'],
-    [4, 0, 'Engineering archive', 'Data', '40Notes', 'engineering'],
+    [4, 0, 'Engineering archive', 'Data', '40Notes'],
     [5, 2, 'Experimental technology', '2Data Alloy', '4Cores'],
   ])
   line(6, [
@@ -418,7 +370,7 @@ export function populate(original, base) {
     [1, 2, 'Collect drinking water', '', '5Water'],
     [2, 1, 'Filtered water', '12Rainwater Filters', '26Water'],
     [3, 0, 'Bore pump', 'Parts', '60Rainwater'],
-    [4, 1, 'Recycling system', '12Rainwater Filters', '85Water', 'automation'],
+    [4, 1, 'Recycling system', '12Rainwater Filters', '85Water'],
     [5, 2, 'Closed-loop supply', '12Rainwater', '150Water'],
   ])
   line(10, [
@@ -435,7 +387,7 @@ export function populate(original, base) {
     [1, 0, 'Recruit by radio', '6Food 4Water Cloth', '', null, 40, null, 'recruit'],
     [1, 1, 'Scout the district', 'Food', '', null, 12, null, 'scout'],
     [2, 1, 'Detect distress signal', 'Food 2Circuits', '', null, 24, null, 'signal'],
-    [2, 2, 'Build alarms', 'Fittings Circuits', 'Alarms', 'fortification'],
+    [2, 2, 'Build alarms', 'Fittings Circuits', 'Alarms'],
     [3, 0, 'Rescue party', '4Rations Medkits', '', null, 36, null, 'rescue'],
     [4, 2, 'Aerial reconnaissance', 'Data Fuel', '', null, 25, null, 'recon'],
     [5, 1, 'Connect settlements', 'Cores Relays', '', null, 45, null, 'relay'],
@@ -443,9 +395,9 @@ export function populate(original, base) {
   line(12, [
     [1, 0, 'Organise local crews', 'Food', '', null, 12, null, 'organise'],
     [2, 1, 'Coordinate distribution', 'Notes', '', null, 15, null, 'expedite'],
-    [3, 2, 'Coordinate sentries', 'Relays', '', 'fortification', 24, null, 'watch'],
-    [4, 0, 'Research oversight', 'Data', '', 'automation', 35, null, 'oversight'],
-    [5, 2, 'Regional command', 'Cores Data', '', 'communications', 45, null, 'command'],
+    [3, 2, 'Coordinate sentries', 'Relays', '', null, 24, null, 'watch'],
+    [4, 0, 'Research oversight', 'Data', '', null, 35, null, 'oversight'],
+    [5, 2, 'Regional command', 'Cores Data', '', null, 45, null, 'command'],
   ])
   const all = new Set([...base, 'Water', 'Fuel', 'Rainwater'])
   for (const f of facilities)

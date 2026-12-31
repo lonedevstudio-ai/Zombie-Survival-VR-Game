@@ -32,7 +32,7 @@ import {
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
 import { armed, equip, wants, word } from './kit.mjs'
-import { kinds, grown, worker } from './harvest.mjs'
+import { kinds, grown, worker, kindOf } from './harvest.mjs'
 const plain = (good) => slug(good).toLowerCase()
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const has = (q, k, n = 1) => (q.local[k] || 0) >= n
@@ -299,7 +299,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
         ask('Water', 6, 3)
       }
       // One trip that brings a proper stock, not a string of small ones.
-      if (q.staffed || busy(s, id) || id === s.cache)
+      if (q.staffed || busy(s, id) || id === s.cache || id === s.hub)
         for (const goods of [['Food', 'Rations'], ['Water']])
           if (!goods.some((g) => has(q, g, 3)) && !served(id, goods)) ask(goods[0], 10, 2)
       if (q.sector === 8 && !q.turbine && !q.off) ask('Fuel', 3, 3)
@@ -311,6 +311,66 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
   }
   function met(q, o, r) {
     return o.target > 0 && (q.local[Object.keys(r.out)[0]] || 0) >= o.target
+  }
+  // Nobody has any, so somebody makes some, or goes out and gathers it. What that
+  // needs is looked for in the same way a moment later.
+  function provide(to, good, n) {
+    if (!s.habits.provide || (s.habits.lock && homeOf(s) >= 0)) return
+    if (s.jobs.some((j) => j?.out?.[good] || (j?.op === 'gather' && j.good === good))) return
+    const kind = Object.keys(kinds).find((k) => kinds[k].good === good),
+      marked = s.wanted.filter((k) => spots[k]?.kind === kind).length
+    if (marked) return
+    let orders = 0,
+      best = Infinity,
+      pick = null
+    for (const [id, q] of sites.entries()) {
+      if (q.queue.some((o) => spec(s, id, o.op)?.out[good])) return
+      orders += q.queue.filter((o) => o.helper).length
+      if (!q.owned || q.manual || q.sector < 0) continue
+      sectors[q.sector].recipes.forEach((r, k) => {
+        if (!r.out[good] || lock(s, id, 'recipe' + k, r)) return
+        if (!s.crew.some((_, i) => qualified(s, id, i, r))) return
+        // Best is what can be made from the shelves, then from the land.
+        const score = Object.entries(r.cost).reduce(
+          (a, [c, m]) => a + ((s.stock[c] || 0) >= m ? 0 : kindOf(c) ? 1 : 10),
+          q.queue.length * 0.5 + dist(B[id], B[to]) * 0.01 - r.out[good] * 0.01,
+        )
+        if (score < best) {
+          best = score
+          pick = { id, k, r }
+        }
+      })
+    }
+    if (pick && orders < 3 && best < (kind ? 1 : 25)) {
+      const q = sites[pick.id]
+      if (q.queue.length < 16) {
+        q.queue.push({
+          key: s.serial++,
+          op: 'recipe' + pick.k,
+          repeat: false,
+          target: 0,
+          priority: 3,
+          amount: Math.max(1, Math.min(4, Math.ceil(n / pick.r.out[good]))),
+          helper: true,
+        })
+        q.queue.sort(byPriority)
+        return note(
+          title(to, sites[to]) + ' needs ' + plain(good) + ', so ' + title(pick.id, q) + ' will make some',
+        )
+      }
+    }
+    if (!kind || s.wanted.length > 5) return
+    let near = 70,
+      spot = null
+    for (const p of spots) {
+      if (p.kind !== kind || !grown(s, p.key, sim.tick)) continue
+      const r = Math.hypot(p.x - B[to].x, p.y - B[to].y)
+      if (r < near && reach(p)) {
+        near = r
+        spot = p
+      }
+    }
+    if (spot) s.wanted.push(spot.key)
   }
   function schedule() {
     const requests = [],
@@ -367,6 +427,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
           }
         }
         if (id !== -1) requests.push({ id, to, good, ...z, key: 1e6 + to, auto: true })
+        else provide(to, good, n)
       }
     }
     // Whatever was found in a building nobody lives in is carried home, by a few

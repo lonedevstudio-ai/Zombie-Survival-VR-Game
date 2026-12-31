@@ -155,7 +155,7 @@ function start(d) {
 }
 function note(m) {
   s.log.unshift(m)
-  s.log.length = Math.min(6, s.log.length)
+  s.log.length = Math.min(12, s.log.length)
   dirty = true
 }
 function release(i) {

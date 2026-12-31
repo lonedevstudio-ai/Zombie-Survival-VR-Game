@@ -3,6 +3,7 @@
 import { wallHP } from './rules.mjs'
 import * as T from './three.mjs'
 import { W, H, U } from './layout.mjs'
+import { drawGlyph } from './glyphs.mjs'
 
 export function makeRenderer(useMap) {
   if (!useMap) {
@@ -61,7 +62,8 @@ function atlas(geometry, base) {
   const rows = [],
     tint = new T.Color()
   if (base) ctx.drawImage(base, 0, 0, canvas.width, canvas.height)
-  for (let k = 0; k < p.count; k += 3) {
+  const total = Math.min(order ? order.count : p.count, geometry.drawRange.count)
+  for (let k = 0; k < total; k += 3) {
     const three = [at(k), at(k + 1), at(k + 2)],
       z = three.reduce((sum, i) => sum + p.getZ(i), 0) / 3
     if (z <= 0) continue
@@ -249,6 +251,11 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
             ]) {
               rect(back, x - 1.8, y - y0, 3.6, h)
               rect(front, x - 1.8, y - y0, 3.6 * full, h)
+            }
+            const need = marks?.badge(i)
+            if (need) {
+              disc(need[1], x, y - 4.1, 1.15)
+              drawGlyph(c, need[0], x, y - 4.1, 0.036, '#0b1a1d', 5)
             }
           }
         }

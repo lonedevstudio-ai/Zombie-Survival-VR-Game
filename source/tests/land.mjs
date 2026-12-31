@@ -112,7 +112,7 @@ const board = buildBoard(),
   hit = new T.Vector3()
 {
   const p = board.spots.find((p) => p.kind === 'crop')
-  const face = () => index.trace(at(p.x, p.y), hit)
+  const face = () => index.trace(at(p.x + 0.01, p.y + 0.01), hit)
   assert.equal(board.spotAt(face().vertex), p)
   const tall = hit.z
   board.tend({ cut: { [p.key]: 0 } }, 10)

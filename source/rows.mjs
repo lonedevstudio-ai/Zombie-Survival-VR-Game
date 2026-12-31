@@ -59,7 +59,9 @@ export function spans(rows) {
   })
 }
 // What a player can see. Used to skip redraws when nothing visible changed.
-export const visible = (rows) =>
+// `steps` is how finely a bar is told apart. A headset asks for coarse ones, as
+// each new picture of a menu has to be sent to the graphics card.
+export const visible = (rows, steps = 200) =>
   rows.map(
     ({
       kind,
@@ -87,7 +89,7 @@ export const visible = (rows) =>
       icon,
       tint,
       tag,
-      fill === undefined ? '' : Math.round(fill * 200),
+      fill === undefined ? '' : Math.round(fill * steps),
       tone,
       quick?.label,
       off,

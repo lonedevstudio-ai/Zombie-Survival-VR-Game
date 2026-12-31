@@ -72,6 +72,8 @@ Walled buildings within 18 metres of each other share one fence with a yard insi
 
 Post people to a specialist building, under **Crew**, and all the work there goes faster. Somebody whose trade it is adds the most.
 
+A badge over somebody's head says what they need: red for a bite, blue for thirst, orange for hunger, and grey when they are free. In the headset, troubles are stacked above the map. Press one to go there.
+
 **Settlement** has five tabs along the top: Home, Survivors, Stores, Routes and Buildings.
 
 ## Scavenging

@@ -80,7 +80,7 @@ export const protectedSite = (q) => q.wall && q.integrity > 0
 // The main settlement, while its walls are up. Everything else is an outpost.
 export const homeOf = (s) => (s.hub >= 0 && protectedSite(s.sites[s.hub]) ? s.hub : -1)
 // What the player can ask of the people who live there.
-export const HABITS = { stay: true, hide: true, haul: true, lock: false }
+export const HABITS = { stay: true, hide: true, haul: true, provide: true, lock: false }
 export const seats = (q) => (q.sector === 6 ? 3 + q.rank + q.bench[0] : 2 + q.rank)
 // Studied only at the main settlement, and good for the whole village.
 export const charter = {

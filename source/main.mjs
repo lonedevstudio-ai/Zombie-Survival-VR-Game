@@ -645,7 +645,7 @@ let bellRest = 0,
 function headUp(d) {
   if (!s) return
   const now = status(s, tick),
-    alerts = warnings(s, tick).slice(0, 3),
+    alerts = warnings(s, tick).slice(0, 4),
     step = nextStep(s, near, B),
     bell = d?.bell || 0
   bellRest = bell ? 0 : d?.rest || 0
@@ -664,7 +664,7 @@ function headUp(d) {
     bell,
     rest: bellRest,
   })
-  if (!presenting()) strip(now, alerts, step, bell)
+  if (!presenting()) strip(now, alerts.slice(0, 3), step, bell)
 }
 // The readings around the edge of the page.
 function strip(now, alerts, step, bell) {

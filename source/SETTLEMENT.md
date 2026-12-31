@@ -15,6 +15,7 @@ The village runs in a worker. The page only draws and listens.
 - `s.hub` is the main settlement and `homeOf(s)` the same while its walls stand. `s.habits` holds what the player has asked of people there.
 - `branches` in `catalog.mjs` has one tree for each kind of building, and `studies` its four steps, ordered as `study:` at that building only. A study opens the same rank of building, workstations and recipes. `migrate` moves research from older saves across.
 - `charter` in `rules.mjs` is the research done only at the main settlement, as orders named `town:`. `s.charter` holds how far each has got. `limits` is the most buildings at each stage of Expansion, and `lock` refuses a claim beyond it.
+- `provide` in `town.mjs` runs when a request finds no stock anywhere. It queues the recipe that makes the goods, or marks a spot that gives them. Those orders carry `helper`.
 - Noise is `sim.noise`. Shots carry `SHOT_HEARD` metres and anyone faster than `QUIET` is heard at `STEPS_HEARD`. A zombie that hears something goes to look, unless it can already see someone. People slow down to `QUIET` near a zombie that has not noticed them, and `quietly` in `combat.mjs` decides between a gun and a melee weapon.
 - Going indoors: `building` in `worker.mjs` says which building each person is in, once a tick. `s.inside` is the count for each building. `s.loose` lists anyone who has died indoors and is up again, and `shutIn` in `combat.mjs` fights it out.
 - Food and water: `fed` in `economy.mjs` turns the time of the next meal into a bar. `starve` in `town.mjs` takes health once it is empty, and `fetchMeals` sends free people to where there is some.
@@ -70,6 +71,7 @@ To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, 
 - `quality.mjs` watches frame times. When more than one in ten is late it raises foveation, then lowers the viewport scale. It climbs back slowly, and remembers a lighter starting point for next time.
 - **Enter VR** starts an `immersive-vr` session with the hellscape (`habitat.mjs`, three draws). **Enter AR** starts an `immersive-ar` one with the player's own room, and there the two can be swapped at any time. Phones are not offered AR, because they have nothing to point with.
 - `landmarks.mjs` draws the purpose-built place for each kind of work. `landmarks` in `board.mjs` hides the old house and keeps its shape for pointing at.
+- `badge` in `marks.mjs` picks the one badge shown over each person. `paintFeed` in `hologram.mjs` draws the alerts stacked over the map sign, from `warnings` in `advice.mjs`.
 - `marks.mjs` draws health, food and water, work, wall strength, the number of people in each building, and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.
 - While a session is running, the hidden page is left alone.
 

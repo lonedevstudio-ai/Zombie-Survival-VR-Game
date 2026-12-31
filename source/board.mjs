@@ -77,6 +77,10 @@ const roads = edges.map(([a, b]) => [nodes[a], nodes[b]])
 function clearance(x, y) {
   let min = Infinity
   for (const [[ax, ay], [bx, by]] of roads) {
+    // Most roads are plainly further off than the best so far.
+    const dx = Math.max(Math.min(ax, bx) - x, x - Math.max(ax, bx), 0),
+      dy = Math.max(Math.min(ay, by) - y, y - Math.max(ay, by), 0)
+    if (dx * dx + dy * dy >= min) continue
     const u = bx - ax,
       v = by - ay
     const t = Math.min(1, Math.max(0, ((x - ax) * u + (y - ay) * v) / (u * u + v * v)))
@@ -492,7 +496,7 @@ function growing() {
   const batch = new Batch(),
     spots = [],
     owner = []
-  let mesh, full, stage, hidden
+  let mesh, full, stage, hidden, changed
   const STAGES = 8
   function add(kind, x, y, r, tall, draw) {
     const key = spots.length,
@@ -518,9 +522,25 @@ function growing() {
       pos.setXYZ(i, x + (full[i * 3] - x) * k, y + (full[i * 3 + 1] - y) * k, full[i * 3 + 2] * k)
       hidden[Math.floor(i / 3)] = i < p.mid === ready ? 0 : 1
     }
+    changed = true
     pos.addUpdateRange(p.from * 3, (p.to - p.from) * 3)
     pos.needsUpdate = true
     mesh.geometry.userData.version = (mesh.geometry.userData.version || 0) + 1
+  }
+  // Leave out whatever is not there, so the headset never draws it.
+  function sift() {
+    if (!changed) return
+    changed = false
+    const index = mesh.geometry.index
+    let n = 0
+    for (const p of spots) {
+      const grown = stage[p.key] === STAGES,
+        bare = stage[p.key] < 2
+      if (!bare) for (let i = p.from; i < p.mid; i++) index.array[n++] = i
+      if (!grown) for (let i = p.mid; i < p.to; i++) index.array[n++] = i
+    }
+    index.needsUpdate = true
+    mesh.geometry.setDrawRange(0, n)
   }
   return {
     spots,
@@ -538,12 +558,15 @@ function growing() {
       // Pointing and grabbing use the full shapes, less whatever is not there.
       mesh.userData.solid = new T.BufferAttribute(full, 3)
       mesh.userData.hidden = hidden
+      mesh.geometry.setIndex(new T.BufferAttribute(new Uint32Array(full.length / 3), 1))
       for (const p of spots) shape(p, STAGES)
+      sift()
       mesh.geometry.attributes.position.clearUpdateRanges()
       return mesh
     },
     tend(s, tick) {
       for (const p of spots) shape(p, s ? Math.floor(growth(s, p.key, tick) * STAGES) : STAGES)
+      sift()
     },
     rings: (root) =>
       ['Left', 'Right'].map((side) => {
@@ -624,15 +647,15 @@ function scatter(land, clear, oval) {
       })
     }
   }
-  spread('crop', 44, 1.9, 1.6, (box, spent) => {
+  spread('crop', 44, 1.9, 1.6, (box, spent, cone) => {
     box(0, 0, 0.02, 3.6, 2.8, 0.12, 0x7a5c3a)
     for (let row = -1; row <= 1; row++)
       if (spent) box(0, row * 0.85, 0.14, 3.3, 0.3, 0.1, 0x94714a)
-      else
-        for (let k = -2; k <= 2; k++) {
-          box(k * 0.68, row * 0.85, 0.12, 0.46, 0.46, 0.85, (k + row) % 2 ? 0xe3b844 : 0xd6a535, 0.5)
-          box(k * 0.68, row * 0.85, 0.97, 0.26, 0.26, 0.4, 0xf6d978, 0.2)
-        }
+      else {
+        box(0, row * 0.85, 0.12, 3.2, 0.42, 0.5, 0xc2922f)
+        for (let k = -2; k <= 2; k++)
+          cone(k * 0.68, row * 0.85, 0.4, 0.42, 1.15, 4, (k + row) % 2 ? 0xf0cb5c : 0xe0b03f)
+      }
   })
   spread('rock', 28, 1.5, 2, (box, spent, cone) => {
     if (spent) {
@@ -701,8 +724,7 @@ function scatter(land, clear, oval) {
     for (const u of [-0.8, 0.8]) box(u, 0, 0, 0.25, 1.5, 0.2, 0x6b4e33)
     if (spent) return
     for (let z = 0; z < 4; z++)
-      for (let k = -1; k <= 1; k++)
-        box(0, k * 0.46, 0.2 + z * 0.24, 2.5, 0.4, 0.2, (z + k) % 2 ? 0xe0b67c : 0xcb9d62)
+      box(0, 0, 0.2 + z * 0.24, 2.5 - (z % 2) * 0.2, 1.3, 0.22, z % 2 ? 0xe0b67c : 0xc0935a)
   })
   spread('tools', 9, 1.1, 1, (box, spent) => {
     box(0, 0, 0, 1.6, 0.95, 0.6, spent ? 0x5d4630 : 0x2f7fae)

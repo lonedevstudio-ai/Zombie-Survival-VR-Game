@@ -165,7 +165,8 @@ export class SurfaceIndex {
       mat.multiplyMatrices(inv, mesh.matrixWorld)
       const g = mesh.geometry,
         p = mesh.userData.solid || g.attributes.position,
-        id = g.index
+        // A mesh that lists its solid shape leaves things out of its index.
+        id = mesh.userData.solid ? null : g.index
       const point = (i) =>
         v()
           .fromBufferAttribute(p, id ? id.getX(i) : i)

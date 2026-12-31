@@ -96,18 +96,13 @@ const groups = [
 ]
 const percent = (n) => Math.round(n * 100) + '%'
 const share = (j) => (j.total ? Math.min(1, j.done / j.total) : 0)
+// Counts down in fives until the end, so that a menu is not redrawn every second.
+const soon = (n) => (n > 10 ? Math.ceil(n / 5) * 5 : Math.max(1, Math.ceil(n))) + 's'
 const progress = (j) =>
   j.evacuated
     ? 'Paused for safety, ' + Math.floor(100 * share(j)) + '% saved'
     : j.stalled ||
-      (!j.arrived
-        ? 'On the way'
-        : !j.total
-          ? j.label
-          : Math.floor(100 * share(j)) +
-            '%, about ' +
-            Math.max(1, Math.ceil((j.total - j.done) / 10)) +
-            's left')
+      (!j.arrived ? 'On the way' : !j.total ? j.label : 'About ' + soon((j.total - j.done) / 10) + ' left')
 const opIcon = (op) =>
   op.startsWith('town:')
     ? charter[op.slice(5)].icon
@@ -190,6 +185,12 @@ export function management({ refresh, select, go, send }) {
       if (a.id === undefined) return a.page && open(a.page)
       select(a.id)
       if (a.page) open(a.page)
+    }
+    // Whose news it is, or where, so that it can be opened from the diary.
+    const subject = (line) => {
+      const who = names.findIndex((n, i) => s.hp[i] > 0 && new RegExp('\\b' + n + '\\b').test(line))
+      const id = s.sites.findIndex((q, k) => line.includes(here(k)))
+      return id >= 0 ? { id } : who >= 0 ? { who } : null
     }
     // Say what a job uses, what it gives and how long it takes, in that order.
     const summary = (r) => {
@@ -387,7 +388,13 @@ export function management({ refresh, select, go, send }) {
           icon: 'zombie',
           sub: 'Day ' + (s.evolution.days + 1) + ', ' + s.alive + ' of ' + s.limit,
         })
-        tile('Activity', 'history', { icon: 'clock', sub: 'What just happened' })
+        const trouble = warnings(s, tick)
+        tile('Alerts', 'history', {
+          icon: trouble.length ? 'danger' : 'bell',
+          tag: trouble.length ? String(trouble.length) : undefined,
+          tone: trouble.some((a) => a.tone === 'bad') ? 'bad' : trouble.length ? 'warn' : '',
+          sub: trouble.length ? 'Need attention' : 'All quiet',
+        })
         if (xr)
           ui.link('Game menu', () => go('pause'), {
             icon: 'menu',
@@ -434,6 +441,12 @@ export function management({ refresh, select, go, send }) {
         habit('stay', 'Wait at home when free', 'star', 'Off, they scout and keep each other company outside')
         habit('hide', 'Hide when zombies come', 'shield', 'Off, armed people near home stand and fight')
         habit('haul', 'Bring gathered goods here', 'stores', 'Off, they go to the nearest building')
+        habit(
+          'provide',
+          'Get what jobs are short of',
+          'hand',
+          'People make it or gather it without being asked',
+        )
         habit('lock', 'Keep everyone in', 'lock', 'Nobody starts work outside until you switch this off')
         const others = owned.filter((i) => i !== id)
         if (others.length) ui.head('Outposts')
@@ -621,9 +634,23 @@ export function management({ refresh, select, go, send }) {
         if (!owned.length) foot = 'Take over a building first.'
         break
       case 'history':
-        h = 'Activity'
-        icon = 'clock'
-        for (const line of s.log) ui.note(line)
+        h = 'Alerts'
+        icon = 'bell'
+        {
+          const now = warnings(s, tick)
+          if (!now.length) desc = 'Nothing needs you right now.'
+          else ui.head('Needs attention')
+          for (const a of now)
+            if (a.who === undefined && a.id === undefined && !a.page)
+              ui.stat(a.text, { icon: a.icon, tone: a.tone, style: 'wide' })
+            else ui.act(a.text, () => jump(a), { icon: a.icon, tone: a.tone, style: 'alert' })
+          ui.head('What just happened')
+          for (const line of s.log) {
+            const at = subject(line)
+            if (at) ui.link(line, () => jump(at), { icon: at.who === undefined ? 'shelter' : 'people' })
+            else ui.note(line)
+          }
+        }
         break
       case 'building': {
         const p = profile(s, id),

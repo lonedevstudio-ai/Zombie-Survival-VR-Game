@@ -312,6 +312,10 @@ section(
         ['Wait at home when free', 'Off, they scout and keep watch outside'],
         ['Hide when zombies come', 'Off, armed people near home stand and fight'],
         ['Bring gathered goods here', 'Off, they go to the nearest base'],
+        [
+          'Get what jobs are short of',
+          'On, people make or gather whatever a job is missing. Off, you order it all yourself',
+        ],
         ['Keep everyone in', 'Nobody starts work anywhere else until it is off'],
       ],
     ),

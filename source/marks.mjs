@@ -5,6 +5,7 @@ import { W, H, U, SURVIVORS } from './layout.mjs'
 import { wallHP } from './rules.mjs'
 import { fed } from './economy.mjs'
 import { WANTED } from './town.mjs'
+import { drawGlyph } from './glyphs.mjs'
 
 const local = (x, y) => [(x - W / 2) * U, (H / 2 - y) * U]
 const PULSE = 2600
@@ -170,6 +171,84 @@ void main(){
   mesh.renderOrder = 87
   return { mesh, spot, n }
 }
+// What somebody needs, as a small round badge over their head.
+export const badges = [
+  ['medical', '#ff5a48'],
+  ['water', '#4fb0ff'],
+  ['food', '#ffab3f'],
+  ['clock', '#b9d6d2'],
+]
+// 0 for nobody, or 1 to 4 for the badges above. The most serious comes first.
+export function badge(s, i, tick) {
+  if (!s.hp[i]) return 0
+  const c = s.crew[i],
+    j = s.jobs[i]
+  if (s.care[i]?.infected) return 1
+  if (fed(c.drink, tick) < 0.35) return 2
+  if (fed(c.meal, tick) < 0.35) return 3
+  return !s.care[i] && (!j || j.op === 'standby') ? 4 : 0
+}
+function signs(people) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 64
+  const c = canvas.getContext('2d'),
+    atlas = new T.CanvasTexture(canvas)
+  atlas.colorSpace = T.SRGBColorSpace
+  badges.forEach(([icon, color], i) => {
+    c.fillStyle = color
+    c.beginPath()
+    c.arc(i * 64 + 32, 32, 30, 0, Math.PI * 2)
+    c.fill()
+    drawGlyph(c, icon, i * 64 + 32, 32, 0.95, '#0b1a1d', 5)
+  })
+  const g = new T.InstancedBufferGeometry(),
+    kind = new T.InstancedBufferAttribute(new Float32Array(SURVIVORS), 1)
+  g.setAttribute(
+    'position',
+    new T.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3),
+  )
+  g.setIndex([0, 1, 2, 0, 2, 3])
+  g.setAttribute('kind', kind.setUsage(T.DynamicDrawUsage))
+  for (const name of ['poseA', 'poseB']) g.setAttribute(name, people.geometry.getAttribute(name))
+  g.instanceCount = 0
+  const mesh = new T.Mesh(
+    g,
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { atlas: { value: atlas }, mixB: people.uniforms.mixB },
+      vertexShader: `
+attribute vec4 poseA,poseB;
+attribute float kind;
+uniform float mixB;
+varying vec2 at;
+void main(){
+  vec4 now=mixB<.5?poseA:poseB;
+  vec2 xy=poseA.w<0.||poseB.w<0.?now.xy:mix(poseA.xy,poseB.xy,mixB);
+  at=vec2((kind-1.+position.x+.5)/4.,position.y+.5);
+  vec4 v=modelViewMatrix*vec4(vec3(xy.x-${W / 2}.0,${H / 2}.0-xy.y,4.8)*${U},1.);
+  float size=length(modelMatrix[0].xyz);
+  v.xy+=(position.xy*.0096+vec2(0.,.0172))*size;
+  if(projectionMatrix[2][3]<0.)v.xyz*=1.-.032*size/length(v.xyz);
+  else v.z+=.032*size;
+  gl_Position=kind<.5||now.w<0.?vec4(2.,2.,2.,1.):projectionMatrix*v;
+}`,
+      fragmentShader: `
+uniform sampler2D atlas;
+varying vec2 at;
+void main(){
+  gl_FragColor=texture2D(atlas,at);
+  if(gl_FragColor.a<.5)discard;
+  #include <colorspace_fragment>
+}`,
+    }),
+  )
+  mesh.name = 'Needs'
+  mesh.frustumCulled = false
+  mesh.renderOrder = 89
+  return { mesh, kind }
+}
 export function movingMarks({ root, buildings, spots }) {
   const heads = counters(buildings.length)
   root.add(heads.mesh)
@@ -233,6 +312,7 @@ export function movingMarks({ root, buildings, spots }) {
   }
   root.add(work.mesh)
   let lives,
+    over,
     people,
     who = -1,
     before,
@@ -244,11 +324,21 @@ export function movingMarks({ root, buildings, spots }) {
     lives.mesh.geometry.dispose()
     lives.mesh.material.dispose()
     lives = null
+    root.remove(over.mesh)
+    over.mesh.geometry.dispose()
+    over.mesh.material.uniforms.atlas.value.dispose()
+    over.mesh.material.dispose()
+    over = null
   }
-  let hunger = []
+  let hunger = [],
+    wants = []
   function health(s, tick) {
     hunger = s.crew.map((c) => [fed(c.meal, tick), fed(c.drink, tick)])
+    wants = s.hp.map((_, i) => badge(s, i, tick))
     if (!lives) return
+    wants.forEach((n, i) => over.kind.setX(i, n))
+    over.kind.needsUpdate = true
+    over.mesh.geometry.instanceCount = s.hp.length
     hunger.forEach(([food, water], i) => lives.need.setXY(i, food, water))
     lives.need.needsUpdate = true
     s.hp.forEach((hp, i) => {
@@ -334,6 +424,8 @@ export function movingMarks({ root, buildings, spots }) {
       detach()
       lives = bars('Health', SURVIVORS, crowd.people)
       root.add(lives.mesh)
+      over = signs(crowd.people)
+      root.add(over.mesh)
       before = null
       pulses = []
     },
@@ -372,8 +464,9 @@ export function movingMarks({ root, buildings, spots }) {
     rings: visible,
     inside: () => indoors,
     needs: (i) => hunger[i],
+    badge: (i) => badges[wants[i] - 1],
     draw(clock, shown) {
-      if (lives) lives.mesh.visible = shown
+      if (lives) lives.mesh.visible = over.mesh.visible = shown
       flags.visible = work.mesh.visible = heads.mesh.visible = walls.mesh.visible = shown
       const list = shown ? visible(clock) : []
       rings.count = list.length

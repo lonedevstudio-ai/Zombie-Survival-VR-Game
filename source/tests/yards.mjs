@@ -165,6 +165,23 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
   console.log('Five buildings to begin with, and more once it has been studied at home')
 }
 {
+  // A job that is short of planks gets them, from trees nobody was told to cut.
+  const v = fixture()
+  site(v, 0, 0, 1, { Food: 30, Water: 30 })
+  site(v, 5, -1, 1, { Stone: 12 })
+  v.agents.forEach((a, z) => z >= v.s.hp.length && Object.assign(a, { dead: true, busy: true }))
+  v.s.nextSpawn = 1e9
+  v.s.learned.construction2 = true
+  start(v)
+  msg({ command: { op: 'wall', id: 5 } })
+  until(() => m.s.sites[5].wall === 2, 6000)
+  msg({ command: { op: 'habit', key: 'provide' } })
+  msg({ command: { op: 'fit:Panels', id: 5 } })
+  advance(300)
+  assert.equal(m.s.wanted.length, 0, 'not when they have been told not to')
+  console.log('People make and gather what a job is short of')
+}
+{
   // Research from before each building had its own tree is kept.
   const v = fixture()
   site(v, 5, 5, 3)

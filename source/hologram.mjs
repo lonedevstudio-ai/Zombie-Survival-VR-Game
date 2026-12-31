@@ -457,6 +457,29 @@ export function paintSign(c, { now, message, paused, speed, sleeping, bell, rest
   c.restore()
   return rects
 }
+// Everything else that needs attention, one line each, stacked over the sign.
+export const FEED = { width: WIDE, row: 84, most: 3 }
+export function paintFeed(c, alerts) {
+  c.clearRect(0, 0, FEED.width, FEED.row * FEED.most)
+  return alerts
+    .map((a, i) => {
+      const y = i * FEED.row
+      plate(c, 5, y + 4, FEED.width - 10, FEED.row - 8, 13)
+      c.fillStyle = a.tone === 'bad' ? '#52241c' : '#3f2e17'
+      c.fill()
+      c.strokeStyle = tones[a.tone] || amber
+      c.lineWidth = 2.5
+      c.stroke()
+      drawGlyph(c, a.icon, 56, y + 42, 0.95, tones[a.tone] || amber)
+      write(c, a.text, 104, y + 54, 33, white, a.go ? 850 : 890, true)
+      if (a.go) {
+        drawGlyph(c, 'next', 982, y + 42, 0.7, white)
+        return { row: a, x: 0, y, w: FEED.width, h: FEED.row }
+      }
+      return null
+    })
+    .filter(Boolean)
+}
 // ------------------------------------------------ the name of what you point at
 export const TAG = { width: 512, height: 128 }
 export function paintTag(c, p) {

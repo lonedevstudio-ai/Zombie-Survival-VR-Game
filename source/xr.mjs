@@ -3,7 +3,7 @@
 import { SPOT } from './harvest.mjs'
 import * as T from './three.mjs'
 import { fingerLaser } from './laser.mjs'
-import { paintMenu, paintSign, paintTag, paintWatch, SIGN, TAG, WIDE } from './hologram.mjs'
+import { paintMenu, paintSign, paintTag, paintWatch, SIGN, TAG, WIDE, paintFeed, FEED } from './hologram.mjs'
 import { drawReadout } from './readout.mjs'
 import { press, visible } from './rows.mjs'
 
@@ -58,6 +58,14 @@ export function immersive(scene, board, ui) {
   }
   const panel = pane('Alderwick hologram', 0.4, 0.4, WIDE, WIDE, 110),
     sign = pane('Map sign', 0.4, (0.4 * SIGN.height) / SIGN.width, SIGN.width, SIGN.height, 108),
+    feed = pane(
+      'Alert feed',
+      0.4,
+      (0.4 * FEED.row * FEED.most) / FEED.width,
+      FEED.width,
+      FEED.row * FEED.most,
+      109,
+    ),
     tag = pane('Name tag', 0.16, 0.04, TAG.width, TAG.height, 112),
     readout = pane('Alignment reference', 0.4, 0.4, 1024, 1024, 110),
     face = pane('Watch face', 0.054, 0.054, 256, 256, 60)
@@ -74,7 +82,7 @@ export function immersive(scene, board, ui) {
   sheet.setAttribute?.('role', 'img')
   sheet.setAttribute?.('aria-label', 'Current position and angle of both aiming dots and the watch')
   document.body?.appendChild(sheet)
-  const surfaces = [panel, sign],
+  const surfaces = [panel, sign, feed],
     lasers = ['Left', 'Right'].map((side) => fingerLaser(scene, board, surfaces, side))
   // The watch
   const mount = new T.Group(),
@@ -120,6 +128,8 @@ export function immersive(scene, board, ui) {
     clock = 0,
     info = null,
     signNews = '',
+    feedNews = '',
+    feedAt = -Infinity,
     signTotals = '',
     signAt = -Infinity,
     message = null,
@@ -153,7 +163,7 @@ export function immersive(scene, board, ui) {
       want.canClose,
       want.tabs?.map((t) => t.on),
       pageNo,
-      visible(want.rows),
+      visible(want.rows, 40),
     ])
     if (next === key) return
     key = next
@@ -233,6 +243,24 @@ export function immersive(scene, board, ui) {
       sign.rects = paintSign(sign.c, view)
       sign.tex.needsUpdate = true
     }
+  }
+  function paintAlerts() {
+    // The sign itself carries the first. The rest are stacked above it.
+    const rest = (info?.alerts || []).slice(spoken ? 0 : 1).slice(0, FEED.most),
+      news = JSON.stringify(rest)
+    feed.mesh.visible = rest.length > 0
+    if (news === feedNews || clock - feedAt < 450) return
+    feedNews = news
+    feedAt = clock
+    if (!rest.length) return
+    feed.rects = paintFeed(
+      feed.c,
+      rest.map((a) => ({ ...a, go: a.id !== undefined || a.who !== undefined || !!a.page })),
+    )
+    feed.height = rest.length * FEED.row
+    feed.tex.repeat.y = rest.length / FEED.most
+    feed.tex.offset.y = 1 - feed.tex.repeat.y
+    feed.tex.needsUpdate = true
   }
   function status(next) {
     info = next
@@ -380,6 +408,14 @@ export function immersive(scene, board, ui) {
     m.quaternion.copy(turn)
     m.scale.setScalar(S)
     m.updateMatrixWorld()
+    const part = feed.height / (FEED.row * FEED.most),
+      f = feed.mesh
+    f.position
+      .copy(p)
+      .add(q.set(0, ((sign.tall + feed.tall * part) / 2 + 0.006) * S, 0).applyQuaternion(turn))
+    f.quaternion.copy(turn)
+    f.scale.set(S, S * part, S)
+    f.updateMatrixWorld()
   }
   function nameTag(id) {
     const about = id >= 0 ? ui.describe?.(id) : null
@@ -447,6 +483,7 @@ export function immersive(scene, board, ui) {
       else ui[rect.row]()
       return
     }
+    if (glass === feed) return ui.visit(rect.row)
     if (rect.row === 'earlier' || rect.row === 'later') return turnPage(rect.row === 'later' ? 1 : -1)
     if (rect.row === 'back') return ui.back()
     if (rect.row === 'close') return ui.close()
@@ -524,8 +561,9 @@ export function immersive(scene, board, ui) {
     sign.mesh.visible = !g.mode && g.live && !!info
     if (sign.mesh.visible) {
       paintStatus()
+      paintAlerts()
       placeSign()
-    }
+    } else feed.mesh.visible = false
     if (tapped) {
       ui.cue('press')
       eager = clock + 500
@@ -667,10 +705,10 @@ export function immersive(scene, board, ui) {
       return tagFor
     },
     clear() {
-      for (const s of [panel, readout, sign, tag]) s.mesh.visible = false
+      for (const s of [panel, readout, sign, feed, tag]) s.mesh.visible = false
       stage.position.y = 0
       shown = null
-      key = signNews = signTotals = ''
+      key = signNews = signTotals = feedNews = ''
       paintedAt = signAt = -Infinity
       edge = -1
       spoken = null

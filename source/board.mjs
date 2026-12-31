@@ -1,6 +1,7 @@
 import * as T from './three.mjs'
 import { W, H, U, edges, nodes, river, randomSeed } from './layout.mjs'
 import { SPOT, growth } from './harvest.mjs'
+import { raise as raiseLandmark, stature } from './landmarks.mjs'
 
 export const textures = { ground: [2048, 1408], display: [512, 256], menu: [1024, 1024] }
 export function limitedTexture(canvas, name) {
@@ -372,7 +373,8 @@ export function buildBoard() {
     return buildings.find((b) => b.end > vertex)
   }
   const markers = buildingMarkers(root, town, buildings, firstBuilding)
-  const rings = land.rings(root)
+  const rings = land.rings(root),
+    works = landmarks(root, town, buildings, firstBuilding, markers.reshape)
   return {
     root,
     surface,
@@ -381,6 +383,9 @@ export function buildBoard() {
     spots: land.spots,
     spotAt: land.at,
     tend: land.tend,
+    works: works.mesh,
+    develop: works.develop,
+    lift: works.lift,
     rings,
     colliders: [surface, town, land.mesh],
     trees,
@@ -399,6 +404,84 @@ export function buildBoard() {
     hover(side, id) {
       rings[side].show(id - SPOT)
       markers.hover(side, id < SPOT ? id : -1)
+    },
+  }
+}
+// The purpose-built places. A house that has been given a job is left out of the
+// town, and what replaced it is drawn here. All of them share one draw call.
+function landmarks(root, town, buildings, first, reshape) {
+  const mesh = new T.Mesh(
+      new T.BufferGeometry(),
+      new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
+    ),
+    built = buildings.map(() => null),
+    heights = buildings.map((b) => b.height),
+    geom = town.geometry
+  let indices,
+    lifted = -1
+  mesh.name = 'Landmarks'
+  mesh.visible = false
+  root.add(mesh)
+  // Which of the old houses are drawn. Their shapes stay in the hit grid, so a
+  // farm is as easy to point at as the house that stood there.
+  function house(id) {
+    indices ??= new T.Uint32BufferAttribute(
+      Uint32Array.from({ length: geom.attributes.position.count }, (_, i) => i),
+      1,
+    )
+    const start = id ? buildings[id - 1].end : first,
+      end = buildings[id].end,
+      hide = !!built[id] || id === lifted
+    for (let i = start; i < end; i++) indices.array[i] = hide ? start : i
+    indices.addUpdateRange(start, end - start)
+    indices.needsUpdate = true
+    geom.setIndex(indices)
+  }
+  function gather() {
+    const shown = built.filter((v, id) => v && id !== lifted),
+      size = shown.reduce((n, v) => n + v.pos.length, 0),
+      pos = new Float32Array(size),
+      rgb = new Float32Array(size)
+    let n = 0
+    for (const v of shown) {
+      pos.set(v.pos, n)
+      rgb.set(v.rgb, n)
+      n += v.pos.length
+    }
+    mesh.geometry.dispose()
+    const g = (mesh.geometry = new T.BufferGeometry())
+    g.setAttribute('position', new T.BufferAttribute(pos, 3))
+    g.setAttribute('color', new T.BufferAttribute(rgb, 3))
+    mesh.visible = size > 0
+  }
+  return {
+    mesh,
+    develop(s) {
+      let changed = false
+      for (const b of buildings) {
+        const q = s?.sites[b.id],
+          key = q?.owned && q.sector >= 0 ? q.sector + '/' + q.rank : ''
+        if ((built[b.id]?.key || '') === key) continue
+        changed = true
+        if (key) {
+          const batch = new Batch()
+          raiseLandmark(batch, b, q.sector, q.rank)
+          built[b.id] = { key, pos: new Float32Array(batch.pos), rgb: new Float32Array(batch.rgb) }
+        } else built[b.id] = null
+        b.height = key ? stature(q.sector) : heights[b.id]
+        house(b.id)
+        reshape(b.id, built[b.id])
+      }
+      if (!changed) return
+      geom.userData.version = (geom.userData.version || 0) + 1
+      gather()
+    },
+    // Take the roof off one of them to look inside, or put it back with -1.
+    lift(id) {
+      const old = lifted
+      lifted = id
+      for (const k of [old, id]) if (k >= 0) house(k)
+      if (built[old] || built[id]) gather()
     },
   }
 }
@@ -838,21 +921,8 @@ export function defences(board) {
         z,
       ]
       if (q.sector >= 0) {
-        const col = paints[q.sector]
-        batch.box(...pos(0, -b.h * 0.54, 0.2), b.w, 0.36, 0.75, col, b.angle)
         for (let k = 0; k < q.rank; k++)
           batch.box(...pos(-1.6 + k * 0.78, -b.h * 0.62, 0.35), 0.48, 0.5, 1.1, 0xffdf95, b.angle)
-        if (q.sector === 2) {
-          batch.box(b.x, b.y, z + 1, 0.63, 2, 0.37, col)
-          batch.box(b.x, b.y, z + 1, 2, 0.63, 0.37, col)
-        }
-        if (q.sector === 11 || (q.turbine && q.sector === 8)) {
-          batch.box(...pos(0, 0, z), 0.25, 0.25, 3, 0x758789)
-          batch.box(...pos(0, 0, z + 2), 3.5, 0.2, 0.3, col, b.angle)
-        }
-        if (q.sector === 3)
-          for (let k = -1; k <= 1; k++)
-            batch.box(...pos(k * 1.3, b.h * 0.57, 0.25), 1, 0.68, 0.65, 0x86a93c, b.angle)
         if (q.vehicle && q.sector === 10)
           batch.box(...pos(0, b.h * 0.63, 0.25), 2.8, 1.1, 1.2, 0x3ca697, b.angle)
       }
@@ -892,21 +962,23 @@ export function defences(board) {
 // so the chimney, walls, roof and chapel tower follow every map transform.
 function buildingMarkers(root, town, buildings, first) {
   const geo = town.geometry.attributes
-  const shapes = buildings.map((b, i) => {
-    const start = i ? buildings[i - 1].end : first
+  function glow(positions, colours) {
     const model = new T.BufferGeometry()
-    const positions = geo.position.array.subarray(start * 3, b.end * 3)
     model.setAttribute('position', new T.BufferAttribute(positions, 3))
     // Preserve the pre-shaded faces and dark windows, even at night.
-    const shade = new T.BufferAttribute(new Float32Array(positions.length), 3)
-    for (let j = start; j < b.end; j++) {
-      const intensity = (geo.color.getX(j) + geo.color.getY(j) + geo.color.getZ(j)) / 3
-      const l = Math.min(1.35, 0.12 + Math.sqrt(intensity) * 1.55 + geo.position.getZ(j) * 7)
-      shade.setXYZ(j - start, l, l, l)
+    const shade = new Float32Array(positions.length)
+    for (let j = 0; j < shade.length; j += 3) {
+      const intensity = (colours[j] + colours[j + 1] + colours[j + 2]) / 3
+      shade.fill(Math.min(1.35, 0.12 + Math.sqrt(intensity) * 1.55 + positions[j + 2] * 7), j, j + 3)
     }
-    model.setAttribute('color', shade)
+    model.setAttribute('color', new T.BufferAttribute(shade, 3))
     return model
+  }
+  const houses = buildings.map((b, i) => {
+    const range = [(i ? buildings[i - 1].end : first) * 3, b.end * 3]
+    return glow(geo.position.array.subarray(...range), geo.color.array.subarray(...range))
   })
+  const shapes = [...houses]
   const rim = new T.PlaneGeometry(1, 1)
   function marker(name, color) {
     const group = new T.Group()
@@ -944,10 +1016,10 @@ function buildingMarkers(root, town, buildings, first) {
       show(id) {
         const b = buildings[id]
         group.visible = !!b
-        if (!b || group.userData.id === id) return
+        if (!b || (group.userData.id === id && lit.geometry === shapes[id])) return
         group.userData.id = id
         lit.geometry = shapes[id]
-        const chapel = id === 0
+        const chapel = id === 0 && shapes[0] === houses[0]
         floor.position.set((b.x - W / 2 - (chapel ? 0.58 : 0)) * U, (H / 2 - b.y) * U, 0.0018)
         floor.rotation.z = -b.angle
         floor.scale.set((b.w + (chapel ? 3.4 : 1.7)) * U, (b.h + 1.7) * U, 1)
@@ -960,6 +1032,12 @@ function buildingMarkers(root, town, buildings, first) {
     aim[0].group.visible = aim[1].group.visible = false
   }
   return {
+    // Something else stands there now, or the old house is back.
+    reshape(id, v) {
+      if (shapes[id] !== houses[id]) shapes[id].dispose()
+      shapes[id] = v ? glow(v.pos, v.rgb) : houses[id]
+      for (const m of [selected, ...aim]) if (m.group.visible && m.group.userData.id === id) m.show(id)
+    },
     clearHover,
     highlight(id) {
       clearHover()
@@ -983,27 +1061,14 @@ import { paints } from './glyphs.mjs'
 // Swap only the selected building's drawing indices. Its hit surfaces stay
 // in the collision grid and its original roof is restored on leaving the room.
 export function interiors(board) {
-  const { root, town, buildings, firstBuilding } = board,
-    geom = town.geometry
-  const indices = new T.Uint32BufferAttribute(
-    Uint32Array.from({ length: geom.attributes.position.count }, (_, i) => i),
-    1,
-  )
+  const { root, buildings } = board
   const [highlight, outline] = root.getObjectByName('Selected building').children
   let current = -1,
     model,
     key = ''
-  function drawRange(id, hide) {
-    const start = id ? buildings[id - 1].end : firstBuilding,
-      end = buildings[id].end
-    for (let i = start; i < end; i++) indices.array[i] = hide ? start : i
-    indices.addUpdateRange(start, end - start)
-    indices.needsUpdate = true
-    geom.setIndex(indices)
-  }
   function close() {
     if (current === -1) return
-    drawRange(current, false)
+    board.lift(-1)
     highlight.visible = outline.visible = true
     root.remove(model)
     model.geometry.dispose()
@@ -1017,7 +1082,7 @@ export function interiors(board) {
     close()
     current = id
     key = next
-    drawRange(id, true)
+    board.lift(id)
     highlight.visible = outline.visible = false
     const b = buildings[id],
       batch = new Batch(),

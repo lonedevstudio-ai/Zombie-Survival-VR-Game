@@ -876,7 +876,10 @@ export function management({ refresh, select, go, send }) {
       case 'convert':
         h = f ? 'Change what it does' : 'Choose what it becomes'
         icon = 'site'
-        desc = 'The work takes ten seconds. Finish anything queued here first.'
+        desc =
+          'The ' +
+          (f ? 'place here now' : 'old building') +
+          ' comes down and a purpose-built one goes up. Finish anything queued here first.'
         jobs(sectors.map((a) => 'sector' + a.id))
         for (const r of ui.rows)
           if (r.kind === 'link') {

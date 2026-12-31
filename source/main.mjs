@@ -18,7 +18,7 @@ import { management } from './management.mjs'
 import { screens } from './screens.mjs'
 import { pagePanel } from './panel.mjs'
 import { status, warnings, nextStep, profile, plural } from './advice.mjs'
-import { svgGlyph } from './glyphs.mjs'
+import { svgGlyph, goodIcon } from './glyphs.mjs'
 import { vault } from './saves.mjs'
 
 const $ = (id) => document.getElementById(id),
@@ -228,6 +228,7 @@ function report(d) {
   if (!d.s) return
   marks.update(s, tick)
   board.tend(s, tick)
+  board.develop(s)
   if (!s.hp.some(Boolean) && !fallen) {
     fallen = paused = true
     go('lost')
@@ -296,6 +297,8 @@ function close() {
 function title() {
   scenario = structuredClone(prefs.scenario)
   marks.hide()
+  board.tend(null)
+  board.develop(null)
   tick = 0
   gameTime = daytime(0)
   document.body.classList.add('opening')
@@ -1141,7 +1144,8 @@ function lighting() {
     .copy(night)
     .lerp(day, bright)
     .lerp(gold, glow * 0.6)
-  for (const m of [board.surface, board.town, board.land, walls.mesh]) m.material.color.copy(light)
+  for (const m of [board.surface, board.town, board.land, board.works, walls.mesh])
+    m.material.color.copy(light)
   lamps.visible = pools.visible = bright < 0.55
   pools.material.uniforms.intensity.value = Math.max(0, 0.55 - bright) * 0.52
   sky

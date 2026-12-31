@@ -54,18 +54,22 @@ function atlas(geometry, base) {
   canvas.width = W * 8
   canvas.height = H * 8
   const ctx = canvas.getContext('2d')
-  const { position: p, color } = geometry.attributes
+  const { position: p, color } = geometry.attributes,
+    order = geometry.index,
+    at = (i) => (order ? order.getX(i) : i)
+  if (!p) return canvas
   const rows = [],
     tint = new T.Color()
   if (base) ctx.drawImage(base, 0, 0, canvas.width, canvas.height)
-  for (let i = 0; i < p.count; i += 3) {
-    const z = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3
+  for (let k = 0; k < p.count; k += 3) {
+    const three = [at(k), at(k + 1), at(k + 2)],
+      z = three.reduce((sum, i) => sum + p.getZ(i), 0) / 3
     if (z <= 0) continue
     const xy = []
-    for (let j = i; j < i + 3; j++) xy.push(8 * (p.getX(j) / U + W / 2), 8 * (H / 2 - p.getY(j) / U))
+    for (const j of three) xy.push(8 * (p.getX(j) / U + W / 2), 8 * (H / 2 - p.getY(j) / U))
     const [x, y, u, v, m, n] = xy
     if (Math.abs((x - u) * (y - n) - (x - m) * (y - v)) < 0.02) continue
-    rows.push([z, xy, '#' + tint.fromBufferAttribute(color, i).getHexString()])
+    rows.push([z, xy, '#' + tint.fromBufferAttribute(color, three[0]).getHexString()])
   }
   rows.sort((a, b) => a[0] - b[0])
   ctx.lineWidth = 0.62
@@ -141,6 +145,7 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
   rect('#ffda96', -0.55, -0.55, W + 1.1, H + 1.1)
   c.drawImage(atlas(town.geometry, surface.material.map.image), 0, 0, W, H)
   c.drawImage(atlas(board.land.geometry), 0, 0, W, H)
+  if (board.works.visible) c.drawImage(atlas(board.works.geometry), 0, 0, W, H)
   if (walls.mesh.visible) c.drawImage(plan(walls), 0, 0, W, H)
   c.fillStyle = 'rgba(14,28,68,' + Math.max(0, (1 - light.r) * 0.74) + ')'
   c.fillRect(0, 0, W, H)

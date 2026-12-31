@@ -388,7 +388,7 @@ export function immersive(scene, board, ui) {
   function settle() {
     const S = anchor.scale,
       // Settlement pages always keep to the left, leaving the right for details.
-      paired = !!panel.want?.tabs && !setup
+      paired = !setup && !!(panel.want?.tabs || panel.want?.id?.startsWith('quick'))
     sheets.forEach((s, i) => {
       if (i && !detail.want) return
       const m = s.mesh,

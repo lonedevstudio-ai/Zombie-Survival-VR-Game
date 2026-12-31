@@ -81,6 +81,8 @@ function mark(c, x, y, tone) {
   c.fill()
   write(c, '!', x, y + 9, 26, '#1b0f08', 30, true, 'center')
 }
+// Behind an alert: red for danger, green for good news, amber for the rest.
+const ground = (tone) => (tone === 'bad' ? '#52241c' : tone === 'good' ? '#143d33' : '#3f2e17')
 const uneasy = (tone) => tone === 'warn' || tone === 'bad'
 function stroke(c, points, color, size) {
   c.beginPath()
@@ -218,9 +220,7 @@ function paintRow(c, row, x, y, w, h, hit, tell) {
   c.fillStyle = primary
     ? chosen
     : alert
-      ? row.tone === 'bad'
-        ? '#52241c'
-        : '#4a3318'
+      ? ground(row.tone)
       : still
         ? '#0a2833'
         : row.off
@@ -432,7 +432,7 @@ export function paintSign(c, { now, message, paused, speed, sleeping, bell, rest
   const color = tones[message.tone] || (message.step ? chosen : white)
   if (message.go) {
     plate(c, 30, 114, 560, 112, 13)
-    c.fillStyle = message.tone === 'bad' ? '#52241c' : message.tone ? '#4a3318' : '#103c4c'
+    c.fillStyle = message.tone ? ground(message.tone) : '#103c4c'
     c.fill()
     rects.push({ row: 'message', x: 26, y: 108, w: 568, h: 124 })
   }
@@ -481,7 +481,7 @@ export function paintFeed(c, alerts) {
     .map((a, i) => {
       const y = i * FEED.row
       plate(c, 5, y + 4, FEED.width - 10, FEED.row - 8, 13)
-      c.fillStyle = a.tone === 'bad' ? '#52241c' : '#3f2e17'
+      c.fillStyle = ground(a.tone)
       c.fill()
       c.strokeStyle = tones[a.tone] || amber
       c.lineWidth = 2.5
@@ -549,7 +549,7 @@ export function paintGlance(c, rows, alert) {
     write(c, r.label + (low[r.tone] ? ', ' + low[r.tone] : ''), x + 62, y + 32, 27, muted, 224)
     write(c, r.text, x + 62, y + 74, 37, color, 224, true)
   })
-  c.fillStyle = alert ? (alert.tone === 'bad' ? '#52241c' : '#3f2e17') : '#0d3340'
+  c.fillStyle = alert ? ground(alert.tone) : '#0d3340'
   c.fillRect(24, 326, GLANCE.width - 48, 80)
   drawGlyph(c, alert ? alert.icon : 'check', 60, 366, 0.95, tones[alert?.tone || 'good'])
   const lines = wrap(c, alert ? alert.text : 'Nothing needs you right now', 28, 500, 2, true)

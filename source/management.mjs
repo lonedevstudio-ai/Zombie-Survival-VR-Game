@@ -417,7 +417,7 @@ export function management({ refresh, select, go, send, tab }) {
           icon: 'zombie',
           sub: 'Day ' + (s.evolution.days + 1) + ', ' + s.alive + ' of ' + s.limit,
         })
-        const trouble = warnings(s, tick)
+        const trouble = warnings(s, tick).filter((a) => a.tone !== 'good')
         if (!xr)
           tile('Alerts', 'history', {
             icon: trouble.length ? 'danger' : 'bell',
@@ -922,7 +922,9 @@ export function management({ refresh, select, go, send, tab }) {
         lit = crew
         if (one >= 0) who = one
         if (!crew.length) {
-          desc = 'Nobody is left.'
+          // Whoever this was about has died, or left the group.
+          if (data.crew?.length === 1) h = names[data.crew[0]]
+          desc = data.crew ? 'They are gone.' : 'Nobody is left.'
           break
         }
         desc =
@@ -2030,7 +2032,7 @@ export function management({ refresh, select, go, send, tab }) {
     const trouble = s.drops.length ? { routes: 'warn' } : {}
     for (const a of warnings(s, tick)) {
       const k = tabOf(a)
-      if (k && trouble[k] !== 'bad') trouble[k] = a.tone
+      if (k && a.tone !== 'good' && trouble[k] !== 'bad') trouble[k] = a.tone
     }
     return {
       title: h,

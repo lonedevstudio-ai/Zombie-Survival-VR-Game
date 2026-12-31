@@ -37,6 +37,16 @@ const named = {
   Ammo: 'Every shot uses one. People with guns pick it up at your bases.',
   Notes: 'Written at a Research Laboratory. Later studies need them.',
   Fuel: 'Burnt by generators, vans and trucks.',
+  Everyone: 'Give one order to everybody at once.',
+  'Go home': 'They go to the main settlement and stay in until you say otherwise.',
+  'Take cover': 'They hide in the nearest building until you say otherwise.',
+  'Stand guard': 'They watch the walls of the nearest base. It halves the damage zombies do.',
+  'Eat and drink': 'They go to the nearest stores that have some.',
+  'Get a weapon': 'They fetch the best weapon in your stores.',
+  'Back to work': 'They stop what you told them and take any job that is waiting.',
+  'Make a group': 'People in a group go about together and help each other.',
+  'Traders at the gate': 'Another camp, with goods to swap. They leave after a few minutes.',
+  'Food going off': 'Fresh food spoils when a building holds more than 40 of it.',
   'Game menu': 'Speed, options, help, saving and leaving.',
 }
 // By icon, for everything else.
@@ -177,6 +187,7 @@ export function explain(row, part = null) {
   if (row.tip) return row.tip
   if (part !== null && parts[part]) return parts[part]
   if (named[row.label]) return named[row.label]
+  if (/^\d+ .+ for \d+ /.test(row.label || '')) return 'Press it to swap. The first is what you get.'
   // A row of a list: somebody, or somewhere.
   if (names.includes(row.label?.split(',')[0])) return 'One of your people. The bar is their health.'
   if (/ \d\d$/.test(row.label || '')) return 'A building. Press it to see what can be done there.'

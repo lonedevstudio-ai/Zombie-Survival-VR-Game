@@ -47,8 +47,9 @@ export function makeRenderer(useMap) {
 // vertical faces and drawing the lowest surfaces first gives a top-down atlas.
 const cache = new WeakMap()
 function atlas(geometry, base) {
-  const old = cache.get(geometry)
-  if (old) return old
+  const version = geometry.userData.version || 0,
+    old = cache.get(geometry)
+  if (old?.version === version) return old.canvas
   const canvas = document.createElement('canvas')
   canvas.width = W * 8
   canvas.height = H * 8
@@ -78,7 +79,7 @@ function atlas(geometry, base) {
     ctx.fill()
     ctx.stroke()
   }
-  cache.set(geometry, canvas)
+  cache.set(geometry, { canvas, version })
   return canvas
 }
 // Walls and signs are already boxes, so seen from above each one is a rectangle.
@@ -139,12 +140,13 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
   rect('#996e44', -1, -1, W + 2, H + 2)
   rect('#ffda96', -0.55, -0.55, W + 1.1, H + 1.1)
   c.drawImage(atlas(town.geometry, surface.material.map.image), 0, 0, W, H)
+  c.drawImage(atlas(board.land.geometry), 0, 0, W, H)
   if (walls.mesh.visible) c.drawImage(plan(walls), 0, 0, W, H)
   c.fillStyle = 'rgba(14,28,68,' + Math.max(0, (1 - light.r) * 0.74) + ')'
   c.fillRect(0, 0, W, H)
   if (light.b < 0.7 && light.r > 0.45) rect('rgba(255,138,54,.12)', 0, 0, W, H)
   const room = root.getObjectByName('Facility interior')
-  const busyAt = new Set(s?.jobs.map((j) => (j && j.op !== 'trade' ? j.id : -1)))
+  const busyAt = new Set(s?.jobs.map((j) => (j && !['trade', 'gather'].includes(j.op) ? j.id : -1)))
   for (const b of buildings) {
     const q = s?.sites[b.id]
     c.save()
@@ -187,10 +189,19 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
     c.restore()
   }
   if (room) c.drawImage(atlas(room.geometry), 0, 0, W, H)
+  for (const k of s?.wanted || []) rect('#ffc83d', board.spots[k].x - 0.5, board.spots[k].y - 0.5, 1, 1)
+  for (const { ring } of board.rings)
+    if (ring.visible) {
+      c.lineWidth = 0.35
+      c.strokeStyle = '#ffd674'
+      c.beginPath()
+      c.arc(ring.position.x / U + W / 2, H / 2 - ring.position.y / U, ring.scale.x / U, 0, Math.PI * 2)
+      c.stroke()
+    }
   if (s && crowd?.frames[crowd.slot]) {
     for (const j of s.jobs)
       if ((j?.arrived || j?.evacuated) && j.total) {
-        const b = buildings[j.id]
+        const b = j.op === 'gather' ? { ...board.spots[j.spot], h: 3 } : buildings[j.id]
         rect('#172429', b.x - 3.5, b.y - b.h * 0.55 - 1.8, 7, 0.75)
         rect(
           j.evacuated ? '#ff6644' : '#ffc05a',

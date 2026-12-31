@@ -164,7 +164,7 @@ export class SurfaceIndex {
     for (const mesh of meshes) {
       mat.multiplyMatrices(inv, mesh.matrixWorld)
       const g = mesh.geometry,
-        p = g.attributes.position,
+        p = mesh.userData.solid || g.attributes.position,
         id = g.index
       const point = (i) =>
         v()
@@ -176,6 +176,8 @@ export class SurfaceIndex {
         t.mesh = mesh
         t.vertex = i
         t.castId = 0
+        // One flag for each triangle, set while it is not there to be touched.
+        t.gone = mesh.userData.hidden || null
         const { a, b, c } = t
         this.bounds.expandByPoint(a).expandByPoint(b).expandByPoint(c)
         t.minZ = Math.min(a.z, b.z, c.z)
@@ -223,6 +225,7 @@ export class SurfaceIndex {
         for (const t of bucket) {
           if (t.castId === stamp) continue
           t.castId = stamp
+          if (t.gone?.[t.vertex / 3]) continue
           if (!ray.intersectTriangle(t.a, t.b, t.c, false, this.tmp)) continue
           const dist = this.tmp.distanceToSquared(ray.origin)
           if (dist < best) {
@@ -257,6 +260,7 @@ export class SurfaceIndex {
         if (!bucket) continue
         for (let i = 0; i < bucket.length; i++) {
           const t = bucket[i]
+          if (t.gone?.[t.vertex / 3]) continue
           const dz = Math.max(0, t.minZ - p.z, p.z - t.maxZ)
           if (dz * dz > best || (allow && !allow(t))) continue
           t.closestPointToPoint(p, this.tmp)

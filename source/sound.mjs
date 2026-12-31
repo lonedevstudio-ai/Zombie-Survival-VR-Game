@@ -1,3 +1,4 @@
+import { kindOf } from './harvest.mjs'
 import { Vector3 } from './three.mjs'
 import { W, H, U } from './layout.mjs'
 
@@ -336,15 +337,18 @@ export function soundscape(settings, buildings, createBank) {
     for (let i = 0; i < state.jobs.length; i++) {
       const j = state.jobs[i]
       if (!j?.arrived || !j.total || j.stalled || !state.hp[i] || state.care[i]) continue
-      const key = /^(wall|repair|bench|upgrade|sector|school|nursery|residence)/.test(j.op)
-        ? 'wood'
-        : j.op === 'scavenge'
-          ? 'search'
-          : j.role === 'Blacksmith'
-            ? 'iron'
-            : j.role === 'Carpenter'
-              ? 'wood'
-              : null
+      const key =
+        j.op === 'gather'
+          ? kindOf(j.good).sound
+          : /^(wall|repair|bench|upgrade|sector|school|nursery|residence)/.test(j.op)
+            ? 'wood'
+            : j.op === 'scavenge'
+              ? 'search'
+              : j.role === 'Blacksmith'
+                ? 'iron'
+                : j.role === 'Carpenter'
+                  ? 'wood'
+                  : null
       if (key) options.push({ key, i })
     }
     if (options.length) {

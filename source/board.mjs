@@ -1,5 +1,6 @@
 import * as T from './three.mjs'
 import { W, H, U, edges, nodes, river, randomSeed } from './layout.mjs'
+import { SPOT, growth } from './harvest.mjs'
 
 export const textures = { ground: [2048, 1408], display: [512, 256], menu: [1024, 1024] }
 export function limitedTexture(canvas, name) {
@@ -293,7 +294,8 @@ export function buildBoard() {
     }
   }
   const trees = []
-  // Small silhouettes. All buildings, trunks and canopies share one draw call.
+  // Small silhouettes. Everything that grows back shares one draw call.
+  const land = growing()
   for (let i = 0; i < 870; i++) {
     let x = rand() * W,
       y = rand() * H
@@ -320,10 +322,18 @@ export function buildBoard() {
       shade = [0x345b42, 0x426b48, 0x597942, 0x3b6445, 0x547440][i % 5]
     oval(x + 0.9, y + 1, r * 1.1, r * 0.88, '#29352355', 0.5)
     trees.push([x, y])
-    batch.cone(x, y, 0, 0.44, 2.6, 4, 0x664e36)
-    batch.cone(x, y, 0.83, r, h * 0.84, 6, shade, i)
-    if (i % 2 === 0) batch.cone(x, y, h * 0.4, r * 0.78, h * 0.7, 5, shade, i + 0.3)
+    land.add('tree', x, y, r, h, (b, spent) => {
+      if (spent) {
+        b.box(x, y, 0, 0.8, 0.8, 0.75, 0x6e5238, i)
+        b.box(x, y, 0.75, 0.62, 0.62, 0.05, 0xd9b27c, i)
+        return
+      }
+      b.cone(x, y, 0, 0.44, 2.6, 4, 0x664e36)
+      b.cone(x, y, 0.83, r, h * 0.84, 6, shade, i)
+      if (i % 2 === 0) b.cone(x, y, h * 0.4, r * 0.78, h * 0.7, 5, shade, i + 0.3)
+    })
   }
+  scatter(land, clear, oval)
   // Printed compass, scale and a fine inset border.
   c.strokeStyle = '#413e2b'
   c.lineWidth = 0.24
@@ -356,23 +366,266 @@ export function buildBoard() {
   for (const y of [-0.48, H + 0.48]) batch.box(W / 2, y, -2, W + 2, 1, 2.55, 0xd7ae6a)
   for (const x of [-0.48, W + 0.48]) batch.box(x, H / 2, -2, 1, H, 2.55, 0xd7ae6a)
   const town = batch.finish()
-  root.add(surface, town)
+  root.add(surface, town, land.finish())
   function buildingAt(vertex) {
     if (!(vertex >= firstBuilding)) return
     return buildings.find((b) => b.end > vertex)
   }
   const markers = buildingMarkers(root, town, buildings, firstBuilding)
+  const rings = land.rings(root)
   return {
     root,
     surface,
     town,
-    colliders: [surface, town],
+    land: land.mesh,
+    spots: land.spots,
+    spotAt: land.at,
+    tend: land.tend,
+    rings,
+    colliders: [surface, town, land.mesh],
     trees,
     buildings,
     firstBuilding,
     buildingAt,
-    ...markers,
+    highlight(id) {
+      rings.forEach((r) => r.show(-1))
+      markers.highlight(id)
+    },
+    clearHover() {
+      rings.forEach((r) => r.show(-1))
+      markers.clearHover()
+    },
+    // Buildings light up. Anything smaller gets a ring round it.
+    hover(side, id) {
+      rings[side].show(id - SPOT)
+      markers.hover(side, id < SPOT ? id : -1)
+    },
   }
+}
+// Trees, rocks and crops, each with a full shape and what is left once it has
+// been used. Only the points of a spot that changes are sent to the graphics card.
+function growing() {
+  const batch = new Batch(),
+    spots = [],
+    owner = []
+  let mesh, full, stage, hidden
+  const STAGES = 8
+  function add(kind, x, y, r, tall, draw) {
+    const key = spots.length,
+      from = batch.pos.length / 3
+    draw(batch, false)
+    const mid = batch.pos.length / 3
+    draw(batch, true)
+    const to = batch.pos.length / 3
+    spots.push({ key, kind, x, y, r, tall, from, mid, to })
+    while (owner.length < to / 3) owner.push(key)
+  }
+  function shape(p, n) {
+    if (stage[p.key] === n) return
+    stage[p.key] = n
+    const pos = mesh.geometry.attributes.position,
+      x = (p.x - W / 2) * U,
+      y = (H / 2 - p.y) * U,
+      ready = n === STAGES,
+      // Nothing for the first hours, then a small one that gets bigger.
+      size = ready ? 1 : n < 2 ? 0 : 0.12 + n * 0.09
+    for (let i = p.from; i < p.to; i++) {
+      const k = i < p.mid ? size : ready ? 0 : 1
+      pos.setXYZ(i, x + (full[i * 3] - x) * k, y + (full[i * 3 + 1] - y) * k, full[i * 3 + 2] * k)
+      hidden[Math.floor(i / 3)] = i < p.mid === ready ? 0 : 1
+    }
+    pos.addUpdateRange(p.from * 3, (p.to - p.from) * 3)
+    pos.needsUpdate = true
+    mesh.geometry.userData.version = (mesh.geometry.userData.version || 0) + 1
+  }
+  return {
+    spots,
+    add,
+    at: (vertex) => spots[owner[Math.floor(vertex / 3)]],
+    get mesh() {
+      return mesh
+    },
+    finish() {
+      mesh = batch.finish()
+      mesh.name = 'Land'
+      full = mesh.geometry.attributes.position.array.slice()
+      hidden = new Uint8Array(full.length / 9)
+      stage = new Int8Array(spots.length).fill(-1)
+      // Pointing and grabbing use the full shapes, less whatever is not there.
+      mesh.userData.solid = new T.BufferAttribute(full, 3)
+      mesh.userData.hidden = hidden
+      for (const p of spots) shape(p, STAGES)
+      mesh.geometry.attributes.position.clearUpdateRanges()
+      return mesh
+    },
+    tend(s, tick) {
+      for (const p of spots) shape(p, s ? Math.floor(growth(s, p.key, tick) * STAGES) : STAGES)
+    },
+    rings: (root) =>
+      ['Left', 'Right'].map((side) => {
+        const ring = new T.Mesh(
+          new T.RingGeometry(0.86, 1.08, 28),
+          new T.MeshBasicMaterial({
+            color: 0xffd674,
+            side: T.DoubleSide,
+            depthTest: false,
+            toneMapped: false,
+          }),
+        )
+        ring.name = side + ' spot hover'
+        ring.renderOrder = 7
+        ring.visible = false
+        root.add(ring)
+        return {
+          ring,
+          show(key) {
+            const p = spots[key]
+            ring.visible = !!p
+            if (!p) return
+            ring.position.set((p.x - W / 2) * U, (H / 2 - p.y) * U, 0.002)
+            ring.scale.setScalar((p.r + 0.7) * U)
+          },
+        }
+      }),
+  }
+}
+// Everything but the trees, spread evenly and clear of roads, houses and water.
+function scatter(land, clear, oval) {
+  const rand = randomSeed(9127)
+  const free = (x, y, r) =>
+    x > 5 &&
+    y > 5 &&
+    x < 187 &&
+    y < 123 &&
+    !(x > 165 && y < 27) &&
+    !(x < 48 && y > 108) &&
+    Math.abs(x - river(y)) > 6.4 + r &&
+    clearance(x, y) > 3.3 + r &&
+    clear(x, y, r + 2.2) &&
+    land.spots.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 > (p.r + r + 0.35) ** 2)
+  function spread(kind, count, r, tall, draw) {
+    const mine = []
+    for (let n = 0; n < count; n++) {
+      let best = -1,
+        at
+      for (let k = 0, tries = 0; k < 12 && tries < 900; tries++) {
+        const x = rand() * W,
+          y = rand() * H
+        if (!free(x, y, r)) continue
+        k++
+        // Nobody should have to go far from a road for any of it.
+        const gap =
+          Math.min(40, ...mine.map((p) => Math.hypot(p[0] - x, p[1] - y))) - Math.max(0, clearance(x, y) - 9)
+        if (gap > best) {
+          best = gap
+          at = [x, y]
+        }
+      }
+      if (!at) continue
+      mine.push(at)
+      const [x, y] = at,
+        a = rand() * Math.PI,
+        turn = rand()
+      land.add(kind, x, y, r, tall, (b, spent) => {
+        const c = Math.cos(a),
+          s = Math.sin(a),
+          put = (u, v, z, w, d, h, col, spin = 0) =>
+            b.box(x + u * c - v * s, y + u * s + v * c, z, w, d, h, col, a + spin)
+        draw(
+          put,
+          spent,
+          (u, v, z, r, h, n, col) => b.cone(x + u * c - v * s, y + u * s + v * c, z, r, h, n, col, a),
+          turn,
+        )
+      })
+    }
+  }
+  spread('crop', 44, 1.9, 1.6, (box, spent) => {
+    box(0, 0, 0.02, 3.6, 2.8, 0.12, 0x7a5c3a)
+    for (let row = -1; row <= 1; row++)
+      if (spent) box(0, row * 0.85, 0.14, 3.3, 0.3, 0.1, 0x94714a)
+      else
+        for (let k = -2; k <= 2; k++) {
+          box(k * 0.68, row * 0.85, 0.12, 0.46, 0.46, 0.85, (k + row) % 2 ? 0xe3b844 : 0xd6a535, 0.5)
+          box(k * 0.68, row * 0.85, 0.97, 0.26, 0.26, 0.4, 0xf6d978, 0.2)
+        }
+  })
+  spread('rock', 28, 1.5, 2, (box, spent, cone) => {
+    if (spent) {
+      for (const [u, v] of [
+        [-0.8, 0.3],
+        [0.5, -0.6],
+        [0.9, 0.5],
+        [-0.1, 0.9],
+      ])
+        box(u, v, 0, 0.5, 0.42, 0.25, 0x9a9c96, u)
+      return
+    }
+    cone(-0.3, 0, 0, 1.35, 2.1, 5, 0xa9aba6)
+    cone(0.85, 0.45, 0, 0.85, 1.25, 5, 0x8e918d)
+    cone(0.3, -0.95, 0, 0.7, 0.95, 4, 0xbcbdb6)
+  })
+  spread('spring', 26, 1.4, 0.7, (box, spent) => {
+    box(0, 0, 0.02, 2, 2, 0.16, spent ? 0x8b7450 : 0x3fa9cf, 0.4)
+    if (!spent) box(-0.2, 0.1, 0.18, 0.9, 0.7, 0.03, 0xa6e6f5, 0.9)
+    for (let k = 0; k < 7; k++) {
+      const t = (k / 7) * Math.PI * 2
+      box(Math.cos(t) * 1.2, Math.sin(t) * 1.2, 0, 0.62, 0.5, 0.42, k % 2 ? 0xb8b7ab : 0x9b9b92, t)
+    }
+  })
+  spread('herb', 18, 1.3, 1, (box, spent, cone) => {
+    for (const [u, v, w] of [
+      [-0.6, 0.2, 0.62],
+      [0.5, 0.5, 0.55],
+      [0.25, -0.6, 0.6],
+    ]) {
+      cone(u, v, 0, spent ? w * 0.6 : w, spent ? 0.4 : 0.9, 6, spent ? 0x8b8455 : 0x5b9a4c)
+      if (!spent) box(u, v, 0.62, 0.36, 0.36, 0.36, 0xb679e0, 0.4)
+    }
+  })
+  spread('scrap', 20, 1.6, 1.4, (box, spent) => {
+    box(0, 0, 0.01, 2.6, 2, 0.1, 0x5d5348)
+    if (spent) return box(0.6, 0.3, 0.1, 0.5, 0.3, 0.2, 0x8a5b3c, 0.7)
+    box(-0.5, 0.1, 0.1, 1.2, 0.9, 0.7, 0x9c5a36, 0.3)
+    box(0.55, -0.3, 0.1, 0.9, 1, 0.5, 0x6f7f86, -0.5)
+    box(0.1, 0.4, 0.6, 0.9, 0.5, 0.5, 0xb8743f, 0.9)
+    box(-0.2, -0.3, 0.8, 0.5, 0.5, 0.4, 0x4f6a78, 0.2)
+  })
+  spread('metal', 12, 1.6, 1.8, (box, spent) => {
+    box(0, 0, 0, 2.4, 1.3, 0.35, 0x4a4f52)
+    if (spent) return
+    box(-0.4, 0, 0.35, 1.3, 1.1, 0.9, 0xc2542f)
+    box(0.75, 0, 0.35, 0.7, 0.8, 0.55, 0x8d989c)
+    box(-0.7, 0, 1.25, 0.25, 0.25, 0.6, 0x35393b)
+    for (const u of [-0.9, 0.85]) for (const v of [-0.75, 0.75]) box(u, v, 0, 0.7, 0.25, 0.7, 0x26292b)
+  })
+  spread('cloth', 11, 1.6, 1.7, (box, spent, cone) => {
+    if (spent) {
+      for (const [u, v] of [
+        [-0.9, -0.7],
+        [0.9, -0.7],
+        [0.9, 0.7],
+        [-0.9, 0.7],
+      ])
+        box(u, v, 0, 0.14, 0.14, 0.9, 0x8a6a45)
+      return
+    }
+    cone(0, 0, 0, 1.55, 1.8, 4, 0xe9e2cf)
+    cone(0, 0, 0.9, 0.85, 1, 4, 0xd5694c)
+  })
+  spread('planks', 16, 1.5, 1.2, (box, spent) => {
+    for (const u of [-0.8, 0.8]) box(u, 0, 0, 0.25, 1.5, 0.2, 0x6b4e33)
+    if (spent) return
+    for (let z = 0; z < 4; z++)
+      for (let k = -1; k <= 1; k++)
+        box(0, k * 0.46, 0.2 + z * 0.24, 2.5, 0.4, 0.2, (z + k) % 2 ? 0xe0b67c : 0xcb9d62)
+  })
+  spread('tools', 9, 1.1, 1, (box, spent) => {
+    box(0, 0, 0, 1.6, 0.95, 0.6, spent ? 0x5d4630 : 0x2f7fae)
+    if (spent) return box(0, 0.6, 0, 1.6, 0.15, 0.75, 0x5d4630)
+    box(0, 0, 0.6, 1.65, 1, 0.22, 0x55a7d4)
+    box(0, -0.5, 0.35, 0.3, 0.1, 0.3, 0xffd569)
+  })
 }
 
 // Boxes the graphics card shapes by itself: one line of numbers for each, not

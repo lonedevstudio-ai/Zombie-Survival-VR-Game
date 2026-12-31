@@ -138,7 +138,7 @@ export function combat(s, B, sim, near, { note, lost, town, leave }) {
     // A bite cannot be hidden from a group that saw it happen.
     if (care.infected && !care.shown && s.hp[i] && witnessed(i)) {
       care.shown = true
-      note('The group saw ' + names[i] + ' get bitten')
+      note('The group saw ' + names[i] + ' get bitten, and is telling everyone')
     }
     if (!s.hp[i]) lost(i)
   }

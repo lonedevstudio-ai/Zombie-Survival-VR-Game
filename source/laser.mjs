@@ -1,4 +1,5 @@
 import * as T from './three.mjs'
+import { SPOT } from './harvest.mjs'
 
 export const neutral = () => [0, 0, 0, 0, 0, 0]
 const zero = neutral(),
@@ -61,6 +62,7 @@ export function fingerLaser(scene, board, surfaces, side) {
     aimed = v()
   const last = board.buildings.at(-1).end
   const buildingFace = (t) => t.mesh === board.town && t.vertex >= board.firstBuilding && t.vertex < last
+  const growing = (t) => t.mesh === board.land
   const result = {
     target: -1,
     glass: null,
@@ -180,14 +182,21 @@ export function fingerLaser(scene, board, surfaces, side) {
         hit = !!face
         if (face) place = aimed.copy(end)
         if (face && buildingFace(face)) target = board.buildingAt(face.vertex).id
+        else if (face && growing(face)) target = SPOT + board.spotAt(face.vertex).key
         // Small roofs far away deserve more help than big ones close up. Snap
-        // the dot to the actual wall, never select through trees or the board.
+        // the dot to the actual wall, never select through trees or the board. Then the same for a tree or rock.
         else if (face?.mesh === board.surface) {
           const kind = Math.max(0.0035 * scale, 0.011 * end.distanceTo(eye)),
             edge = index.closest(end, Math.min(0.009, kind), nearest, buildingFace)
           if (edge) {
             target = board.buildingAt(edge.vertex).id
             end.copy(nearest)
+          } else {
+            const spot = board.land && index.closest(end, Math.min(0.006, kind * 0.6), nearest, growing)
+            if (spot) {
+              target = SPOT + board.spotAt(spot.vertex).key
+              end.copy(nearest)
+            }
           }
         }
         if (close && target < 0) {

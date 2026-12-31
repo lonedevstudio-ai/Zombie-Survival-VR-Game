@@ -27,6 +27,7 @@ import {
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
 import { armed, equip, wants, word } from './kit.mjs'
+import { kinds, grown, worker } from './harvest.mjs'
 const plain = (good) => slug(good).toLowerCase()
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const has = (q, k, n = 1) => (q.local[k] || 0) >= n
@@ -45,8 +46,10 @@ const reservedOutput = (s, id) => {
 }
 // How far people will go for a meal, in metres, and what one pair of hands carries.
 export const TABLE = 45
+// The most spots that can be marked at once.
+export const WANTED = 40
 export const load = (c) => 4 + skill(c, 'Supply runner')
-export function settlement(s, B, sim, near, { note, release, path, road, scuffle, lost }) {
+export function settlement(s, B, sim, near, { note, release, path, road, scuffle, lost, spots, reach }) {
   const sites = s.sites
   const buff = (key, id) =>
     s.buffs[key]?.until > sim.tick && (s.radio || dist(B[id], B[s.buffs[key].id]) <= 48)
@@ -124,6 +127,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       if (r) r.priority = [1, 2, 3].includes(c.priority) ? c.priority : (r.priority % 3) + 1
       return
     }
+    if (op === 'gather') return want(c.spot)
     if (op === 'check') {
       const care = s.care[who]
       if (!care?.hidden || !s.hp[who]) return
@@ -210,6 +214,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       }
       return
     }
+    if (op.startsWith('field')) return
     const r = spec(s, id, op),
       l = lock(s, id, op, r)
     if (l) return note(l)
@@ -428,6 +433,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     for (const [i, c] of s.crew.entries())
       if (c.home >= 0 && s.hp[i] && !s.jobs[i] && !unwell(s, i)) onSite(i, c.home)
     fetchMeals()
+    gather()
     outfit()
   }
   // When a builder has been driven off, somebody free who is standing at the gate
@@ -450,6 +456,113 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       walk(who, j)
       note(names[who] + ' has taken over from ' + names[i] + ' at ' + title(j.id, sites[j.id]))
     }
+  }
+  // The player has pressed a tree, a rock or a patch of crops.
+  function want(key) {
+    const p = spots[key]
+    if (!p) return
+    const kind = kinds[p.kind],
+      who = worker(s, key)
+    if (!grown(s, key, sim.tick)) return note(kind.rest + '. It needs a day to come back')
+    if (s.wanted.includes(key)) {
+      s.wanted = s.wanted.filter((k) => k !== key)
+      if (who >= 0) cancel(who)
+      return
+    }
+    if (!reach(p)) return note('Nobody can get to that')
+    if (s.wanted.length >= WANTED) return note('That is plenty to be going on with')
+    s.wanted.push(key)
+    gather()
+    if (worker(s, key) < 0) note(kind.title + ' marked. Somebody will go when they are free')
+  }
+  // Send free people to what has been marked, nearest first.
+  function gather() {
+    s.wanted = s.wanted.filter((k) => spots[k] && grown(s, k, sim.tick))
+    for (const k in s.cut) if (grown(s, k, sim.tick)) delete s.cut[k]
+    for (const key of s.wanted) {
+      if (worker(s, key) >= 0) continue
+      const p = spots[key],
+        { good, n, sec, label } = kinds[p.kind],
+        at = reach(p)
+      if (!at) continue
+      const away = (b) => Math.hypot(b.x - p.x, b.y - p.y),
+        coming = (id) => s.jobs.reduce((k, j) => k + (j?.op === 'gather' && j.id === id ? j.n : 0), 0)
+      let id = -1,
+        near = Infinity
+      for (const [k, q] of sites.entries()) {
+        if (!table(k) || room(s, k) - coming(k) < n) continue
+        const r = away(B[k]) + (protectedSite(q) ? 0 : 20)
+        if (r < near) {
+          near = r
+          id = k
+        }
+      }
+      if (id < 0) continue
+      let who = -1,
+        best = Infinity
+      for (const [i, c] of s.crew.entries()) {
+        if (!s.hp[i] || !free(s.jobs[i]) || s.care[i]?.route || sim.agents[i].escape) continue
+        // The field crew go first, then whoever is waiting about at a base.
+        const r = away({ x: sim.data[i * 9], y: sim.data[i * 9 + 1] }) + (c.home < 0 ? 0 : 60)
+        if (r < best) {
+          best = r
+          who = i
+        }
+      }
+      if (who < 0) return
+      const j = {
+        op: 'gather',
+        id,
+        spot: key,
+        at,
+        good,
+        n,
+        label,
+        role: 'Supply runner',
+        total: sec * 10,
+        done: 0,
+      }
+      s.jobs[who] = j
+      Object.assign(sim.agents[who], { busy: true, safe: false, until: 0 })
+      path(j, who, id, at)
+      j.arrived = false
+    }
+  }
+  // Free members of their group who are with them lend a hand.
+  const helpers = (i, j) =>
+    (groupOf(s, i)?.members || []).filter(
+      (k) =>
+        k !== i &&
+        s.hp[k] &&
+        !unwell(s, k) &&
+        !s.jobs[k] &&
+        (sim.agents[k].helping === j.id ||
+          Math.hypot(sim.data[k * 9] - sim.data[i * 9], sim.data[k * 9 + 1] - sim.data[i * 9 + 1]) < 8),
+    ).length
+  // At the spot. Once it is done they carry it home like any other load.
+  function reap(i, j) {
+    const c = s.crew[i]
+    sim.agents[i].safe = false
+    if (!grown(s, j.spot, sim.tick)) return release(i)
+    j.arrived = true
+    j.done +=
+      (1 + 0.5 * helpers(i, j)) *
+      (c.hungry ? 0.5 : 1) *
+      (c.dry ? 0.8 : 1) *
+      (1 + 0.12 * (skill(c, 'Supply runner') - 1))
+    if (j.done < j.total) return
+    s.cut[j.spot] = sim.tick
+    s.wanted = s.wanted.filter((k) => k !== j.spot)
+    award(c, 'Supply runner', 1)
+    walk(i, {
+      op: 'trade',
+      id: j.id,
+      to: j.id,
+      good: j.good,
+      cargo: j.n,
+      planned: 0,
+      label: 'Deliver ' + j.good,
+    })
   }
   // Anyone with nothing to eat or drink in reach goes to a base that has some.
   // After dark only somebody already wasting away will risk it.
@@ -805,6 +918,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     release(i)
   }
   function advance(i, j) {
+    if (j.op === 'gather') return reap(i, j)
     const q = sites[j.id],
       a = sim.agents[i],
       c = s.crew[i]
@@ -854,18 +968,8 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     }
     j.stalled = ''
     const tier = skill(c, j.role)
-    // Free members of their group who are with them lend a hand.
-    const helpers = (groupOf(s, i)?.members || []).filter(
-      (k) =>
-        k !== i &&
-        s.hp[k] &&
-        !unwell(s, k) &&
-        !s.jobs[k] &&
-        (sim.agents[k].helping === j.id ||
-          Math.hypot(sim.data[k * 9] - sim.data[i * 9], sim.data[k * 9 + 1] - sim.data[i * 9 + 1]) < 8),
-    ).length
     j.done +=
-      (1 + 0.5 * helpers) *
+      (1 + 0.5 * helpers(i, j)) *
       (j.op === 'clear' && !armed(c.kit) ? 0.65 : 1) *
       (c.hungry ? 0.5 : 1) *
       (c.dry ? 0.8 : 1) *

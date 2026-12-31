@@ -1,5 +1,6 @@
 // The headset: a menu on glass, a sign above the map, a name tag over the roof
 // you point at, and a watch. Every surface uses the same dot, touch and press.
+import { SPOT } from './harvest.mjs'
 import * as T from './three.mjs'
 import { fingerLaser } from './laser.mjs'
 import { paintMenu, paintSign, paintTag, paintWatch, SIGN, TAG, WIDE } from './hologram.mjs'
@@ -390,9 +391,11 @@ export function immersive(scene, board, ui) {
       paintTag(tag.c, about)
       tag.tex.needsUpdate = true
     }
-    const b = board.buildings[id],
+    const b = id < SPOT ? board.buildings[id] : board.spots[id - SPOT],
       m = tag.mesh
-    board.root.localToWorld(m.position.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, b.height * 0.003))
+    board.root.localToWorld(
+      m.position.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, (b.height ?? b.tall) * 0.003),
+    )
     const d = m.position.distanceTo(eye)
     faceEye(m.position, m.quaternion)
     m.scale.setScalar(T.MathUtils.clamp(d * 1.75, 0.55, 2.4))
@@ -619,7 +622,12 @@ export function immersive(scene, board, ui) {
       // Dwell opens a site only. Jobs always need a deliberate press.
       if (a.trigger || (a.grip > 0.32 && !a.aiming)) st.since = now
       const dwell =
-        g.dwell !== false && !open && target !== st.skip && (a.grip <= 0.32 || a.aiming) && !a.trigger
+        g.dwell !== false &&
+        !open &&
+        target < SPOT &&
+        target !== st.skip &&
+        (a.grip <= 0.32 || a.aiming) &&
+        !a.trigger
       const fraction = dwell ? (now - st.since) / 600 : 0
       laser.progress(fraction)
       const rank = a.click ? 3 : fraction >= 1 ? 1 : 0

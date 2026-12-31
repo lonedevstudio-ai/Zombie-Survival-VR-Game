@@ -6,6 +6,7 @@ import { Crowd } from './crowd.mjs'
 import { controllers, pointerControls } from './controls.mjs'
 import { immersive } from './xr.mjs'
 import { habitat } from './habitat.mjs'
+import { SPOT, survey } from './harvest.mjs'
 import { governor } from './quality.mjs'
 import { makeRenderer } from './flat.mjs'
 import { neutral } from './laser.mjs'
@@ -179,7 +180,15 @@ function start(level, key, save) {
   crowd = new Crowd(root, worker, report)
   marks.attach(crowd)
   scenario = structuredClone(save?.s.settings || prefs.scenario)
-  worker.postMessage({ start: true, level, trees: board.trees, buildings: B, save, settings: scenario })
+  worker.postMessage({
+    start: true,
+    level,
+    trees: board.trees,
+    spots: board.spots.map(({ key, kind, x, y, r }) => ({ key, kind, x, y, r })),
+    buildings: B,
+    save,
+    settings: scenario,
+  })
   pointer.home()
   hands.start()
   document.body.classList.remove('opening')
@@ -218,6 +227,7 @@ function report(d) {
   if (d.frame) marks.move(d.frame.people)
   if (!d.s) return
   marks.update(s, tick)
+  board.tend(s, tick)
   if (!s.hp.some(Boolean) && !fallen) {
     fallen = paused = true
     go('lost')
@@ -387,6 +397,7 @@ function select(i) {
 // Choosing a roof on the map starts afresh, so Back closes its menu instead of
 // touring every roof looked at before it.
 function choose(i) {
+  if (i >= SPOT) return worker?.postMessage({ command: { op: 'gather', spot: i - SPOT } })
   if (mode === 'building') {
     if (id === i) return
     trail.length = 0
@@ -720,21 +731,28 @@ function strip(now, alerts, step, bell) {
 const hitPoint = new T.Vector3()
 function target(ray) {
   const hit = index.trace(ray.ray, hitPoint)
-  if (hit?.mesh === board.town) return board.buildingAt(hit.vertex)
+  if (hit?.mesh === board.town) return board.buildingAt(hit.vertex)?.id
+  if (hit?.mesh === board.land) return SPOT + board.spotAt(hit.vertex).key
+}
+// A few words on whatever is being pointed at.
+function about(i) {
+  if (i < SPOT) return profile(s, i)
+  const p = survey(s, board.spots[i - SPOT], tick, names)
+  return { ...p, icon: p.icon || goodIcon(p.good) }
 }
 function hover(ray, e) {
-  const b = ray && s && (!mode || mode === 'building') && !presenting() ? target(ray) : null,
+  const b = ray && s && (!mode || mode === 'building') && !presenting() ? target(ray) : undefined,
     label = $('label')
-  if (!b) {
+  if (b === undefined) {
     board.clearHover()
     label.hidden = true
     return
   }
-  board.hover(0, b.id)
+  board.hover(0, b)
   // A finger covers what it points at, so only a mouse gets the name tag.
   label.hidden = e?.pointerType !== 'mouse'
   if (label.hidden) return
-  const p = profile(s, b.id)
+  const p = about(b)
   if (label.dataset.for !== p.title + p.line) {
     label.dataset.for = p.title + p.line
     const name = document.createElement('b'),
@@ -751,9 +769,9 @@ function hover(ray, e) {
 function pick(ray) {
   if (!s) return
   const b = target(ray)
-  if (b) {
+  if (b !== undefined) {
     audio.cue('press')
-    choose(b.id)
+    choose(b)
   } else if (mode === 'building') go('')
 }
 
@@ -890,7 +908,7 @@ const vr = immersive(scene, board, {
     xr: presenting(),
     vibration: prefs.vibration,
   }),
-  describe: (i) => (s ? profile(s, i) : null),
+  describe: (i) => (s ? about(i) : null),
   cue: audio.cue,
   back,
   close: () => go(worker ? '' : 'home'),
@@ -1123,7 +1141,7 @@ function lighting() {
     .copy(night)
     .lerp(day, bright)
     .lerp(gold, glow * 0.6)
-  for (const m of [board.surface, board.town, walls.mesh]) m.material.color.copy(light)
+  for (const m of [board.surface, board.town, board.land, walls.mesh]) m.material.color.copy(light)
   lamps.visible = pools.visible = bright < 0.55
   pools.material.uniforms.intensity.value = Math.max(0, 0.55 - bright) * 0.52
   sky

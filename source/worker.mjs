@@ -15,7 +15,7 @@ import {
   names,
   title,
 } from './economy.mjs'
-import { migrate, totals, credit, skill, protectedSite, unwell, reveal } from './rules.mjs'
+import { migrate, totals, credit, skill, protectedSite, unwell, reveal, afield } from './rules.mjs'
 import { settlement, workPoint, indoors, leaveGroup } from './town.mjs'
 import { slug } from './catalog.mjs'
 import { equip, hands, armed, fires } from './kit.mjs'
@@ -55,6 +55,7 @@ function road(p) {
 }
 function start(d) {
   B = d.buildings
+  footing = null
   near = neighbours(B)
   // The street corner closest to each building.
   streets = B.map((b) =>
@@ -126,7 +127,16 @@ function start(d) {
   if (!d.save)
     for (let i = 0; i < levels[d.level].armed; i++) s.crew[i].kit = { hand: ['Melee', hands.Melee.uses] }
   ai = behaviour(sim, s, B, d.trees, road)
-  town = settlement(s, B, sim, near, { note, release, path, road, lost, scuffle: (i) => fights.scuffle(i) })
+  town = settlement(s, B, sim, near, {
+    note,
+    release,
+    path,
+    road,
+    lost,
+    spots: d.spots || [],
+    reach,
+    scuffle: (i) => fights.scuffle(i),
+  })
   fights = combat(s, B, sim, near, {
     note,
     lost,
@@ -177,6 +187,11 @@ const company = (i, id, near = 0) =>
 function resume(i, j) {
   sim.agents[i].safe = false
   if (!j) return release(i)
+  if (afield(j)) {
+    path(j, i, j.id, j.at)
+    j.arrived = false
+    return
+  }
   path(
     j,
     i,
@@ -185,6 +200,29 @@ function resume(i, j) {
   )
   if (indoors(j)) j.route.push(workPoint(B[j.id], j.station ?? 1))
   j.arrived = false
+}
+// Somewhere to stand beside a spot, if anybody can get to it at all.
+let footing
+function reach(spot) {
+  footing ??= new Map()
+  if (footing.has(spot.key)) return footing.get(spot.key)
+  const { blocked, idx, nearest, links } = ai.map
+  if (!footing.open) {
+    const from = nearest(nodes[0]),
+      open = (footing.open = new Set([from]))
+    for (const k of open) for (const n of links[k]) open.add(n)
+  }
+  let at = null
+  for (const far of [0.45, 0.9, 1.5])
+    for (let n = 0; n < 12 && !at; n++) {
+      const a = (n * Math.PI) / 6,
+        // Trees are walked up to. Everything else is low enough to stand by.
+        r = (spot.kind === 'tree' ? 0.7 : spot.r * 0.8) + far,
+        p = [spot.x + r * Math.cos(a), spot.y + r * Math.sin(a)]
+      if (!blocked[idx(...p)] && footing.open.has(nearest(p))) at = p
+    }
+  footing.set(spot.key, at)
+  return at
 }
 function path(j, who, id, point) {
   ai.path(j, who, id, point)

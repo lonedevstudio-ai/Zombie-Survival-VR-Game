@@ -49,6 +49,9 @@ export const wallHP = (q) =>
   [0, 150, 350, 700, 1250][q.wall] + Object.keys(q.mods).reduce((n, k) => n + installations[k][2], 0)
 // Perimeter crews are on the exposed side, even during upgrades.
 export const perimeterJob = (j) => j?.op === 'wall' || j?.op === 'repair' || !!j?.op?.startsWith('fit:')
+// Out on the land, away from any building.
+export const afield = (j) => j?.op === 'gather'
+export const outdoors = (j) => perimeterJob(j) || afield(j)
 export const protectedSite = (q) => q.wall && q.integrity > 0
 export const seats = (q) => (q.sector === 6 ? 3 + q.rank + q.bench[0] : 2 + q.rank)
 export const beds = (s) =>
@@ -62,7 +65,7 @@ export const beds = (s) =>
 export const idle = (j) => !j || j.op === 'standby' || j.op === 'equip'
 export const population = (s) => s.hp.filter(Boolean).length
 export const busy = (s, id) =>
-  s.jobs.find((j) => j?.id === id && !['trade', 'post', 'guard', 'standby', 'equip'].includes(j.op))
+  s.jobs.find((j) => j?.id === id && !['trade', 'post', 'guard', 'standby', 'equip', 'gather'].includes(j.op))
 export const field = [
   ['Collect timber', { Wood: 5 }],
   ['Gather stone', { Stone: 4 }],
@@ -359,6 +362,8 @@ export function migrate(s) {
   s.routes ??= []
   s.groups ??= []
   s.loose ??= []
+  s.wanted ??= []
+  s.cut ??= {}
   s.nextRoute ??= 1
   s.serial ??= 1
   s.buffs ??= {}

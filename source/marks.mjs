@@ -4,6 +4,7 @@ import * as T from './three.mjs'
 import { W, H, U, SURVIVORS } from './layout.mjs'
 import { wallHP } from './rules.mjs'
 import { fed } from './economy.mjs'
+import { WANTED } from './town.mjs'
 
 const local = (x, y) => [(x - W / 2) * U, (H / 2 - y) * U]
 const PULSE = 2600
@@ -169,7 +170,7 @@ void main(){
   mesh.renderOrder = 87
   return { mesh, spot, n }
 }
-export function movingMarks({ root, buildings }) {
+export function movingMarks({ root, buildings, spots }) {
   const heads = counters(buildings.length)
   root.add(heads.mesh)
   const walls = bars('Walls', buildings.length, null, '.0084')
@@ -206,7 +207,7 @@ export function movingMarks({ root, buildings }) {
   const flags = new T.InstancedMesh(
       new T.BoxGeometry(1, 1, 1),
       new T.MeshBasicMaterial(),
-      buildings.length * 2,
+      buildings.length * 2 + WANTED,
     ),
     work = bars('Work', MAX)
   const rings = new T.InstancedMesh(
@@ -270,20 +271,25 @@ export function movingMarks({ root, buildings }) {
     const flagged = new Set()
     for (const j of s.jobs) {
       if (!j || j.op === 'trade') continue
-      const b = buildings[j.id]
-      if (!s.sites[j.id].owned && !flagged.has(j.id)) {
+      const b = j.op === 'gather' ? spots[j.spot] : buildings[j.id]
+      if (j.op !== 'gather' && !s.sites[j.id].owned && !flagged.has(j.id)) {
         flagged.add(j.id)
         block(b.x, b.y, b.height + 1.5, 0.32, 0.32, 5, 0x463d31)
         block(b.x + 1.1, b.y, b.height + 3.2, 2, 0.45, 1.5, 0xffb933)
       }
       if (!j.total || !(j.arrived || j.evacuated) || n >= MAX) continue
-      work.spot.setXYZ(n, b.x, b.y, b.height + 4)
+      work.spot.setXYZ(n, b.x, b.y, j.op === 'gather' ? b.tall : b.height + 4)
       work.fill.setXYZ(
         n++,
         Math.min(1, Math.max(0.02, j.done / j.total)),
         j.evacuated || j.stalled ? 2 : 4,
         0,
       )
+    }
+    // A bright tag over each tree or rock that has been asked for.
+    for (const k of s.wanted || []) {
+      const p = spots[k]
+      block(p.x, p.y, p.tall + 1.7, 1, 1, 1, 0xffc83d)
     }
     work.mesh.geometry.instanceCount = n
     work.spot.needsUpdate = work.fill.needsUpdate = true

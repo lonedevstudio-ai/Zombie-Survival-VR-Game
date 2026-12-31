@@ -1,6 +1,6 @@
 import { nodes, W, H } from './layout.mjs'
 import { daytime, names, levels, BITE_DAMAGE } from './economy.mjs'
-import { protectedSite, perimeterJob as outside, groupOf, unwell } from './rules.mjs'
+import { protectedSite, perimeterJob, afield, outdoors as outside, groupOf, unwell } from './rules.mjs'
 import { terrain, distance } from './navigation.mjs'
 import { workPoint, indoors } from './town.mjs'
 import { armed as carries, nerve, stops } from './kit.mjs'
@@ -483,7 +483,7 @@ export function behaviour(sim, s, B, trees, road) {
       (!a.escape ||
         (t >= a.escape.until && !a.escape.indoors && (a.escape.id < 0 || !protectedSite(sites[a.escape.id]))))
     ) {
-      const skip = outside(j) ? j.id : -1
+      const skip = perimeterJob(j) ? j.id : -1
       const friend = mates(i)
         .map((k) => sim.agents[k].escape)
         .find((e) => e && !e.rest && distance(p, e.door || e.goal) < 40)
@@ -591,6 +591,7 @@ export function behaviour(sim, s, B, trees, road) {
       !flee &&
       j &&
       !j.pickup &&
+      !afield(j) &&
       z.length &&
       same(j.route[0], j.gate) &&
       t % 10 === i % 10 &&

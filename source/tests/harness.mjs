@@ -2,7 +2,7 @@ import { buildBoard } from '../board.mjs'
 import { sectors } from '../economy.mjs'
 import assert from 'node:assert/strict'
 global.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {} }) }) }
-export const { buildings, trees } = buildBoard()
+export const { buildings, trees, spots } = buildBoard()
 global.self = global
 export let m, last, step, enabled
 // The full state is not in every message, so keep the last one, as the page does.
@@ -18,7 +18,7 @@ global.clearInterval = () => {
 await import('../worker.mjs')
 export const msg = (data) => onmessage({ data })
 export const start = (save, level = 'Easy') =>
-  msg({ start: true, active: true, level, save, buildings, trees })
+  msg({ start: true, active: true, level, save, buildings, trees, spots })
 export const order = (id, op, more = {}) => msg({ command: { id, op, ...more } })
 export const read = () => {
   msg({ save: true })

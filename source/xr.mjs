@@ -151,6 +151,7 @@ export function immersive(scene, board, ui) {
       want.icon,
       want.canBack,
       want.canClose,
+      want.tabs?.map((t) => t.on),
       pageNo,
       visible(want.rows),
     ])

@@ -37,6 +37,7 @@ async function open(browser, options, before) {
   Object.assign(p, {
     press: (t) => p.locator('#rows button').filter({ hasText: t }).first().click({ timeout: 15000 }),
     row: (t) => rows.filter({ hasText: t }).first(),
+    tab: (t) => p.locator('#tabs button', { hasText: t }).click(),
     raise: (t) => rows.filter({ hasText: t }).first().locator('.dial button').last().click(),
     lower: (t) => rows.filter({ hasText: t }).first().locator('.dial button').first().click(),
     choose: (t, o) => rows.filter({ hasText: t }).first().locator('.choices button', { hasText: o }).click(),
@@ -386,7 +387,7 @@ async function tidy(p, name) {
       await tidy(s, 'playing ' + w)
       await s.click('#base')
       await tidy(s, 'settlement ' + w)
-      await s.press('Survivors')
+      await s.tab('Survivors')
       await tidy(s, 'survivors ' + w)
       await s.click('#settings')
       await s.press('Options')

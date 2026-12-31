@@ -58,6 +58,14 @@ Zombies run at anyone they can see, across open ground as well as roads. When th
 
 People who go into a building leave the map, and a number over the roof shows how many are inside. The bar over a walled building shows how strong its walls are.
 
+## Gathering and building
+
+Wood, stone, food, water and the rest are out on the map. Press a tree, rock, crop or spring and somebody free goes to fetch it. Press again to call them off. A tree leaves a stump, and everything grows back in a game day.
+
+Give a building a job and the old house comes down. In its place goes a farm with a barn and silo, a forge with a tall chimney, a water plant with tanks and a tower, or whichever of the thirteen it is.
+
+**Settlement** has five tabs along the top: Home, Survivors, Stores, Routes and Buildings.
+
 ## Scavenging
 
 What a building holds depends on what it was. Farmhouses and stores have food, garages and mills have metal, and lodges and manors have weapons and sometimes a gun. Those with zombies inside hold half as much again. Search every room for more of the same and perhaps something rare. Free people carry the finds home.

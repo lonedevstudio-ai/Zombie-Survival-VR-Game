@@ -380,6 +380,27 @@ nav output {
   letter-spacing: -0.012em;
   overflow-wrap: anywhere;
 }
+#tabs {
+  display: flex;
+  gap: 5px;
+  padding: 0 14px 12px;
+}
+#tabs[hidden] {
+  display: none;
+}
+#tabs button {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 2px 6px;
+  font-size: 12.5px;
+}
+#tabs button[aria-current='page'] {
+  background: #ffc572;
+  border-color: #ffc572;
+  color: #2a1c08;
+}
 #scroll {
   overflow: auto;
   overscroll-behavior: contain;

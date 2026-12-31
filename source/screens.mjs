@@ -112,6 +112,18 @@ const lessons = {
       ['Bringing it home', 'Free people carry finds back to your nearest base.'],
     ],
   ],
+  gathering: [
+    'Gathering',
+    'wood',
+    'Trees, rocks, crops and springs are out on the map.',
+    [
+      ['Press one', 'Somebody free goes, and brings back what they get. Press again to call them off.'],
+      ['It is used up', 'A tree leaves a stump. Point at it to see how long until it is back.'],
+      ['It grows back', 'Everything returns after one game day, which is 17 minutes.'],
+      ['It is out in the open', 'Armed people with nothing to do go along to keep watch.'],
+      ['What there is', 'Wood, stone, food, herbs, water, scrap, metal, cloth, planks and tools.'],
+    ],
+  ],
   supplies: [
     'Supplies',
     'stores',
@@ -132,6 +144,7 @@ const lessons = {
     [
       ['Choose', 'Pull the trigger, or touch with a fingertip', 'Trigger'],
       ['Pick up the map', 'Squeeze near it. Use both hands to resize', 'Grip'],
+      ['Gather', 'Point at a tree, rock or crop and pull', 'Trigger'],
       ['Turn and zoom the map', 'Turns a page when a menu is open', 'Right stick'],
       ['Slide the map', '', 'Left stick'],
       ['Ring the bell', '', 'A'],
@@ -154,6 +167,7 @@ const lessons = {
     'options',
     'Choose any roof to see what you can do there.',
     [
+      ['Gather', 'Choose a tree, rock, crop or spring'],
       ['Move the map', 'Drag it'],
       ['Zoom', 'Pinch, or scroll the wheel'],
       ['Turn the map', 'Hold Shift and drag, or use two fingers'],

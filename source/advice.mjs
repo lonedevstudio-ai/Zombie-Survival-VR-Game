@@ -5,6 +5,7 @@ import { armed } from './kit.mjs'
 import { busy, spec, protectedSite, operational, population, wallHP } from './rules.mjs'
 import { trades, paints, css } from './glyphs.mjs'
 import { roman } from './catalog.mjs'
+import { kindOf } from './harvest.mjs'
 
 export const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many)
 // Everyone eats and drinks once every couple of minutes.
@@ -108,6 +109,18 @@ export function warnings(s, tick) {
     add('warn', 'moon', 'Night is close. The streets fill up, and zombies hit twice as hard')
   return out.sort((a, b) => (a.tone === 'bad' ? 0 : 1) - (b.tone === 'bad' ? 0 : 1))
 }
+const pressing = {
+  Wood: 'some trees',
+  Stone: 'some rocks',
+  Food: 'some crops',
+  Herbs: 'some wild herbs',
+  Water: 'a spring',
+  Scrap: 'a scrap heap',
+  Metal: 'an old machine',
+  Cloth: 'an old tent',
+  Planks: 'some stacked planks',
+  Tools: 'a tool chest',
+}
 const wanted = [
   [0, 'a Construction Workshop', 'It cuts timber, stone and planks for everything else.'],
   [3, 'an Agricultural Facility', 'It grows the food your survivors eat.'],
@@ -134,7 +147,12 @@ export function nextStep(s, near, B) {
       page,
       text,
       busy: doing(id, op),
-      why: k ? 'You are short of ' + k.toLowerCase() + '. Gather some first.' : why,
+      why: k
+        ? 'You are short of ' +
+          k.toLowerCase() +
+          '. ' +
+          (kindOf(k) ? 'Press ' + pressing[k] + ' on the map.' : 'See Stores for how to get more.')
+        : why,
     }
   }
   // Take a building, one stage at a time.

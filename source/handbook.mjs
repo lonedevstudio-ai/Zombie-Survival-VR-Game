@@ -16,12 +16,13 @@ import {
   MEAL,
 } from './economy.mjs'
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
-import { nextCosts, benchCosts, result, field } from './rules.mjs'
+import { nextCosts, benchCosts, result } from './rules.mjs'
+import { kinds } from './harvest.mjs'
 import { hands, guns, armour, word, POUCH } from './kit.mjs'
 import { range, SWING, FISTS, SHOT_HEARD, WITNESS } from './combat.mjs'
 import { STEPS_HEARD } from './behaviour.mjs'
 import { WIN, FLOOR, LAST_STAND } from './mindset.mjs'
-import { TABLE } from './town.mjs'
+import { TABLE, WANTED } from './town.mjs'
 
 const percent = (n) => +(n * 100).toFixed(2) + '%'
 const sections = []
@@ -69,7 +70,7 @@ section(
     ),
     card(
       'When something is missing',
-      'Settlement, then Resources, counts the goods on your shelves. It leaves out loads on the road and materials set aside for jobs. If a job is short of something, a courier is sent for it. The courier waits when there is no stock, nobody free, no space or no safe way through.',
+      'Settlement, then Stores, counts the goods on your shelves. It leaves out loads on the road and materials set aside for jobs. If a job is short of something, a courier is sent for it. The courier waits when there is no stock, nobody free, no space or no safe way through.',
     ),
     card(
       'Saving',
@@ -270,7 +271,9 @@ section(
       [
         'From',
         list([
-          ...field.filter(([, out]) => out[k]).map(([l]) => l + ' (gathering)'),
+          ...Object.values(kinds)
+            .filter((v) => v.good === k)
+            .map((v) => v.title + ' (on the map)'),
           ...recipes.filter((r) => r.out[k]).map((r) => r.label + ' (' + r.f.title + ')'),
         ]),
       ],
@@ -329,17 +332,23 @@ section(
       ['Power', 'Ranks III, IV and V need 1, 2 and 3 kW'],
       ['Gates and lights', '1 kW each'],
     ]),
-    ...field.map(([name, out]) =>
+    card(
+      'Gathering',
+      'Trees, rocks, crops and the rest are out on the map. Press one, and somebody free goes to it, works, and carries what they get to your nearest base. Press it again to call them off. Up to ' +
+        WANTED +
+        ' can be marked at once. Each is used up, leaves something behind, and grows back in a game day.',
+    ),
+    ...Object.values(kinds).map((k) =>
       card(
-        name,
+        k.title,
         '',
         [
-          ['Where', 'Any building you hold, under Crew and errands'],
-          ['Brings back', bag(out)],
-          ['Takes', seconds(14)],
-          ['Needs', 'Supply runner I'],
+          ['Gives', k.n + ' ' + k.good.toLowerCase()],
+          ['Takes', seconds(k.sec) + ', and the walk there and back'],
+          ['Leaves', k.rest],
+          ['Back in', 'One game day'],
         ],
-        'Gathering',
+        'On the map',
       ),
     ),
   ],

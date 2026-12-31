@@ -25,6 +25,7 @@ import {
   daytime,
   holds,
   likely,
+  mealsIn,
   fed,
 } from './economy.mjs'
 import { armed, carrying, hands, guns, armour } from './kit.mjs'
@@ -42,7 +43,6 @@ import {
   operational,
   wallHP,
   busy,
-  field,
   result,
   count,
   incoming,
@@ -51,9 +51,10 @@ import {
   groupOf,
   unwell,
 } from './rules.mjs'
-import { nextStep, warnings, status, profile, plural, fighters } from './advice.mjs'
+import { nextStep, warnings, status, profile, plural, fighters, minutesOf } from './advice.mjs'
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
 import { sheet } from './rows.mjs'
+import { kindOf } from './harvest.mjs'
 
 const priorities = [
   [1, 'Low'],
@@ -123,6 +124,17 @@ const opIcon = (op) =>
                 school: 'school',
                 crate: 'stores',
               }[op] || 'craft'
+
+// Along the top of every Settlement page, so any of them is one press away.
+const tabs = [
+  ['overview', 'Home', 'map'],
+  ['crew', 'Survivors', 'people'],
+  ['total', 'Stores', 'stores'],
+  ['routes', 'Routes', 'route'],
+  ['sites', 'Buildings', 'shelter'],
+]
+// What everybody asks about first, always in the same place even when it is nil.
+const essentials = ['Food', 'Water', 'Medicine', 'Wood', 'Stone', 'Metal']
 
 export function management({ refresh, select, go, send }) {
   let stack = []
@@ -242,11 +254,13 @@ export function management({ refresh, select, go, send }) {
             ? 'Free'
             : j.op === 'standby'
               ? 'On station at ' + here(j.id)
-              : j.op === 'trade'
-                ? j.cargo
-                  ? 'Taking ' + slug(j.good).toLowerCase() + ' to ' + here(j.to)
-                  : 'Fetching ' + slug(j.good).toLowerCase() + ' from ' + here(j.id)
-                : j.label + ' at ' + here(j.id)
+              : j.op === 'gather'
+                ? j.label
+                : j.op === 'trade'
+                  ? j.cargo
+                    ? 'Taking ' + slug(j.good).toLowerCase() + ' to ' + here(j.to)
+                    : 'Fetching ' + slug(j.good).toLowerCase() + ' from ' + here(j.id)
+                  : j.label + ' at ' + here(j.id)
       return [s.crew[i].intent, doing].filter(Boolean).join('. ')
     }
     // Only once a meal is overdue. The rest of the time the bars say enough.
@@ -339,19 +353,6 @@ export function management({ refresh, select, go, send }) {
             style: step.busy ? '' : 'primary',
             sub: step.busy ? 'Someone is on it. ' + step.why : 'Next step. ' + step.why,
           })
-        tile('Survivors', 'crew', { icon: 'people', sub: now.free + ' free, ' + beds(s) + ' beds' })
-        tile('Groups', 'groups', { icon: 'people', sub: plural((s.groups || []).length, 'group') })
-        tile('Buildings', 'sites', {
-          icon: 'shelter',
-          sub: owned.length + ' yours, ' + clusters.length + ' walled',
-        })
-        tile('Resources', 'total', { icon: 'stores', sub: 'What you have and where' })
-        tile('Supply routes', 'routes', {
-          icon: 'route',
-          sub:
-            plural(s.routes.length, 'route') +
-            (s.drops.length ? ', ' + plural(s.drops.length, 'dropped load') : ''),
-        })
         tile('Research', 'research', {
           icon: 'research',
           sub: Object.keys(s.learned).length + ' of ' + Object.keys(studies).length + ' done',
@@ -626,25 +627,35 @@ export function management({ refresh, select, go, send }) {
           ' places taken. Free survivors help wherever they are needed.'
         link('Post someone here', 'assign', { icon: 'plus' })
         for (const i of staff(s, id)) member(i)
-        ui.head('Send someone to gather')
-        for (let i = 0; i < field.length; i++) job('field' + i, { straight: true })
+        ui.note('To gather wood, stone, food or water, press a tree, rock, crop or spring on the map.', {
+          icon: 'hand',
+        })
         break
       case 'crew': {
         h = 'Survivors'
         icon = 'people'
         const alive = s.hp.flatMap((hp, i) => (hp ? [i] : [])),
           lost = s.hp.flatMap((hp, i) => (hp ? [] : [i]))
-        desc =
-          plural(alive.length, 'survivor') +
-          ', ' +
-          plural(beds(s), 'bed') +
-          '. Anyone bitten goes home to be checked.'
-        link('Weapons and armour', 'arms', {
-          icon: 'weapon',
-          sub: fighters(s).length + ' of ' + alive.length + ' have a weapon. ' + outlook(s.mind).title,
+        desc = plural(alive.length, 'survivor') + ', ' + plural(beds(s), 'bed') + '.'
+        tile('Groups', 'groups', {
+          icon: 'people',
+          sub: s.groups?.length ? plural(s.groups.length, 'group') : 'Keep people together',
         })
-        link('Groups', 'groups', { icon: 'people', sub: 'Keep people together' })
-        alive.forEach(member)
+        tile('Weapons', 'arms', {
+          icon: 'weapon',
+          sub: fighters(s).length + ' of ' + alive.length + ' armed',
+        })
+        // Whoever needs something comes first, then who could be given a job.
+        const trouble = (i) => s.hp[i] <= 50 || s.care[i] || cravings(i),
+          busy = (i) => s.jobs[i] && !['standby', 'equip'].includes(s.jobs[i].op)
+        for (const [label, list] of [
+          ['Need attention', alive.filter(trouble)],
+          ['Free', alive.filter((i) => !trouble(i) && !busy(i))],
+          ['At work', alive.filter((i) => !trouble(i) && busy(i))],
+        ]) {
+          if (list.length) ui.head(label)
+          list.forEach(member)
+        }
         if (lost.length) ui.head('Lost')
         for (const i of lost) ui.note(names[i] + ', ' + s.crew[i].role)
         break
@@ -1193,15 +1204,33 @@ export function management({ refresh, select, go, send }) {
       case 'total':
       case 'stock': {
         const all = page === 'total'
-        h = all ? 'Resources' : 'Stores'
+        h = 'Stores'
         icon = 'stores'
         if (all) {
-          desc = 'Everything on your shelves. Choose one to see where it is.'
-          const some = resources.filter((k) => s.stock[k])
-          goods(some, (k) =>
-            tile(slug(k), 'locations', { icon: goodIcon(k), tag: String(s.stock[k]) }, { good: k }),
+          desc = 'Everything you own. Choose one to see where it is, move it or get more.'
+          const people = population(s),
+            last = { Food: mealsIn(s.stock), Water: s.stock.Water || 0 },
+            shelf = (k) => {
+              const left = last[k] === undefined ? Infinity : minutesOf(last[k], people),
+                n = s.stock[k] || 0
+              return tile(
+                slug(k),
+                'locations',
+                {
+                  icon: goodIcon(k),
+                  tag: String(n),
+                  sub: isFinite(left) ? plural(Math.floor(left), 'minute') + ' left' : '',
+                  tone: !n || left < 1 ? 'bad' : left < 4 ? 'warn' : '',
+                },
+                { good: k },
+              )
+            }
+          ui.head('Essentials')
+          essentials.forEach(shelf)
+          goods(
+            resources.filter((k) => s.stock[k] && !essentials.includes(k)),
+            shelf,
           )
-          if (!some.length) desc = 'Your shelves are bare. Search a building or send someone to gather.'
           break
         }
         desc = count(q.local) + ' of ' + cap(q) + ' spaces used.'
@@ -1243,11 +1272,19 @@ export function management({ refresh, select, go, send }) {
         const at = s.sites
           .flatMap((v, i) => (v.local[data.good] ? [i] : []))
           .sort((a, b) => s.sites[b].local[data.good] - s.sites[a].local[data.good])
+        if (at.length && owned.length > 1)
+          link(
+            'Set up a route',
+            'route',
+            { icon: 'route', sub: 'Send some to another building' },
+            { ...blankRoute(-1), id: at[0], good: data.good },
+          )
+        if (at.length) ui.head('Where it is')
         for (const i of at)
           place(i, '', { tag: String(s.sites[i].local[data.good]), fill: undefined, tone: '' })
         // Then every way to get more: make it, gather it, or go looking.
         const ways = sectors.flatMap((v) => v.recipes.flatMap((r) => (r.out[data.good] ? [[v, r]] : [])))
-        const hand = field.find(([, bag]) => bag[data.good])
+        const hand = kindOf(data.good)
         if (ways.length || hand) ui.head('How to get more')
         for (const [v, r] of ways) {
           const i = owned.find((i) => s.sites[i].sector === v.id && s.sites[i].rank >= r.rank),
@@ -1272,9 +1309,10 @@ export function management({ refresh, select, go, send }) {
             )
         }
         if (hand)
-          ui.stat(hand[0], {
+          ui.stat(hand.title + ' on the map', {
             icon: 'hand',
-            sub: 'Anyone can do this at one of your bases. Slow, but needs nothing',
+            style: 'wide',
+            sub: 'Press one and somebody free fetches ' + hand.n + '. It grows back in a day',
           })
         const unseen = s.sites
           .flatMap((v, i) => {
@@ -1384,13 +1422,20 @@ export function management({ refresh, select, go, send }) {
       case 'routes': {
         h = 'Supply routes'
         icon = 'route'
-        desc = 'Couriers go around zombies and keep hold of their load while they shelter.'
+        const moving = s.jobs.flatMap((t, k) =>
+          t?.op === 'trade' && (id < 0 || t.id === id || t.to === id) ? [k] : [],
+        )
+        desc =
+          plural(routes.length, 'route') +
+          ', ' +
+          plural(moving.length, 'courier') +
+          ' out. Anything a job is short of is fetched without being asked.'
         link(
           'New route',
           'route',
           {
             icon: 'plus',
-            sub: 'Move goods once, or keep a building stocked',
+            sub: 'Keep a building stocked, or move goods once',
             style: routes.length ? '' : 'primary',
           },
           blankRoute(id),
@@ -1401,30 +1446,34 @@ export function management({ refresh, select, go, send }) {
             sub: plural(s.drops.length, 'load') + ' to pick up',
             tone: 'warn',
           })
-        const moving = s.jobs.flatMap((t, k) =>
-          t?.op === 'trade' && (id < 0 || t.id === id || t.to === id) ? [k] : [],
-        )
+        if (routes.length) ui.head('Routes')
+        for (const r of routes) {
+          // How well it is doing its job, at a glance.
+          const got = s.sites[r.to].local[r.good] || 0,
+            full = r.once ? undefined : Math.min(1, got / r.target)
+          link(
+            slug(r.good) + ' to ' + here(r.to),
+            'routeView',
+            {
+              icon: goodIcon(r.good),
+              sub: 'From ' + here(r.id),
+              tag: r.once ? r.target + ' left' : got + ' / ' + r.target,
+              fill: full,
+              tone: r.once ? '' : full >= 1 ? 'good' : full > 0.3 ? 'warn' : 'bad',
+            },
+            { key: r.key },
+          )
+        }
         if (moving.length) ui.head('On the road')
         for (const k of moving) {
           const t = s.jobs[k]
           link(
             names[k],
             'person',
-            { icon: 'people', tag: String(t.cargo || t.planned || ''), sub: work(k) },
+            { icon: goodIcon(t.good), tag: String(t.cargo || t.planned || ''), sub: work(k) },
             { who: k },
           )
         }
-        if (routes.length) ui.head('Routes')
-        for (const r of routes)
-          link(
-            slug(r.good) + ' to ' + here(r.to),
-            'routeView',
-            {
-              icon: goodIcon(r.good),
-              sub: 'From ' + here(r.id) + '. ' + (r.once ? 'Once' : 'Keeps ' + r.target + ' in stock'),
-            },
-            { key: r.key },
-          )
         break
       }
       case 'routeView': {
@@ -1460,6 +1509,15 @@ export function management({ refresh, select, go, send }) {
         icon = 'route'
         const from = data.id >= 0 ? s.sites[data.id] : null
         link(
+          'Goods',
+          'goods',
+          {
+            icon: goodIcon(data.good),
+            sub: slug(data.good) + (from ? ', ' + (from.local[data.good] || 0) + ' there now' : ''),
+          },
+          { r: data },
+        )
+        link(
           'From',
           'endpoint',
           { icon: 'exit', sub: from ? here(data.id) : 'Choose where to collect' },
@@ -1469,15 +1527,6 @@ export function management({ refresh, select, go, send }) {
           'To',
           'endpoint',
           { icon: 'shelter', sub: data.to >= 0 ? here(data.to) : 'Choose where to deliver' },
-          { r: data },
-        )
-        link(
-          'Goods',
-          'goods',
-          {
-            icon: goodIcon(data.good),
-            sub: slug(data.good) + (from ? ', ' + (from.local[data.good] || 0) + ' there now' : ''),
-          },
           { r: data },
         )
         ui.pick(
@@ -1526,7 +1575,11 @@ export function management({ refresh, select, go, send }) {
       case 'endpoint':
         h = data.from ? 'Collect from' : 'Deliver to'
         icon = data.from ? 'exit' : 'shelter'
-        s.sites.forEach((v, i) => {
+        // The fullest shelves first when collecting, the emptiest when delivering.
+        const shelves = s.sites.map((v, i) => [v, i]),
+          stock = (v) => (v.local[data.r.good] || 0) * (data.from ? -1 : 1)
+        shelves.sort(([a], [b]) => stock(a) - stock(b))
+        shelves.forEach(([v, i]) => {
           if (
             data.from ? (v.owned || v.looted || i === s.cache) && i !== data.r.to : v.owned && i !== data.r.id
           )
@@ -1597,6 +1650,19 @@ export function management({ refresh, select, go, send }) {
       page,
       who,
       depth: stack.length,
+      tabs:
+        mode === 'overview'
+          ? tabs.map(([page, label, icon]) => ({
+              kind: 'tab',
+              label,
+              icon,
+              on: (stack[0]?.page || 'overview') === page,
+              fn() {
+                stack = page === 'overview' ? [] : [{ page, data: {} }]
+                refresh()
+              },
+            }))
+          : null,
       inside: ['benches', 'station', 'craft'].includes(page) && !!f,
     }
   }

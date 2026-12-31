@@ -237,6 +237,48 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await q.tap('right', 'b-button')
     await wait(1100)
     assert.equal((await q.look()).mode, '')
+    // The tabs go straight from one page to another.
+    await q.press('Menu', { on: 'Map sign' }).catch(() => q.press('menu', { on: 'Map sign' }))
+    for (const [tab, seen] of [
+      ['Stores', 'Food'],
+      ['Routes', 'New route'],
+      ['Survivors', 'Groups'],
+      ['Buildings', 'Buildings'],
+    ]) {
+      await q.press(tab)
+      assert(await q.spot(seen), tab)
+    }
+    await q.tap('right', 'b-button')
+    await q.tap('right', 'b-button')
+    assert.equal((await q.look()).mode, '')
+    // Point at a tree and pull the trigger. Somebody goes, and a stump is left.
+    const spot = await q.p.evaluate(() => {
+      const from = lab.board.buildings[lab.s.cache],
+        far = (p) => Math.hypot(p.x - from.x, p.y - from.y)
+      return lab.board.spots.filter((p) => p.kind === 'tree').sort((a, b) => far(a) - far(b))[0]
+    })
+    await q.rest()
+    await q.aim(
+      'right',
+      await q.p.evaluate(
+        (p) =>
+          lab.root
+            .localToWorld(new lab.T.Vector3((p.x - 96) * 0.003, (64 - p.y) * 0.003, p.tall * 0.0012))
+            .toArray(),
+        spot,
+      ),
+      [0.1, 1.5, -0.15],
+    )
+    await wait(250)
+    await q.tap('right', 'trigger')
+    await q.until(() => lab.s.wanted.length === 1)
+    const tree = await q.p.evaluate(() => lab.s.wanted[0])
+    assert.equal(await q.p.evaluate((k) => lab.board.spots[k].kind, tree), 'tree')
+    await q.p.waitForFunction((k) => lab.s.cut[k] !== undefined, tree, { timeout: 60000 })
+    console.log('Controllers: tabs, and a tree chopped down on the map')
+    await q.rest()
+    await q.aim('right', await q.roof(chapel), hand)
+    await wait(200)
     // Give an order, and see someone set off.
     await q.tap('right', 'trigger')
     assert.equal((await q.look()).id, chapel)
@@ -346,7 +388,7 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     })
     // B opens on the survivors, and once more is the rest of Settlement.
     await q.tap('right', 'b-button')
-    assert(await q.spot('Weapons and armour'), 'B opens Survivors')
+    assert(await q.spot('Weapons'), 'B opens Survivors')
     await q.tap('right', 'b-button')
     // Y does nothing for now.
     await q.tap('left', 'y-button')

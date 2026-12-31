@@ -14,7 +14,8 @@ const EDGE = 38,
   FULL = WIDE - EDGE * 2,
   GAP = 9,
   HALF = (FULL - GAP) / 2,
-  HEAD = 122
+  HEAD = 122,
+  TABS = 88
 const font = (size, bold) => (bold ? '600 ' : '') + size + 'px system-ui, sans-serif'
 function width(c, text) {
   // Canvases without text metrics still lay out sensibly.
@@ -313,10 +314,28 @@ function paintRow(c, row, x, y, w, h, hit) {
   row.words.forEach((l, i) => write(c, l, left, top + 34 + i * 33, 27, soft, end - left))
   if (!still && kind !== 'step') hit(row, null, x, y, row.quick ? end + 10 - x : w, h)
 }
+// The same few pages, always in the same order, with the open one filled in.
+function paintTabs(c, tabs, hit) {
+  const gap = 8,
+    w = (FULL - gap * (tabs.length - 1)) / tabs.length
+  tabs.forEach((tab, i) => {
+    const x = EDGE + i * (w + gap)
+    plate(c, x, HEAD, w, TABS, 11)
+    c.fillStyle = tab.on ? '#ffc572' : '#0a2a35'
+    c.fill()
+    c.strokeStyle = tab.on ? '#ffdfa8' : '#2f7484'
+    c.lineWidth = 2
+    c.stroke()
+    drawGlyph(c, tab.icon, x + w / 2, HEAD + 30, 0.86, tab.on ? dark : '#88dfe6')
+    write(c, tab.label, x + w / 2, HEAD + 75, 27, tab.on ? dark : white, w - 12, true, 'center')
+    hit(tab, null, x - gap / 2, HEAD - 6, w + gap, TABS + 12)
+  })
+}
 export function paintMenu(c, view, page, clock) {
-  const { title, desc, icon, tint, foot, rows, canBack, canClose } = view
+  const { title, desc, icon, tint, foot, rows, canBack, canClose, tabs } = view,
+    head = HEAD + (tabs ? TABS + 22 : 0)
   const notes = desc ? wrap(c, desc, 29, FULL - 8, 4) : [],
-    top = HEAD + notes.length * 37 + (notes.length ? 12 : 0)
+    top = head + notes.length * 37 + (notes.length ? 12 : 0)
   // Room for the page buttons is only set aside when there is a second page.
   let all = pages(c, rows, WIDE - top - (foot ? 74 : 26))
   if (all.length > 1) all = pages(c, rows, WIDE - top - 74)
@@ -348,7 +367,8 @@ export function paintMenu(c, view, page, clock) {
   }
   if (clock && right - left > 520) write(c, clock, right - 6, 78, 28, amber, 230, true, 'right')
   write(c, title, left, 84, 50, white, right - left - (clock && right - left > 520 ? 250 : 0), true)
-  notes.forEach((l, i) => write(c, l, EDGE + 4, HEAD + 20 + i * 37, 29, muted))
+  notes.forEach((l, i) => write(c, l, EDGE + 4, head + 20 + i * 37, 29, muted))
+  if (tabs) paintTabs(c, tabs, hit)
   for (const line of lines)
     line.cells.forEach(({ row, wide }, i) =>
       paintRow(c, row, EDGE + i * (HALF + GAP), top + line.y, wide === 2 ? FULL : HALF, line.h, hit),

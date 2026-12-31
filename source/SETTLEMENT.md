@@ -9,6 +9,7 @@ The village runs in a worker. The page only draws and listens.
 - `worker.mjs` owns the clock (100 ms a tick), care, arrivals and saves. `sim.mjs`, `layout.mjs` and `motion.mjs` move the crowd along the road graph.
 - `behaviour.mjs` and `navigation.mjs` decide where survivors and zombies go. Survivors see 34 m. Someone on an errand goes round zombies, and runs only when one is within 6 m, or within 10 m and after them. At work outdoors that is 11 m and 22 m, and with nothing to do 20 m and 22 m. They run to a base they know, into the nearest house (`house`) or to an armed friend (`ally`), whichever is best. Armed people stand while the odds are fair and their mindset allows it (`brave`). When every way out is blocked (`cornered`), everyone there may make a last stand. Each choice is made once per encounter, kept in `agent.mood`, and shared by those side by side (`decide`). Armed people with nothing to do go to help a friend in trouble, and keep builders and each other company (`company`).
 - Groups are lists of people in `s.groups`. A free member follows whoever in the group has a job, or else the lowest numbered (`leader`), heads for the same shelter (`follow`), and speeds the job up in `town.advance`.
+- `harvest.mjs` lists what can be gathered. `board.mjs` places every spot from fixed seeds, trees first, and saves refer to spots by number, so never change their order. `s.cut` holds when each was used and `s.wanted` what the player has marked. `gather` in `town.mjs` sends people, `reap` does the work, and the load goes home as an ordinary delivery. The page draws them as one mesh (`growing`) and rewrites only the points of a spot that has changed.
 - Noise is `sim.noise`. Shots carry `SHOT_HEARD` metres and anyone faster than `QUIET` is heard at `STEPS_HEARD`. A zombie that hears something goes to look, unless it can already see someone. People slow down to `QUIET` near a zombie that has not noticed them, and `quietly` in `combat.mjs` decides between a gun and a melee weapon.
 - Going indoors: `building` in `worker.mjs` says which building each person is in, once a tick. `s.inside` is the count for each building. `s.loose` lists anyone who has died indoors and is up again, and `shutIn` in `combat.mjs` fights it out.
 - Food and water: `fed` in `economy.mjs` turns the time of the next meal into a bar. `starve` in `town.mjs` takes health once it is empty, and `fetchMeals` sends free people to where there is some.
@@ -51,6 +52,8 @@ A headset draws a frame every 14 ms, so what crosses to the page stays small.
 
 `management.mjs` (the settlement) and `screens.mjs` (title, saves, options, help) describe each menu as plain rows, defined in `rows.mjs`. `panel.mjs` draws them on the page and `hologram.mjs` paints them on glass, so both always offer the same controls. `advice.mjs` works out the warnings and the next step. `glyphs.mjs` holds every icon once.
 
+The five tabs along the top of the settlement pages are the `tabs` list in `management.mjs`. A tab starts its page afresh, so Back is never more than one press from Home.
+
 To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, press everything on it and check that the village accepts the orders.
 
 ## In the headset
@@ -61,6 +64,7 @@ To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, 
 - `controls.mjs` reads controllers and bare hands. `hands.mjs` draws the gloves and tells a fist from a pointing hand by the index finger.
 - `quality.mjs` watches frame times. When more than one in ten is late it raises foveation, then lowers the viewport scale. It climbs back slowly, and remembers a lighter starting point for next time.
 - **Enter VR** starts an `immersive-vr` session with the hellscape (`habitat.mjs`, three draws). **Enter AR** starts an `immersive-ar` one with the player's own room, and there the two can be swapped at any time. Phones are not offered AR, because they have nothing to point with.
+- `landmarks.mjs` draws the purpose-built place for each kind of work. `landmarks` in `board.mjs` hides the old house and keeps its shape for pointing at.
 - `marks.mjs` draws health, food and water, work, wall strength, the number of people in each building, and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.
 - While a session is running, the hidden page is left alone.
 

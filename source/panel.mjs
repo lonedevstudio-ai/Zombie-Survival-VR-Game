@@ -138,7 +138,8 @@ export function pagePanel(page, { back, close, used }) {
   const list = $('rows'),
     scroll = $('scroll'),
     places = new Map()
-  let last = '',
+  let shown = [],
+    last = '',
     current = ''
   $('back').onclick = back
   $('close').onclick = close
@@ -151,7 +152,20 @@ export function pagePanel(page, { back, close, used }) {
       last = current = ''
       return
     }
-    const { id, name = '', title, desc = '', rows, foot = '', icon, tint, canBack, canClose, link } = screen
+    const {
+      id,
+      name = '',
+      title,
+      desc = '',
+      rows,
+      foot = '',
+      icon,
+      tint,
+      canBack,
+      canClose,
+      link,
+      tabs,
+    } = screen
     if (id !== current) {
       // Coming back to a long list returns to the same place in it.
       if (current) places.set(current, scroll.scrollTop)
@@ -159,9 +173,21 @@ export function pagePanel(page, { back, close, used }) {
       last = ''
       page.className = name
     }
-    const key = JSON.stringify([title, desc, foot, icon, tint, canBack, canClose, link, visible(rows)])
+    const key = JSON.stringify([
+      title,
+      desc,
+      foot,
+      icon,
+      tint,
+      canBack,
+      canClose,
+      link,
+      tabs?.map((t) => t.on),
+      visible(rows),
+    ])
     const fresh = !last
     if (key === last) {
+      shown = tabs || []
       // Handlers close over the latest state even when the words are unchanged.
       rows.forEach((r, i) => (list.children[i].row = r))
       return
@@ -173,6 +199,22 @@ export function pagePanel(page, { back, close, used }) {
     $('back').hidden = !canBack
     $('close').hidden = !canClose
     $('manual').hidden = !link
+    const bar = $('tabs')
+    bar.hidden = !tabs
+    if (tabs && bar.children.length !== tabs.length)
+      bar.replaceChildren(
+        ...tabs.map((tab, i) => {
+          const b = make('button', '', svgGlyph(tab.icon), make('span', '', tab.label))
+          b.type = 'button'
+          b.onclick = () => {
+            used?.(shown[i])
+            shown[i].fn()
+          }
+          return b
+        }),
+      )
+    shown = tabs || []
+    shown.forEach((tab, i) => attribute(bar.children[i], 'aria-current', tab.on ? 'page' : 'false'))
     const mark = $('mark')
     if (mark.dataset.icon !== (icon || '') + (tint || '')) {
       mark.dataset.icon = (icon || '') + (tint || '')

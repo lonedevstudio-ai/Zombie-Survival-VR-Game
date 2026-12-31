@@ -3,6 +3,7 @@ import { names, title, daytime, refill, levels } from './economy.mjs'
 import { nodes } from './layout.mjs'
 import { protectedSite } from './rules.mjs'
 import { armed, fires, blow, shot, stops, wear, word, guns } from './kit.mjs'
+import { win } from './mindset.mjs'
 export const REACH = 2.4,
   BITE = 1.9
 // Ticks between one person's blows, one person's shots and one zombie's bites.
@@ -10,7 +11,9 @@ export const SWING = 14,
   RELOAD = 18,
   CHEW = 24,
   GRIP = 12,
-  range = [7, 9, 12, 16]
+  range = [7, 9, 12, 16],
+  // What a cornered person can do with bare hands.
+  FISTS = 18
 export function combat(s, B, sim, near, { note, lost, town }) {
   const d = sim.data
   const away = (a, z) => {
@@ -35,9 +38,13 @@ export function combat(s, B, sim, near, { note, lost, town }) {
     if (!a.hp) {
       if (a.grip >= 0) sim.agents[a.grip].held = 0
       a.grip = -1
+      const h = sim.agents[i],
+        news = h.stand && !h.safe && win(s.mind, h.last ? 2 : 1)
+      if (news) note(news)
       return fell(z)
     }
-    a.stun = t + 8 + 4 * arms
+    // Some shake it off sooner than others.
+    a.stun = t + 6 + Math.floor(sim.rand() * 7) + 4 * arms
     // Let go of whoever it had hold of.
     if (a.grip >= 0) sim.agents[a.grip].held = 0
     a.grip = -1
@@ -55,12 +62,16 @@ export function combat(s, B, sim, near, { note, lost, town }) {
     const gone = wear(s.crew[i].kit, slot)
     if (gone) note(names[i] + "'s " + word(gone) + ' has worn out')
   }
-  // One survivor against one zombie. True if they did something about it.
+  // One survivor against one zombie. True if they did something about it. An empty
+  // gun still makes a club, and in a last stand so do bare hands.
   function fight(i, z, r, reach, slow = 1) {
     const h = sim.agents[i],
       kit = s.crew[i].kit,
-      t = sim.tick
-    if (h.ready > t || !armed(kit)) return false
+      t = sim.tick,
+      force = blow(kit) || (h.last ? FISTS : 0)
+    if (h.ready > t || !force) return false
+    // Fear lends them speed.
+    if (h.last) slow = 0.8
     if (fires(kit) && r < reach) {
       kit.ammo--
       h.ready = t + Math.round(RELOAD * slow)
@@ -73,11 +84,11 @@ export function combat(s, B, sim, near, { note, lost, town }) {
             sim.agents[k].stun = t + 16
       return true
     }
-    if (r > REACH || !blow(kit)) return false
+    if (r > REACH) return false
     h.ready = t + Math.round(SWING * slow)
     sim.events.push('blow', d[z * 9], d[z * 9 + 1])
-    strike(z, i, blow(kit))
-    worn(i, kit.hand ? 'hand' : 'gun')
+    strike(z, i, force)
+    if (blow(kit)) worn(i, kit.hand ? 'hand' : 'gun')
     return true
   }
   function hurt(i, amount) {

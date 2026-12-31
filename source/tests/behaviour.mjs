@@ -42,6 +42,9 @@ function single() {
     v.agents[i].busy = true
   }
   v.s.sites[0].manual = true
+  // With nothing in their hands, they run.
+  v.s.sites[0].local.Melee = 0
+  for (const c of v.s.crew) c.kit = {}
   return v
 }
 const pos = () => Array.from(m.frame.people.slice(0, 2))

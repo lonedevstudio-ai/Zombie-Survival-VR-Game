@@ -7,8 +7,9 @@ The game is one self-contained HTML file with no network requests after it loads
 The village runs in a worker. The page only draws and listens.
 
 - `worker.mjs` owns the clock (100 ms a tick), care, arrivals and saves. `sim.mjs`, `layout.mjs` and `motion.mjs` move the crowd along the road graph.
-- `behaviour.mjs` and `navigation.mjs` decide where survivors and zombies go. Survivors see 34 m. Someone on an errand goes round zombies, and runs only when one is within 6 m, or within 10 m and after them. At work outdoors that is 11 m and 22 m, and with nothing to do 20 m and 22 m. They run to a base they know or into the nearest house (`house`), whichever is better. Two armed survivors within 10 m of each other stand and fight while the odds are fair (`backedUp`). Armed people with nothing to do keep builders and each other company (`company`).
+- `behaviour.mjs` and `navigation.mjs` decide where survivors and zombies go. Survivors see 34 m. Someone on an errand goes round zombies, and runs only when one is within 6 m, or within 10 m and after them. At work outdoors that is 11 m and 22 m, and with nothing to do 20 m and 22 m. They run to a base they know, into the nearest house (`house`) or to an armed friend (`ally`), whichever is best. Armed people stand while the odds are fair and their mindset allows it (`brave`). When every way out is blocked (`cornered`), everyone there may make a last stand. Each choice is made once per encounter, kept in `agent.mood`, and shared by those side by side (`decide`). Armed people with nothing to do go to help a friend in trouble, and keep builders and each other company (`company`).
 - Zombies see as far as `levels[].sight` ahead, or 6 m all round. They move at `RUN` with someone in sight and `SHAMBLE` otherwise, and go on to where they last saw someone. After dark, just over half their wandering leads to a base (`beckon`).
+- `mindset.mjs` is what the village has learned from its fights. `s.mind` holds the chance of standing `alone` and `together`. `mourn` is called when somebody armed is killed, and `win` when a zombie is beaten in the open.
 - `combat.mjs` holds bites, blows, shots and sieges, and `kit.mjs` what each survivor carries. A kit lives on the crew record, so stock totals leave it out.
 - A job that is interrupted keeps its progress, materials and cargo. If the builder of a wall has been chased off, a free person at the gate takes over (`handOver`).
 - `town.mjs`, `rules.mjs`, `economy.mjs`, `catalog.mjs` and `chronicle.mjs` hold the settlement: jobs, stores, studies, power, routes and families. Goods live in buildings. The town totals are worked out from them, so never spend from the totals.
@@ -18,16 +19,18 @@ The village runs in a worker. The page only draws and listens.
 
 The numbers were set by playing hundreds of villages automatically, with a quick player, a slow one who gives three orders every 20 seconds, and one who never makes weapons. These are the results to keep to after a change:
 
-| Slow player | First five days | Ten days |
+| Slow player | First six days | Ten days |
 | --- | --- | --- |
-| Easy | Nobody lost, 12 people | Almost nobody lost, 16 people |
-| Normal | Almost nobody lost, 17 people | About ten lost and 17 joined |
-| Hard | Two or three lost, 19 people | About two villages in three fall |
+| Easy | Nobody lost, 14 people | Almost nobody lost, 19 people |
+| Normal | One lost, 16 people | About seven lost and 17 joined, 18 people |
+| Hard | About five lost, 20 people | About 22 lost and 28 joined. One village in six falls |
 
-A quick player should hold Hard for ten days. Without weapons, Normal should shrink to a handful in six days and Hard should fall. Every level should have its first walls up within two minutes, and nobody should go hungry while the farm is worked.
+A quick player should lose almost nobody on Normal, and hold most villages on Hard for ten days. Without weapons, Normal should shrink to a handful in six days and Hard to one or two people. Every level should have its first walls up within two minutes, and nobody should go hungry while the farm is worked. Somebody armed should die alone about once a week on Normal and every other day on Hard, or the mindset has nothing to learn from.
 
 - `levels` in `economy.mjs` sets the numbers for each difficulty: how many zombies, how far they see, how quickly they return by day (`gap`) and after dark (`dusk`), and how many people start armed.
 - A job's worth is judged by the seconds of work it saves. No recipe should cost more than gathering the same goods by hand, and each rank should beat the one below it.
+- Standing alone has to be worth it. One person with a club should beat one zombie, and come away unhurt about seven times in ten. People leave when about two more bites would kill them (`bite` in `behaviour.mjs`). Without that rule deaths double.
+- A last stand should be a gamble. With six zombies all round them, two people with clubs should beat most of them and lose somebody about half the time. Bare hands hardly ever save anyone on their own.
 - `finds` in `economy.mjs` is what each kind of building holds. `loot` scales it by size, by whether zombies are inside, and by `s.salt`, which differs for each village.
 
 ## Messages from the village

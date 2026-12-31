@@ -32,6 +32,9 @@ for (let trial = 0; trial < 144; trial++) {
   a.manual = b.manual = true
   v.s.sites[0].manual = true
   v.s.crew[0].known = [id]
+  // With a weapon they would stop and fight.
+  v.s.crew[0].kit = {}
+  v.s.sites[0].local.Melee = 0
   const P = T.doors[id][0]
   v.data.splice(0, 2, ...P)
   for (let i = 1; i < 5; i++) {

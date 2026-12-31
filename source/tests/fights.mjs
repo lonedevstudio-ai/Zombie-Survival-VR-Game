@@ -260,6 +260,35 @@ function clearing(kit) {
   assert(!(freed.agents[0].held > freed.tick), 'let go')
   console.log('A blow from a friend breaks the grip')
 }
+{
+  // An empty gun is still a club at arm's length.
+  const v = fixture()
+  bare(v)
+  quiet(v)
+  v.s.sites[0].local.Melee = 0
+  v.s.crew[0].kit = { gun: ['Weapons', 80], ammo: 0 }
+  for (let i = 1; i < 5; i++) {
+    v.s.hp[i] = 0
+    Object.assign(v.agents[i], { dead: true, safe: true, busy: true })
+  }
+  v.data.splice(0, 2, 60, 62)
+  v.data.splice(45, 4, 61.6, 62, 0, 0)
+  Object.assign(v.agents[5], {
+    dead: false,
+    safe: false,
+    busy: false,
+    free: true,
+    a: 11,
+    b: 26,
+    progress: 0.4,
+  })
+  start(v)
+  step()
+  const { hp, maxHP } = read().agents[5]
+  assert.equal(maxHP - hp, guns.Weapons.blow)
+  assert.equal(m.s.crew[0].kit.gun[1], 79, 'and it wears')
+  console.log('An empty gun makes a club')
+}
 // ------------------------------------------------------- bells, builders, sleep
 {
   const v = fixture()

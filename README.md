@@ -40,8 +40,10 @@ Choose any roof. Drag to move the map, and scroll or pinch to zoom. On a keyboar
 
 ## Zombies and survivors
 
-Zombies run at anyone they can see, across open ground as well as roads. When they lose sight they shamble on to where they last saw someone. Survivors who see one go the other way, to a base they know, into the nearest house or out of sight. Two or more armed survivors together stand their ground, unless they are badly outnumbered.
+Zombies run at anyone they can see, across open ground as well as roads. When they lose sight they shamble on to where they last saw someone. Survivors with no weapon go the other way, to a base they know, into the nearest house or out of sight. Armed survivors stand and fight while the odds are fair, as far as their mindset allows.
 
+- Armed people remember how their fights have gone, and the memory is saved with the game. At first anyone with a weapon will fight alone. If one of them dies alone, the rest wait until there are two. If two die side by side, it is an even chance whether they stay or run. Winning slowly brings their nerve back.
+- When there is nowhere left to run, everyone there may turn and make a last stand, armed or not.
 - Everyone carries their own weapon and armour. Free people pick up the best your bases have, and it wears out with use.
 - A bite grabs hold for a second. One zombie is easy to shake off, but several are not unless a friend knocks one back.
 - Infections do harm until they are treated, and medicine cures them far faster. Anyone who dies gets up as a zombie.

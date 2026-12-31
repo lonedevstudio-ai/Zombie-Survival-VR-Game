@@ -27,6 +27,7 @@ import {
   likely,
 } from './economy.mjs'
 import { armed, carrying, hands, guns, armour } from './kit.mjs'
+import { fresh, outlook } from './mindset.mjs'
 import { roman, studies, branches, professions, installations, slug, thresholds } from './catalog.mjs'
 import {
   spec,
@@ -620,7 +621,7 @@ export function management({ refresh, select, go, send }) {
           '. Anyone bitten goes home to be checked.'
         link('Weapons and armour', 'arms', {
           icon: 'weapon',
-          sub: fighters(s).length + ' of ' + alive.length + ' have a weapon',
+          sub: fighters(s).length + ' of ' + alive.length + ' have a weapon. ' + outlook(s.mind).title,
         })
         alive.forEach(member)
         if (lost.length) ui.head('Lost')
@@ -1216,9 +1217,24 @@ export function management({ refresh, select, go, send }) {
         h = 'Weapons and armour'
         icon = 'weapon'
         const alive = s.hp.flatMap((hp, i) => (hp ? [i] : []))
-        desc =
-          fighters(s).length + ' of ' + alive.length + ' have a weapon. Two or more together stand and fight.'
+        const mind = s.mind || fresh(),
+          mood = outlook(mind)
+        desc = fighters(s).length + ' of ' + alive.length + ' have a weapon.'
         foot = 'People pick up the best in your stores by themselves. It wears out with use.'
+        ui.head('Mindset')
+        for (const [label, k] of [
+          ['On their own', 'alone'],
+          ['Side by side', 'together'],
+        ])
+          ui.stat(label, {
+            icon: k === 'alone' ? 'heart' : 'people',
+            tag: Math.round(mind[k] * 100) + '%',
+            sub: mood[k],
+            fill: mind[k] || undefined,
+            tone: mind[k] >= 1 ? 'good' : mind[k] > 0.5 ? 'warn' : 'bad',
+            style: 'wide',
+          })
+        ui.head('In store')
         const kinds = [...Object.keys(hands), ...Object.keys(guns), 'Ammo', ...Object.keys(armour), 'Mods']
         for (const k of kinds)
           if (s.stock[k] || k === 'Melee' || (k === 'Ammo' && s.crew.some((c) => c.kit?.gun)))

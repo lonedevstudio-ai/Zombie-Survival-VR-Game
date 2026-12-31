@@ -46,7 +46,7 @@ const lessons = {
     'Zombies run at anyone they can see and shamble when they cannot.',
     [
       ['Stay out of sight', 'Survivors go the other way, to a base they know or into the nearest house.'],
-      ['Fight together', 'Two or more armed survivors stand their ground, unless badly outnumbered.'],
+      ['Stand or run', 'Armed people fight while the odds are fair. Everyone else runs.'],
       ['They grab', 'One zombie is easy to shake off. Several are not, unless a friend steps in.'],
       ['Clear streets by day', 'Fallen zombies are slow to come back while it is light.'],
       [
@@ -67,6 +67,19 @@ const lessons = {
       ['Looking after builders', 'Armed people with nothing to do stand guard over anyone working on walls.'],
       ['Bites', 'The bitten go home to be checked. Until it is treated, an infection keeps doing harm.'],
       ['Medicine', 'It cures an infection three times as fast. A clinic is quicker still.'],
+    ],
+  ],
+  mindset: [
+    'Mindset',
+    'heart',
+    'Armed people remember how their fights have gone.',
+    [
+      ['At first', 'Anyone with a weapon will stand and fight, even alone.'],
+      ['One dies alone', 'The others learn. They run to somebody else who is armed, and stand together.'],
+      ['Two die side by side', 'Then it is an even chance whether they stay or run.'],
+      ['Winning', 'Every zombie beaten in the open brings back a little nerve.'],
+      ['Cornered', 'With nowhere left to run, everyone there may turn and fight, armed or not.'],
+      ['How they feel now', 'Look in Settlement, under Survivors, then Weapons and armour.'],
     ],
   ],
   scavenging: [

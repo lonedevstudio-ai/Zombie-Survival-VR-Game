@@ -18,9 +18,11 @@ import {
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
 import { nextCosts, benchCosts, result, field } from './rules.mjs'
 import { hands, guns, armour, word, POUCH } from './kit.mjs'
-import { range, SWING } from './combat.mjs'
+import { range, SWING, FISTS } from './combat.mjs'
+import { WIN, FLOOR, LAST_STAND } from './mindset.mjs'
 import { TABLE } from './town.mjs'
 
+const percent = (n) => +(n * 100).toFixed(2) + '%'
 const sections = []
 const section = (id, title, lead, items = []) => sections.push({ id, title, lead, items })
 // facts is a list of [name, value]. Empty ones are left out.
@@ -54,7 +56,7 @@ section(
     ),
     card(
       'Keep people armed',
-      'A few people set out with a weapon, but those wear out within minutes. A Construction Workshop makes rough ones from two wood. Free people pick them up by themselves. Two or more armed people together stand and fight, and one alone runs.',
+      'A few people set out with a weapon, but those wear out within minutes. A Construction Workshop makes rough ones from two wood. Free people pick them up by themselves. People with a weapon stand and fight. People without one run.',
     ),
     card(
       'Get ready for night',
@@ -74,7 +76,7 @@ section(
     ),
     card(
       'Zombies and survivors',
-      'Zombies run at anyone they can see. When they lose sight they shamble on to where they last saw someone. A survivor who sees one goes the other way, to a base they know, into the nearest house, or out of sight behind cover. Two or more armed survivors together stand their ground, unless they are badly outnumbered. Couriers go round zombies and keep hold of their loads. Anyone working outdoors stops when a zombie comes close, and carries on where they left off once it is safe. If they were chased far away, someone free at the gate takes over.',
+      'Zombies run at anyone they can see. When they lose sight they shamble on to where they last saw someone. A survivor who sees one goes the other way, to a base they know, into the nearest house, or out of sight behind cover. Armed survivors stand their ground while the odds are fair and their mindset allows it. Couriers go round zombies and keep hold of their loads. Anyone working outdoors stops when a zombie comes close, and carries on where they left off once it is safe. If they were chased far away, someone free at the gate takes over.',
     ),
   ],
 )
@@ -176,9 +178,39 @@ section(
     ),
     card(
       'Holding ground',
-      'A new zombie has 100 health. A hit knocks it back and leaves it reeling for a moment. Two people with rough weapons will face three zombies, and better weapons let them face more. Past that they run. Someone with a gun carries ' +
+      'A new zombie has 100 health. A hit knocks it back and leaves it reeling for a moment. One person with a rough weapon will face one zombie, two will face three between them, and better weapons let them face more. Past that they run. So does anyone badly hurt. Someone with a gun carries ' +
         POUCH +
         ' ammo and refills it at any base that has some. Armed people with nothing to do guard whoever is out working on walls.',
+    ),
+    card(
+      'Mindset',
+      'Armed people share one memory of how their fights have gone. It is saved with the game, and it decides who stands when trouble comes. Weapons and armour, under Survivors, shows how they feel now.',
+      [
+        ['At first', 'One armed person will stand and fight'],
+        [
+          'One dies alone',
+          'The rest stop fighting alone. They run to somebody else who is armed, and stand together',
+        ],
+        [
+          'Two die together',
+          'Half the time they stand, and half the time they run. If it happens again the chance halves again, but never below ' +
+            percent(FLOOR),
+        ],
+        [
+          'Each win',
+          'A zombie beaten in the open brings back ' +
+            percent(WIN) +
+            ', first for standing together, then for standing alone. A last stand brings back double',
+        ],
+      ],
+    ),
+    card(
+      'Cornered',
+      'When every way out is blocked, there is a ' +
+        percent(LAST_STAND) +
+        ' chance that everyone there turns and fights, whatever the odds and whether or not they are armed. They strike faster than usual. Bare hands do ' +
+        FISTS +
+        ' damage. As soon as there is a gap, anyone who would not normally stand runs for it.',
     ),
     card(
       'At the walls',

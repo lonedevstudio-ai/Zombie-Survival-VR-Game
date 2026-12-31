@@ -20,6 +20,7 @@ import { settlement, workPoint, indoors } from './town.mjs'
 import { slug } from './catalog.mjs'
 import { equip, hands, armed, fires } from './kit.mjs'
 import { summarise } from './advice.mjs'
+import { mourn, BESIDE } from './mindset.mjs'
 let town,
   ai,
   fights,
@@ -224,6 +225,20 @@ function lost(i, fever = false) {
     if (j?.cost) credit(s.sites[j.id].local, j.cost)
     note(names[i] + (fever ? ' has died of an infection' : ' was killed by a zombie'))
   }
+  // The others remember how it went for somebody who had a weapon.
+  if (fever || !armed(s.crew[i].kit)) return
+  const [x, y] = sim.data.slice(k, k + 2),
+    beside = s.hp.flatMap((hp, q) =>
+      hp &&
+      q !== i &&
+      armed(s.crew[q].kit) &&
+      !sim.agents[q].safe &&
+      Math.hypot(sim.data[q * 9] - x, sim.data[q * 9 + 1] - y) < BESIDE
+        ? [q]
+        : [],
+    ),
+    news = mourn(s.mind, sim.tick, i, beside)
+  if (news) note(news)
 }
 function command(c) {
   if (c.op === 'sleep') {

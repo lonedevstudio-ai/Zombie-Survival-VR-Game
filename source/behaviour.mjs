@@ -1,9 +1,10 @@
-import { nodes } from './layout.mjs'
-import { daytime } from './economy.mjs'
+import { nodes, W, H } from './layout.mjs'
+import { daytime, names, levels, BITE_DAMAGE } from './economy.mjs'
 import { protectedSite, perimeterJob as outside } from './rules.mjs'
 import { terrain, distance } from './navigation.mjs'
 import { workPoint, indoors } from './town.mjs'
-import { armed as carries, nerve } from './kit.mjs'
+import { armed as carries, nerve, stops } from './kit.mjs'
+import { LAST_STAND } from './mindset.mjs'
 const sq = (x, y) => x * x + y * y
 const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1]
 
@@ -26,26 +27,69 @@ export function behaviour(sim, s, B, trees, road) {
   }
   const inRefuge = (i, j) =>
     j?.arrived && !outside(j) && (j === s.care[i] || j.op === 'hide' || protectedSite(sites[j.id]))
-  const armed = (i) => !!s.hp[i] && !s.care[i] && carries(s.crew[i].kit)
-  // One armed survivor still runs. Two or more together hold their ground, as
-  // long as they are not hopelessly outnumbered.
-  function backedUp(i, foes) {
-    if (!armed(i)) return false
+  // Somebody with a weapon and still up to using it. The bitten finish what they
+  // started before they go home, unless about two more bites would kill them.
+  const bite = (i) =>
+    (night() ? 2 : 1) * BITE_DAMAGE * levels[s.level].damage * s.evolution.damage * (1 - stops(s.crew[i].kit))
+  const armed = (i) => carries(s.crew[i].kit) && !s.care[i]?.arrived && s.hp[i] > Math.min(90, 2.2 * bite(i))
+  // Everyone of one kind within ten metres and in plain sight.
+  function beside(i, kind) {
     const x = d[9 * i],
-      y = d[9 * i + 1]
-    let force = nerve(s.crew[i].kit),
-      others = 0
+      y = d[9 * i + 1],
+      out = []
     for (let k = 0; k < sim.people; k++)
       if (
         k !== i &&
         sq(d[9 * k] - x, d[9 * k + 1] - y) < 10 * 10 &&
-        armed(k) &&
+        kind(k) &&
         map.sight(x, y, d[9 * k], d[9 * k + 1])
-      ) {
-        others++
-        force += nerve(s.crew[k].kit)
-      }
-    return others > 0 && foes <= force
+      )
+        out.push(k)
+    return out
+  }
+  // People make up their minds once each time they meet trouble, and those side by
+  // side are of one mind.
+  const thinking = (k, what) => sim.agents[k].mood?.until > sim.tick && sim.agents[k].mood[what] !== undefined
+  function decide(i, what, chance, friends) {
+    const a = sim.agents[i],
+      heard = friends.find((k) => thinking(k, what))
+    if (!(a.mood?.until > sim.tick)) a.mood = {}
+    a.mood.until = sim.tick + 80
+    a.mood[what] ??=
+      heard !== undefined ? sim.agents[heard].mood[what] : chance >= 1 || (chance > 0 && sim.rand() < chance)
+    return a.mood[what]
+  }
+  // Armed people stand while the odds are fair, as far as earlier fights have left
+  // them the nerve. What those taught them is in `s.mind`.
+  function brave(i, foes) {
+    if (!armed(i)) return false
+    const friends = beside(i, armed)
+    if (foes > friends.reduce((n, k) => n + nerve(s.crew[k].kit), nerve(s.crew[i].kit))) return false
+    if (friends.length) return decide(i, 'together', s.mind.together, friends)
+    // Whoever has just run from a fight with a friend does not turn round alone.
+    return !(thinking(i, 'together') && !sim.agents[i].mood.together) && decide(i, 'alone', s.mind.alone, [])
+  }
+  // Is every way out walled off, or sure to be cut off before they are through?
+  function cornered(p, z) {
+    const near = z.filter((e) => e.r < 14 * 14)
+    for (let n = 0; n < 16; n++) {
+      const x = Math.cos((n * Math.PI) / 8),
+        y = Math.sin((n * Math.PI) / 8),
+        q = [p[0] + 7 * x, p[1] + 7 * y]
+      if (q[0] < 2 || q[1] < 2 || q[0] > W - 2 || q[1] > H - 2 || !map.clear(...p, ...q, true)) continue
+      const open = near.every((e) => {
+        const ex = e.x - p[0],
+          ey = e.y - p[1]
+        // One at arm's length only bars the way past itself. Any other can run to
+        // meet them.
+        if (e.r < 2.5 * 2.5) return x * ex + y * ey < 0.25 * Math.sqrt(e.r)
+        return [2, 4.5, 7].every((r) => Math.hypot(r * x - ex, r * y - ey) > 1.9 + r * 0.7)
+      })
+      if (open) return false
+    }
+    // A door only helps if it is close enough to make a dash for.
+    const door = house(p, z)
+    return !door || distance(p, door.goal) > 8
   }
   function observe(i, p, a, c) {
     const now = sim.tick
@@ -109,9 +153,24 @@ export function behaviour(sim, s, B, trees, road) {
     if (a.travel && a.knownThreats.some((e) => e.r < 30 * 30 && !previous?.some((old) => old.id === e.id)))
       a.travel.refresh = a.travel.check = now
     const sheltering = a.escape?.id >= 0 && protectedSite(sites[a.escape.id])
-    const brave = danger && !sheltering && backedUp(i, foes)
-    a.stand = brave && closing
-    if (brave) {
+    let holds = danger && !sheltering && brave(i, foes)
+    // With nowhere left to run, everyone there may turn and fight, armed or not.
+    a.last =
+      danger &&
+      !holds &&
+      !a.escape?.indoors &&
+      a.knownThreats[0]?.r < 8 * 8 &&
+      !(sheltering && distance(p, a.escape.goal) < 4) &&
+      cornered(p, a.knownThreats) &&
+      decide(
+        i,
+        'last',
+        LAST_STAND,
+        beside(i, (k) => s.hp[k] && !sim.agents[k].safe),
+      )
+    holds ||= a.last
+    a.stand = holds && (closing || a.last)
+    if (holds) {
       a.alarmUntil = 0
       if (a.escape) a.escape = a.travel = null
     } else if (danger) a.alarmUntil = now + 25
@@ -194,6 +253,24 @@ export function behaviour(sim, s, B, trees, road) {
     }
     return out
   }
+  // Or somebody else who is armed, so that two can turn and fight where one could
+  // not. Nobody runs to a friend who is running too.
+  function ally(i, p, z) {
+    if (!armed(i) || (thinking(i, 'together') && !sim.agents[i].mood.together)) return null
+    const foes = z.filter((e) => e.r < 15 * 15).length
+    let out = null
+    for (let k = 0; k < sim.people; k++) {
+      if (k === i || !armed(k) || sim.agents[k].safe) continue
+      if (thinking(k, 'together') && !sim.agents[k].mood.together) continue
+      const goal = [d[9 * k], d[9 * k + 1]],
+        r = distance(p, goal)
+      if (r < 8 || r > 45 || foes > nerve(s.crew[i].kit) + nerve(s.crew[k].kit)) continue
+      // Better than any house, unless the friend is much further off.
+      const score = r * 0.8 + map.danger(...goal, z) + 2 * towards(p, goal, z) - 12
+      if (score < (out?.score ?? 28)) out = { id: -1, goal, ally: k, score }
+    }
+    return out
+  }
   function medical(i) {
     const p = prepare(i)
     return refuge(i, p, true)?.id
@@ -213,12 +290,14 @@ export function behaviour(sim, s, B, trees, road) {
     return f === 1
   }
   // Two can stand where one would have to run. So armed people with nothing to do
-  // look after whoever is out working on the walls, then stay with an armed
-  // colleague who is outdoors, then with each other. Three to a wall and three to
-  // a patrol, or the whole village would walk about in one crowd.
+  // run to help an armed friend in trouble, look after whoever is out working on
+  // the walls, then stay with an armed colleague who is outdoors, then with each
+  // other. Three to a wall and three to a patrol, or the whole village would walk
+  // about in one crowd.
   function company(i, p) {
     const a = sim.agents[i]
     a.with = -1
+    a.hurry = false
     if (!armed(i)) return
     let best = 60,
       who = -1
@@ -228,20 +307,29 @@ export function behaviour(sim, s, B, trees, road) {
         taken[sim.agents[k].with] = (taken[sim.agents[k].with] || 0) + 1
     for (let k = 0; k < sim.people; k++) {
       const j = s.jobs[k],
+        b = sim.agents[k],
         exposed = outside(j) && !s.care[k]
-      if (k === i || !s.hp[k] || (!exposed && (sim.agents[k].safe || !armed(k)))) continue
+      if (k === i || !s.hp[k] || (!exposed && (b.safe || !armed(k)))) continue
+      const away = distance(p, [d[9 * k], d[9 * k + 1]]),
+        call =
+          away < 45 &&
+          !b.safe &&
+          armed(k) &&
+          (b.stand || b.alarmUntil > sim.tick) &&
+          !(thinking(k, 'together') && !b.mood.together)
       // The lowest numbered of an idle group leads, so they do not chase each other.
-      if (!j && (k > i || sim.agents[k].with >= 0)) continue
-      if (taken[k] >= (exposed ? 3 : 2)) continue
-      const r = exposed ? distance(p, site(k, j)) * 0.4 : distance(p, [d[9 * k], d[9 * k + 1]]) + (j ? 0 : 12)
+      if (!call && !j && (k > i || b.with >= 0)) continue
+      if (taken[k] >= (call || exposed ? 3 : 2)) continue
+      const r = call ? away * 0.3 : exposed ? distance(p, site(k, j)) * 0.4 : away + (j ? 0 : 12)
       if (r < best) {
         best = r
         who = k
+        a.hurry = call
       }
     }
     if (who < 0) return
     a.with = who
-    return outside(s.jobs[who]) ? site(who, s.jobs[who]) : [d[9 * who], d[9 * who + 1]]
+    return outside(s.jobs[who]) && !a.hurry ? site(who, s.jobs[who]) : [d[9 * who], d[9 * who + 1]]
   }
   // The gate they will be working at, rather than wherever they have run to.
   const site = (k, j) => (j.gate || map.doors[j.id][0]).slice()
@@ -328,8 +416,19 @@ export function behaviour(sim, s, B, trees, road) {
       // Hold position. The combat step swings or shoots when they come in range.
       a.mode = 0
       a.safe = false
-      d.fill(0, k + 2, k + 5)
-      c.intent = 'Standing ground'
+      if (z.length) {
+        const n = distance(p, [z[0].x, z[0].y]) || 1,
+          x = (z[0].x - p[0]) / n,
+          y = (z[0].y - p[1]) / n,
+          back = [p[0] - x, p[1] - y]
+        // Between blows they give a little ground, so that it has to come on again.
+        if (a.ready > t && !a.last && n < 2.8 && map.clear(...p, ...back)) move(i, p, back, 0.08)
+        // Too slow to go anywhere, but it turns them to face it.
+        d[k + 2] = x / 1000
+        d[k + 3] = y / 1000
+        d[k + 4] = 0
+      } else d.fill(0, k + 2, k + 5)
+      c.intent = a.last ? 'Making a last stand' : 'Standing ground'
       return true
     }
     if (t % 4 === i % 4) {
@@ -356,14 +455,15 @@ export function behaviour(sim, s, B, trees, road) {
       (!a.escape ||
         (t >= a.escape.until && !a.escape.indoors && (a.escape.id < 0 || !protectedSite(sites[a.escape.id]))))
     ) {
-      const skip = outside(j) ? j.id : -1,
-        known = refuge(i, p, false, skip),
-        near = house(p, z, skip)
-      const escape = (known && near ? (near.score < known.score ? near : known) : known || near) || {
+      const skip = outside(j) ? j.id : -1
+      const escape = [refuge(i, p, false, skip), house(p, z, skip), ally(i, p, z)]
+        .filter(Boolean)
+        .sort((a, b) => a.score - b.score)[0] || {
         id: -1,
         goal: map.plan(p, null, z).at(-1) || p.slice(),
       }
-      a.escape = { ...escape, until: t + 32 }
+      // A friend keeps moving, so look again sooner.
+      a.escape = { ...escape, until: t + (escape.ally === undefined ? 32 : 12) }
       if (j && (j.arrived || !j.route.length || indoors(j))) {
         j.gate ??= j.pos.slice()
         j.route = [j.gate]
@@ -409,7 +509,7 @@ export function behaviour(sim, s, B, trees, road) {
       rest = flee?.rest
     if (flee && !rest) a.wary = t + 120
     a.mode = flee && !rest ? 1 : 0
-    a.speed = rest ? speed * 10 : flee ? (j ? Math.max(5.6, speed * 10) : 4.1) : speed * 10
+    a.speed = flee && !rest ? (j ? Math.max(5.6, speed * 10) : 4.1) : a.hurry && !j ? 4.1 : speed * 10
     a.safe = false
     d.fill(0, k + 2, k + 5)
     if (!flee && j && !j.route.length) {
@@ -427,7 +527,7 @@ export function behaviour(sim, s, B, trees, road) {
         a.patrol = a.company || fieldTarget(i, p, z)
       }
       if (a.company && distance(p, a.patrol) < 4) {
-        c.intent = 'Keeping watch'
+        c.intent = a.hurry ? 'Coming to help' : 'Keeping watch'
         return true
       }
     }
@@ -525,11 +625,15 @@ export function behaviour(sim, s, B, trees, road) {
             ? 'Retreating to ' + (flee.id + 1)
             : flee.room
               ? 'Running to hide in ' + (flee.house + 1)
-              : 'Seeking cover'
+              : flee.ally !== undefined
+                ? 'Running to ' + names[flee.ally]
+                : 'Seeking cover'
         : nav.detour && z.length
           ? 'Avoiding zombies'
           : !j
-            ? 'Scouting'
+            ? a.hurry
+              ? 'Going to help ' + names[a.with]
+              : 'Scouting'
             : ''
     if (stalled) {
       nav.check = t + 5

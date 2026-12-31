@@ -1,4 +1,6 @@
 // Shared by the simulation and the flat / immersive menus.
+// What one bite takes on the first day, before the level and the night count.
+export const BITE_DAMAGE = 15
 export const levels = {
   // sight: how far a zombie can see. growth: how many more may roam each dawn.
   // gap: ticks before a fallen zombie is replaced on the first day. dusk: ticks

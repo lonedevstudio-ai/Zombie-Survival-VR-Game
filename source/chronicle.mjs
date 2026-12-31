@@ -1,4 +1,4 @@
-import { levels, gameMinutes, names, title } from './economy.mjs'
+import { levels, gameMinutes, names, title, BITE_DAMAGE } from './economy.mjs'
 import { beds, population, protectedSite, skill } from './rules.mjs'
 import { professions } from './catalog.mjs'
 
@@ -27,7 +27,7 @@ export function evolve(s, sim, force = false, tick = sim.tick) {
     a.type ??= 'Shambler'
     a.baseSpeed ??= 1
     a.baseHealth ??= 100
-    a.baseDamage ??= 15
+    a.baseDamage ??= BITE_DAMAGE
     const prior = a.maxHP ?? a.baseHealth
     a.maxHP = a.baseHealth * m.health
     a.hp = a.dead

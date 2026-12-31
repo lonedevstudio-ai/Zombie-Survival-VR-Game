@@ -62,7 +62,10 @@ export function warnings(s, tick) {
       'warn',
       'weapon',
       ready.length
-        ? 'Only ' + names[ready[0]] + ' has a weapon. It takes two to stand and fight'
+        ? 'Only ' +
+            names[ready[0]] +
+            ' has a weapon' +
+            (s.mind?.alone < 1 ? '. It takes two to stand now' : '')
         : 'Nobody has a weapon. Make some, or search for them',
       { page: 'arms' },
     )
@@ -150,7 +153,7 @@ export function nextStep(s, near, B) {
       'Walls keep zombies out and give people somewhere safe.',
     )
   const has = (k) => owned.some((i) => s.sites[i].sector === k || doing(i, 'sector' + k))
-  // Two people with weapons can hold a street. One cannot.
+  // People with weapons can hold a street. People without them have to run.
   const bench = walled.find((i) => s.sites[i].sector === 0),
     rough = sectors[0].recipes.findIndex((r) => r.out.Melee)
   if (bench !== undefined && fighters(s).length < Math.min(population(s), 3) && !s.stock.Melee)
@@ -158,7 +161,7 @@ export function nextStep(s, near, B) {
       bench,
       'recipe' + rough,
       'Make rough weapons at ' + title(bench, s.sites[bench]),
-      'Two or more armed people stand and fight instead of running.',
+      'Armed people stand and fight instead of running.',
     )
   const next = wanted.find(([k]) => !has(k))
   if (next) {

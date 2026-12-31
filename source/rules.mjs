@@ -12,6 +12,7 @@ import {
   names,
 } from './economy.mjs'
 import { thresholds, studies, installations, ranks, roman, professions, slug, effects } from './catalog.mjs'
+import { fresh } from './mindset.mjs'
 export const count = (bag) => Object.values(bag).reduce((a, b) => a + b, 0)
 export function credit(bag, goods, sign = 1) {
   for (const [k, n] of Object.entries(goods)) bag[k] = (bag[k] || 0) + n * sign
@@ -354,6 +355,7 @@ export function migrate(s) {
   s.serial ??= 1
   s.buffs ??= {}
   s.signals ??= 0
+  s.mind ??= fresh()
   s.cache ??= Math.max(
     0,
     s.sites.findIndex((q) => q.owned),

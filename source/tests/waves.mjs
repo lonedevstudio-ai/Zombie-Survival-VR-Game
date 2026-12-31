@@ -90,8 +90,9 @@ for (const [level, { people, zombies, growth, dusk: fills }] of Object.entries(l
 start('Hard')
 const v = save()
 v.tick = DAY * 52
-for (const a of v.agents) a.cool = 1e7
-disarm(v)
+// Nobody about, because even empty hands fight back when they are cornered.
+v.s.hp.fill(0)
+for (const a of v.agents.slice(0, v.s.hp.length)) Object.assign(a, { dead: true, safe: true, busy: true })
 start('Hard', v)
 for (let n = 0; n < 10100; n++) step()
 assert.equal(m.s.alive, 300)

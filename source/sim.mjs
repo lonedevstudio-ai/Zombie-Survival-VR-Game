@@ -368,8 +368,12 @@ export class VillageSim {
       const out = i < this.people ? people : zombies
       out[k] = this.data[j]
       out[k + 1] = this.data[j + 1]
-      out[k + 2] = Math.atan2(-this.data[j + 3], this.data[j + 2])
-      const a = this.agents[i]
+      const a = this.agents[i],
+        vx = this.data[j + 2],
+        vy = this.data[j + 3]
+      // Whoever stops goes on facing the same way.
+      if (vx || vy) a.facing = Math.round(Math.atan2(-vy, vx) * 100) / 100
+      out[k + 2] = a.facing || 0
       // 5 is a survivor striking, or a zombie reeling from it.
       const busy = i < this.people ? a.swing > this.tick : a.stun > this.tick
       const mode = (out[k + 3] = a.dead

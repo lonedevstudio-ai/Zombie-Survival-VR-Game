@@ -1,5 +1,5 @@
-// Zombies run only at survivors they can see. Survivors go the other way,
-// unless two or more of them are armed and together.
+// Zombies run only at survivors they can see. Survivors go the other way, unless
+// they are armed and the odds are fair. What they learn from it is in mindset.mjs.
 import assert from 'node:assert/strict'
 import { distance, terrain } from '../navigation.mjs'
 import { RUN, SHAMBLE } from '../sim.mjs'
@@ -20,6 +20,8 @@ function scene(people, at, z, facing) {
     }
   }
   for (let i = 6; i < 10; i++) Object.assign(v.agents[i], { dead: true, safe: true, busy: true })
+  for (const c of v.s.crew) c.kit = {}
+  v.s.sites[0].local.Melee = 0
   v.s.nextSpawn = 1e9
   v.data.splice(45, 5, ...z, ...facing, 0)
   Object.assign(v.agents[5], { busy: false, free: true, mode: 2, goal: -1 })
@@ -117,7 +119,7 @@ for (let k = 0; k < 64 && !post; k++) {
 assert(post)
 const CLUB = { hand: ['Melee', 24] },
   GUN = { gun: ['Weapons', 80], ammo: 8 }
-// Two people outside a building, a zombie coming at them, and what they carry.
+// People outside a building, a zombie coming at them, and what they carry.
 function meeting(kits, zombies = 1) {
   const v = scene(kits.length, door, post, [door[0] - post[0], door[1] - post[1]])
   const q = site(v, id)
@@ -132,31 +134,43 @@ function meeting(kits, zombies = 1) {
   return v
 }
 for (const [label, kits, stands] of [
-  ['two with clubs', [CLUB, CLUB], true],
-  ['two with guns', [GUN, GUN], true],
-  ['a club and a gun', [CLUB, GUN], true],
-  ['one alone with a club', [CLUB], false],
-  ['one with a club, one with nothing', [CLUB, {}], false],
-  ['two with nothing', [{}, {}], false],
-  ['two with guns and no ammo', [{ gun: ['Weapons', 80] }, { gun: ['Weapons', 80] }], false],
+  ['two with clubs', [CLUB, CLUB], [true, true]],
+  ['two with guns', [GUN, GUN], [true, true]],
+  ['a club and a gun', [CLUB, GUN], [true, true]],
+  ['one alone with a club', [CLUB], [true]],
+  ['one with a club, one with nothing', [CLUB, {}], [true, false]],
+  ['one alone with nothing', [{}], [false]],
+  ['two with nothing', [{}, {}], [false, false]],
+  ['two with guns and no ammo', [{ gun: ['Weapons', 80] }, { gun: ['Weapons', 80] }], [false, false]],
 ]) {
   start(meeting(kits))
-  const p = person(0)
+  const before = kits.map((_, i) => person(i))
   advance(8)
-  assert.equal(m.s.crew[0].intent === 'Standing ground', stands, label + ': ' + m.s.crew[0].intent)
-  assert.equal(distance(person(0), p) < 0.5, stands, label)
-  if (stands) {
+  stands.forEach((stays, i) => {
+    assert.equal(m.s.crew[i].intent === 'Standing ground', stays, label + ': ' + m.s.crew[i].intent)
+    assert.equal(distance(person(i), before[i]) < 0.5, stays, label)
+    if (!stays) assert.equal(read().agents[i].mode, 1, label)
+    else {
+      // And they turn to face it.
+      const [x, y] = zombie().map((v, k) => v - person(i)[k])
+      assert(Math.cos(m.frame.people[4 * i + 2] - Math.atan2(-y, x)) > 0.9, label + ' looks the wrong way')
+    }
+  })
+  if (stands[0]) {
     let n = 0
     while (!m.s.kills && n++ < 200) step()
     assert(m.s.kills, label + ' win')
     // What they used is used up.
     const used = read().s.crew.slice(0, 2)
     assert(used.some(({ kit }) => kit.hand?.[1] < 24 || kit.ammo < 8))
-  } else assert.equal(read().agents[0].mode, 1, label)
-  console.log(label, stands ? 'stand and fight' : 'run')
+  }
+  console.log(label + ':', stands.map((stays) => (stays ? 'stands' : 'runs')).join(' and '))
 }
 {
-  // Two clubs are enough for three zombies, not for five.
+  // One club is enough for one zombie, and two for three, but not for five.
+  start(meeting([CLUB], 2))
+  advance(8)
+  assert.notEqual(m.s.crew[0].intent, 'Standing ground')
   start(meeting([CLUB, CLUB], 3))
   advance(8)
   assert.equal(m.s.crew[0].intent, 'Standing ground')

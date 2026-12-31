@@ -345,11 +345,42 @@ async function tidy(p, name) {
         else assert.match(await c.locator('#label span').innerText(), /for \d+ \w+|Back in/)
       }
     assert(name, 'roofs say what they are')
+    assert(await c.locator('#label i').innerText(), 'and what can be done there')
     await c.mouse.down()
     await c.mouse.up()
     assert.equal(await c.title(), name)
     await key('Escape')
-    console.log('Keyboard, mouse, name tags, and a menu that never covers the map')
+    // Holding the mouse on a control, or reaching it by keyboard, says what it is.
+    await c.locator('#ring').hover()
+    await c.locator('#tip').waitFor()
+    assert.match(await c.locator('#tip').innerText(), /bell/i)
+    const clear = await c.evaluate(() => {
+      const a = document.querySelector('#tip').getBoundingClientRect(),
+        b = document.querySelector('#ring').getBoundingClientRect()
+      return (a.bottom <= b.top || a.top >= b.bottom) && a.right <= innerWidth && a.left >= 0
+    })
+    assert(clear, 'beside it, not over it')
+    await c.mouse.move(700, 400)
+    assert(await c.locator('#tip').isHidden())
+    await c.locator('#goods li').last().hover()
+    await c.locator('#tip').waitFor()
+    assert.match(await c.locator('#tip').innerText(), /shot/)
+    await c.click('#base')
+    await key('Tab')
+    await key('Tab')
+    await c.locator('#tip').waitFor()
+    // The tabs are on a building's pages too, and go straight there.
+    await key('Escape')
+    await c.click('#base')
+    await c.tab('Buildings')
+    await c.locator('#rows button').filter({ hasText: /\d\d/ }).first().click()
+    assert.equal(await c.locator('#tabs [aria-current="page"]').innerText(), 'Buildings')
+    await c.tab('Stores')
+    assert.equal(await c.title(), 'Stores')
+    await key('Escape')
+    await key('Escape')
+    assert(await c.locator('#page').isHidden())
+    console.log('Keyboard, mouse, name tags, tips, and a menu that never covers the map')
 
     // ------------------------------------------------------------ trouble, and loss
     await c.quit()

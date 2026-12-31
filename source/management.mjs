@@ -90,7 +90,7 @@ const groups = [
   ['Food and water', ['food', 'water']],
   ['Building materials', ['wood', 'stone', 'metal']],
   ['Medicine', ['medical']],
-  ['Weapons and defence', ['weapon', 'shield', 'bell']],
+  ['Weapons and defence', ['weapon', 'ammo', 'shield', 'bell']],
   ['Tools, power and parts', ['craft', 'power']],
   ['Everything else', ['research', 'bed', 'stores']],
 ]
@@ -141,8 +141,26 @@ const tabs = [
 // What everybody asks about first, always in the same place even when it is nil.
 const essentials = ['Food', 'Water', 'Medicine', 'Wood', 'Stone', 'Metal']
 
-export function management({ refresh, select, go, send }) {
+// Pages that are lists. A headset keeps one open beside whatever was chosen from it.
+export const lists = new Set(['crew', 'total', 'sites', 'routes', 'research', 'groups', 'arms', 'history'])
+// Which tab each kind of trouble is found under.
+const tabOf = (a) =>
+  a.who !== undefined || a.page === 'arms'
+    ? 'crew'
+    : a.id !== undefined
+      ? 'sites'
+      : a.page === 'total'
+        ? 'total'
+        : ''
+
+export function management({ refresh, select, go, send, tab }) {
   let stack = []
+  // From a building, a tab starts the settlement pages afresh.
+  tab ??= (pages) => {
+    go('overview')
+    stack = pages
+    refresh()
+  }
   const reset = (pages = []) => (stack = pages)
   function open(page, data = {}) {
     stack.push({ page, data })
@@ -357,7 +375,8 @@ export function management({ refresh, select, go, send }) {
             .slice(3)
             .map((g) => ({ icon: g.icon, text: g.n + (xr ? '' : ' ' + g.key.toLowerCase()), tone: g.tone })),
         ])
-        for (const a of warnings(s, tick).slice(0, 2))
+        // A headset has them alongside.
+        for (const a of xr ? [] : warnings(s, tick).slice(0, 2))
           ui.act(a.text, () => jump(a), { icon: a.icon, tone: a.tone, style: 'alert' })
         if (step)
           ui.act(step.text, () => jump(step), {
@@ -390,12 +409,13 @@ export function management({ refresh, select, go, send }) {
           sub: 'Day ' + (s.evolution.days + 1) + ', ' + s.alive + ' of ' + s.limit,
         })
         const trouble = warnings(s, tick)
-        tile('Alerts', 'history', {
-          icon: trouble.length ? 'danger' : 'bell',
-          tag: trouble.length ? String(trouble.length) : undefined,
-          tone: trouble.some((a) => a.tone === 'bad') ? 'bad' : trouble.length ? 'warn' : '',
-          sub: trouble.length ? 'Need attention' : 'All quiet',
-        })
+        if (!xr)
+          tile('Alerts', 'history', {
+            icon: trouble.length ? 'danger' : 'bell',
+            tag: trouble.length ? String(trouble.length) : undefined,
+            tone: trouble.some((a) => a.tone === 'bad') ? 'bad' : trouble.length ? 'warn' : '',
+            sub: trouble.length ? 'Need attention' : 'All quiet',
+          })
         if (xr)
           ui.link('Game menu', () => go('pause'), {
             icon: 'menu',
@@ -1845,6 +1865,11 @@ export function management({ refresh, select, go, send }) {
         if (!s.drops.length) desc = 'Nothing has been dropped.'
         break
     }
+    const trouble = s.drops.length ? { routes: 'warn' } : {}
+    for (const a of warnings(s, tick)) {
+      const k = tabOf(a)
+      if (k && trouble[k] !== 'bad') trouble[k] = a.tone
+    }
     return {
       title: h,
       desc,
@@ -1856,22 +1881,47 @@ export function management({ refresh, select, go, send }) {
       who,
       lit: lit || (who >= 0 ? [who] : []),
       depth: stack.length,
+      // Orders are meant to be quick, so they are not part of the rest.
       tabs:
-        mode === 'overview'
-          ? tabs.map(([page, label, icon]) => ({
+        mode === 'quick'
+          ? null
+          : tabs.map(([page, label, icon]) => ({
               kind: 'tab',
               label,
               icon,
-              on: (stack[0]?.page || 'overview') === page,
+              tone: trouble[page] || '',
+              on: (mode === 'building' ? 'sites' : stack[0]?.page || 'overview') === page,
               fn() {
-                stack = page === 'overview' ? [] : [{ page, data: {} }]
+                const next = page === 'overview' ? [] : [{ page, data: {} }]
+                if (mode === 'building') return tab(next)
+                stack = next
                 refresh()
               },
-            }))
-          : null,
+            })),
       inside: ['benches', 'station', 'craft'].includes(page) && !!f,
     }
   }
   const p0 = (q) => (q.sector >= 0 ? trades[q.sector] : 'craft')
-  return { render, back, reset, open, pages: () => stack }
+  // Another page drawn beside the open one. Pressing anything on it goes there
+  // first, so that it works just as it would by itself.
+  function beside(ctx, pages, restore) {
+    const now = stack
+    stack = [...pages]
+    const view = render(ctx)
+    stack = now
+    const first = (fn) =>
+      fn &&
+      (() => {
+        restore()
+        fn()
+      })
+    for (const r of view.rows) {
+      for (const k of ['fn', 'less', 'more']) if (typeof r[k] === 'function') r[k] = first(r[k])
+      if (r.quick) r.quick = { ...r.quick, fn: first(r.quick.fn) }
+      if (r.options) r.options = r.options.map((o) => ({ ...o, fn: first(o.fn) }))
+    }
+    for (const t of view.tabs || []) t.fn = first(t.fn)
+    return view
+  }
+  return { render, beside, back, reset, open, pages: () => stack }
 }

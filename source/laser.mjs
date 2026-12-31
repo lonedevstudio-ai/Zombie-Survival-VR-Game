@@ -117,8 +117,8 @@ export function fingerLaser(scene, board, surfaces, side) {
       y = (0.5 - local.y / tall) * height
     const rect = rects.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
     const row = rows[i]
-    row.visible = !!rect
-    if (rect) {
+    row.visible = !!rect && !rect.still
+    if (row.visible) {
       row.position.set(
         width * ((rect.x + rect.w / 2) / pixels - 0.5),
         tall * (0.5 - (rect.y + rect.h / 2) / height),
@@ -208,7 +208,7 @@ export function fingerLaser(scene, board, surfaces, side) {
       }
     }
     if (!hit) ray.at(preview ? 0.29 : 0.5, end)
-    const active = target >= 0 || !!rect
+    const active = target >= 0 || (!!rect && !rect.still)
     const tint = active ? 0xffd674 : 0x4dfff1
     halo.material.color.setHex(tint)
     halo.material.opacity = hit ? 0.26 : 0.09

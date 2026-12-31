@@ -64,7 +64,7 @@ const lessons = {
       ['Sticking together', 'A group moves, runs and shelters as one.'],
       ['Working together', 'Give one of them a job, and whoever is free goes along and helps.'],
       ['Going inside', 'People indoors leave the map. The number over the roof is how many are in there.'],
-      ['How the walls are doing', 'The bar under the number. Blue is sound, then amber, then red.'],
+      ['How the walls are doing', 'The bar under the number. Green is sound, then amber, then red.'],
       [
         'Hidden bites',
         'Somebody bitten may keep it quiet, unless their group saw. Open them to tell the others.',

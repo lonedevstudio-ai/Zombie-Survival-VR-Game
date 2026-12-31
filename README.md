@@ -76,6 +76,8 @@ A badge over somebody's head says what they need: red for a bite, blue for thirs
 
 Press **Y**, on the left controller or the keyboard, for orders. Choose everyone, a group or one person, and tell them to go home, take cover, stand guard, eat, fetch a weapon or get back to work. Whoever you choose is lit up on the map, and so is anybody whose name you press in any menu.
 
+The same colours are used everywhere: red for danger, amber for low, green for fine, and pale blue for what is chosen. In the headset a bar along the map always shows people, food, water, wood and ammo, turning your wrist shows the main numbers, and lists stay open beside whatever you pick from them. Rest the dot or the mouse on anything to be told what it is.
+
 **Settlement** has five tabs along the top: Home, Survivors, Stores, Routes and Buildings.
 
 ## Scavenging

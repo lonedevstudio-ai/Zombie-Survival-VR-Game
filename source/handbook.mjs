@@ -69,6 +69,14 @@ section(
       'Every kind of building has its own research, studied there. The first study takes everyday goods. Later ones need notes, so add a Research Laboratory, then a Power Station for the best workstations. Each study lets that building go up a rank and work faster. If a job needs more skill than anyone has, repeat an easier one or train at a Barracks.',
     ),
     card(
+      'Reading the signs',
+      'Red is danger, amber is something running low, and green is fine. A word, an icon or a ! always goes with the colour. Pale blue is what is chosen, or best to press next. Rest the dot or the mouse on anything for a moment and a line says what it is.',
+    ),
+    card(
+      'In a headset',
+      'People, food, water, wood and ammo are always shown along the far edge of the map. Turn your wrist to look at the watch and a card opens over it with how long food and water will last, and how long until dark. In the menus, lists stay on the left and whatever you choose opens on the right.',
+    ),
+    card(
       'When something is missing',
       'Settlement, then Stores, counts the goods on your shelves. It leaves out loads on the road and materials set aside for jobs. If a job is short of something, a courier is sent for it. The courier waits when there is no stock, nobody free, no space or no safe way through.',
     ),

@@ -3,14 +3,35 @@
 import { SPOT } from './harvest.mjs'
 import * as T from './three.mjs'
 import { fingerLaser } from './laser.mjs'
-import { paintMenu, paintSign, paintTag, paintWatch, SIGN, TAG, WIDE, paintFeed, FEED } from './hologram.mjs'
+import {
+  paintMenu,
+  paintSign,
+  paintTag,
+  paintWatch,
+  paintFeed,
+  paintBar,
+  paintGlance,
+  paintTip,
+  SIGN,
+  TAG,
+  WIDE,
+  FEED,
+  BAR,
+  GLANCE,
+  TIP,
+} from './hologram.mjs'
 import { drawReadout } from './readout.mjs'
 import { press, visible } from './rows.mjs'
+import { explain } from './tips.mjs'
 
 const NEAR = 0.45,
   FAR = 1,
   // The menu fills about 41 degrees however far away it is.
-  ANGLE = 1.9
+  ANGLE = 1.9,
+  // A list and what was chosen from it stand like an open book.
+  FOLD = 0.34,
+  // How long the dot rests on something before a tip says what it is.
+  TIP_WAIT = 750
 export function immersive(scene, board, ui) {
   const v = () => new T.Vector3(),
     p = v(),
@@ -57,6 +78,7 @@ export function immersive(scene, board, ui) {
     return glass
   }
   const panel = pane('Alderwick hologram', 0.4, 0.4, WIDE, WIDE, 110),
+    detail = pane('Details', 0.4, 0.4, WIDE, WIDE, 110),
     sign = pane('Map sign', 0.4, (0.4 * SIGN.height) / SIGN.width, SIGN.width, SIGN.height, 108),
     feed = pane(
       'Alert feed',
@@ -66,7 +88,17 @@ export function immersive(scene, board, ui) {
       FEED.row * FEED.most,
       109,
     ),
-    tag = pane('Name tag', 0.16, 0.04, TAG.width, TAG.height, 112),
+    bar = pane('Resource bar', 0.4, (0.4 * BAR.height) / BAR.width, BAR.width, BAR.height, 107),
+    glance = pane(
+      'Wrist glance',
+      0.16,
+      (0.16 * GLANCE.height) / GLANCE.width,
+      GLANCE.width,
+      GLANCE.height,
+      113,
+    ),
+    tip = pane('Tip', 0.25, (0.25 * TIP.height) / TIP.width, TIP.width, TIP.height, 126),
+    tag = pane('Name tag', 0.16, (0.16 * TAG.height) / TAG.width, TAG.width, TAG.height, 112),
     readout = pane('Alignment reference', 0.4, 0.4, 1024, 1024, 110),
     face = pane('Watch face', 0.054, 0.054, 256, 256, 60)
   readout.idle = true
@@ -82,7 +114,9 @@ export function immersive(scene, board, ui) {
   sheet.setAttribute?.('role', 'img')
   sheet.setAttribute?.('aria-label', 'Current position and angle of both aiming dots and the watch')
   document.body?.appendChild(sheet)
-  const surfaces = [panel, sign, feed],
+  const sheets = [panel, detail]
+  for (const s of sheets) Object.assign(s, { want: null, shown: null, page: 0, key: '', at: -Infinity })
+  const surfaces = [panel, detail, sign, feed, bar],
     lasers = ['Left', 'Right'].map((side) => fingerLaser(scene, board, surfaces, side))
   // The watch
   const mount = new T.Group(),
@@ -118,12 +152,7 @@ export function immersive(scene, board, ui) {
   const anchor = { position: v(), quaternion: new T.Quaternion(), scale: 1, set: '' }
   const carried = { position: v(), distance: 0 }
   let place = true,
-    want = null,
-    shown = null,
     setup = null,
-    pageNo = 0,
-    key = '',
-    paintedAt = -Infinity,
     eager = 0,
     clock = 0,
     info = null,
@@ -140,20 +169,30 @@ export function immersive(scene, board, ui) {
     watchTotals = '',
     watchDrawn = -Infinity,
     watchTouch = false,
+    barKey = '',
+    barTones = '',
+    barAt = -Infinity,
+    glanceKey = '',
+    glanceAt = -Infinity,
+    raised = false,
+    tipFor = '',
+    tipSince = 0,
+    tipText = '',
     edge = -1,
     sharp = 1
   const remembered = new Map()
 
   // -------------------------------------------------------------- painting
-  function paint() {
+  function paint(s) {
+    const { want } = s
     if (!want) return
-    if (want.id !== shown?.id) {
-      if (shown) remembered.set(shown.id, pageNo)
-      pageNo = want.returning ? remembered.get(want.id) || 0 : 0
-      key = ''
+    if (want.id !== s.shown?.id) {
+      if (s.shown) remembered.set(s.shown.id, s.page)
+      s.page = want.returning ? remembered.get(want.id) || 0 : 0
+      s.key = ''
     }
     // Presses go to what is on the glass, not to newer rows not yet painted.
-    shown = want
+    s.shown = want
     const next = JSON.stringify([
       want.title,
       want.desc,
@@ -161,49 +200,59 @@ export function immersive(scene, board, ui) {
       want.icon,
       want.canBack,
       want.canClose,
-      want.tabs?.map((t) => t.on),
-      pageNo,
+      want.tabs?.map((t) => [t.on, t.tone]),
+      s.page,
       visible(want.rows, 40),
     ])
-    if (next === key) return
-    key = next
-    paintedAt = clock
-    const out = paintMenu(panel.c, want, pageNo)
-    pageNo = out.page
-    panel.pages = out.pages
-    panel.rects = out.rects
-    panel.height = out.height
+    if (next === s.key) return
+    s.key = next
+    s.at = clock
+    const out = paintMenu(s.c, want, s.page)
+    s.page = out.page
+    s.pages = out.pages
+    s.rects = out.rects
+    s.height = out.height
     // Crop unused glass without stretching short lists or moving hit areas.
-    panel.tex.repeat.y = out.height / WIDE
-    panel.tex.offset.y = 1 - panel.tex.repeat.y
-    panel.tex.needsUpdate = true
+    s.tex.repeat.y = out.height / WIDE
+    s.tex.offset.y = 1 - s.tex.repeat.y
+    s.tex.needsUpdate = true
     settle()
   }
+  // A view may bring the list it was chosen from, which goes on the left.
   function draw(view, aligning) {
-    want = view
+    panel.want = view?.list || view
+    detail.want = view?.list ? view : null
     setup = aligning
     sheet.hidden = !setup
     if (setup) {
       drawReadout(readout.c, setup)
       readout.tex.needsUpdate = true
     }
-    if (!view) {
-      shown = null
-      key = ''
-    }
+    for (const s of sheets)
+      if (!s.want) {
+        if (s.shown) remembered.set(s.shown.id, s.page)
+        s.shown = null
+        s.key = ''
+      }
     if (!ui.look().xr || !view) return
     // Anything the player does shows at once. Running totals can wait a moment,
     // because sending a new picture to the graphics card takes time.
-    if (view.id !== shown?.id || clock < eager || clock - paintedAt > 700) paint()
+    for (const s of sheets)
+      if (s.want && (s.want.id !== s.shown?.id || clock < eager || clock - s.at > 700)) paint(s)
   }
-  function turnPage(step) {
-    if (!shown || !panel.mesh.visible) return
-    const next = Math.min((panel.pages || 1) - 1, Math.max(0, pageNo + step))
-    if (next === pageNo) return
-    pageNo = next
+  // The pages of whichever menu the dot is on. Otherwise the one with more to show.
+  function turnPage(step, on) {
+    const s =
+      on ||
+      sheets.find((v) => lasers.some((l) => l.over === v)) ||
+      (detail.want && detail.pages > 1 ? detail : panel)
+    if (!s.shown || !s.mesh.visible) return
+    const next = Math.min((s.pages || 1) - 1, Math.max(0, s.page + step))
+    if (next === s.page) return
+    s.page = next
     ui.cue('move')
-    want = shown
-    paint()
+    s.want = s.shown
+    paint(s)
   }
   function paintStatus() {
     if (!info) return
@@ -219,14 +268,19 @@ export function immersive(scene, board, ui) {
     // Compare only what is on the sign. News shows straight away. Totals that
     // creep up and down all the time can wait, because each new picture of the
     // sign costs part of a frame.
-    const { short, night, people, zombies, goods } = info.now,
+    const { short, night, zombies, goods } = info.now,
       // The latest line of the diary changes as often as any number.
       diary = message.text === info.log,
-      totals = JSON.stringify([short, night, people, zombies, goods.map((g) => g.n), diary && info.log]),
+      totals = JSON.stringify([
+        short,
+        night,
+        zombies,
+        goods.map((g) => (g.icon === 'stone' || g.icon === 'metal' ? g.n : 0)),
+        diary && info.log,
+      ]),
       news = JSON.stringify([
         !diary && message.text,
         message.tone,
-        goods.map((g) => g.tone),
         info.paused,
         info.speed,
         info.sleeping,
@@ -262,6 +316,54 @@ export function immersive(scene, board, ui) {
     feed.tex.offset.y = 1 - feed.tex.repeat.y
     feed.tex.needsUpdate = true
   }
+  // Always there: people, food, water, wood and ammo. A new count waits a little.
+  // One that has started to run low does not.
+  function paintStores() {
+    const { people, goods } = info.now,
+      find = (icon) => goods.find((g) => g.icon === icon),
+      items = [
+        { label: 'Survivors', icon: 'people', n: people, go: { page: 'crew' } },
+        ...['food', 'water', 'wood', 'ammo']
+          .map(find)
+          .filter(Boolean)
+          .map((g) => ({ label: g.key, icon: g.icon, n: g.n, tone: g.tone, go: { page: 'total' } })),
+      ],
+      tones = items.map((g) => g.tone).join(),
+      next = items.map((g) => g.n).join()
+    if (tones === barTones && (next === barKey || clock - barAt < 2200)) return
+    barTones = tones
+    barKey = next
+    barAt = clock
+    bar.rects = paintBar(bar.c, items)
+    bar.tex.needsUpdate = true
+  }
+  const span = (n) =>
+    !isFinite(n) ? '–' : n < 1 ? 'Under 1 min' : n > 99 ? '99+ min' : Math.floor(n) + ' min'
+  function paintCard() {
+    const { people, free = 0, zombies, goods, lasts = {}, change = 0, night } = info.now,
+      find = (icon) => goods.find((g) => g.icon === icon) || { n: 0 },
+      alert = info.alerts[0],
+      rows = [
+        { label: 'Survivors', icon: 'people', text: people + ', ' + free + ' free' },
+        { label: 'Zombies', icon: 'zombie', text: String(zombies) },
+        { label: 'Food', icon: 'food', text: span(lasts.Food ?? Infinity), tone: find('food').tone },
+        { label: 'Water', icon: 'water', text: span(lasts.Water ?? Infinity), tone: find('water').tone },
+        { label: 'Ammo', icon: 'ammo', text: String(find('ammo').n), tone: find('ammo').tone },
+        {
+          label: night ? 'Dawn in' : 'Night in',
+          icon: night ? 'sun' : 'moon',
+          // In steps, so that it is not redrawn every second.
+          text: change >= 60 ? Math.ceil(change / 60) + ' min' : Math.ceil(change / 10) * 10 + ' s',
+          tone: !night && change < 60 ? 'warn' : '',
+        },
+      ],
+      next = JSON.stringify([rows, alert?.text])
+    if (next === glanceKey || clock - glanceAt < 1000) return
+    glanceKey = next
+    glanceAt = clock
+    paintGlance(glance.c, rows, alert)
+    glance.tex.needsUpdate = true
+  }
   function status(next) {
     info = next
   }
@@ -284,13 +386,24 @@ export function immersive(scene, board, ui) {
 
   // --------------------------------------------------------------- placing
   function settle() {
-    const S = anchor.scale
-    panel.mesh.scale.set(S, (S * panel.height) / WIDE, S)
-    panel.mesh.quaternion.copy(anchor.quaternion)
-    // Hang from the top edge, so titles stay put while lists change length.
-    q.set(0, -0.2 * panel.mesh.scale.y, 0).applyQuaternion(anchor.quaternion)
-    panel.mesh.position.copy(anchor.position).add(q)
-    panel.mesh.updateMatrixWorld()
+    const S = anchor.scale,
+      // Settlement pages always keep to the left, leaving the right for details.
+      paired = !!panel.want?.tabs && !setup
+    sheets.forEach((s, i) => {
+      if (i && !detail.want) return
+      const m = s.mesh,
+        side = paired ? (i ? 1 : -1) : 0
+      m.scale.set(S, (S * s.height) / WIDE, S)
+      // Hang from the top edge, so titles stay put while lists change length.
+      q.set(
+        side * (0.2 * Math.cos(FOLD) + 0.004) * S,
+        -0.2 * m.scale.y,
+        side ? 0.2 * Math.sin(FOLD) * S : 0,
+      ).applyQuaternion(anchor.quaternion)
+      m.position.copy(anchor.position).add(q)
+      m.quaternion.copy(anchor.quaternion).multiply(rot.setFromAxisAngle(upright, -side * FOLD))
+      m.updateMatrixWorld()
+    })
   }
   const faceEye = (from, out) => out.setFromRotationMatrix(look.lookAt(eye, from, upright))
   function positionPanel(g, view) {
@@ -353,8 +466,13 @@ export function immersive(scene, board, ui) {
     let drop = 0
     // Wherever the player has put the two of them is where they stay.
     if (panel.mesh.visible && !setup && !chosen) {
-      panel.mesh.localToWorld(p.set(0, -0.2, 0)).sub(eye)
-      sideways.set(1, 0, 0).applyQuaternion(panel.mesh.quaternion)
+      // Whichever hangs lower.
+      const s = detail.mesh.visible && detail.height > panel.height ? detail : panel
+      s.mesh.localToWorld(p.set(0, -0.2, 0)).sub(eye)
+      // Leave room for the bar that stands along the far edge.
+      if (bar.mesh.visible)
+        p.y -= bar.tall * bar.mesh.scale.y + 0.02 + (panel.want?.tabs ? 0.02 * anchor.scale : 0)
+      sideways.set(1, 0, 0).applyQuaternion(anchor.quaternion)
       normal.crossVectors(sideways, p).normalize()
       if (normal.y < 0) normal.negate()
       board.root.updateMatrix()
@@ -382,7 +500,7 @@ export function immersive(scene, board, ui) {
     [-0.301, 0],
   ]
   // The sign stands behind whichever edge of the map is farthest up the view.
-  function placeSign() {
+  function farEdge() {
     let best = -Infinity,
       choice = edge
     EDGES.forEach(([x, y], i) => {
@@ -397,12 +515,32 @@ export function immersive(scene, board, ui) {
       }
     })
     edge = choice
+  }
+  // The bar stands along that edge, with the sign over it when no menu is open.
+  function placeBar() {
+    const [x, y] = EDGES[edge],
+      m = bar.mesh
+    board.root.localToWorld(p.set(x, y, 0.004))
+    const S = T.MathUtils.clamp(p.distanceTo(eye) * 1.62, 0.6, 2.4)
+    faceEye(p, turn)
+    m.position
+      .copy(p)
+      .add(q.set(0, bar.tall * S * 0.5 + 0.014 + 0.016 * board.root.scale.x, 0).applyQuaternion(turn))
+    m.quaternion.copy(turn)
+    m.scale.setScalar(S)
+    m.updateMatrixWorld()
+  }
+  function placeSign() {
     const [x, y] = EDGES[edge],
       m = sign.mesh
     board.root.localToWorld(p.set(x, y, 0.004))
     const S = T.MathUtils.clamp(p.distanceTo(eye) * 1.62, 0.6, 2.4)
     faceEye(p, turn)
-    q.set(0, sign.tall * S * 0.5 + 0.014 + 0.016 * board.root.scale.x, 0).applyQuaternion(turn)
+    q.set(
+      0,
+      (sign.tall * 0.5 + bar.tall + 0.004) * S + 0.014 + 0.016 * board.root.scale.x,
+      0,
+    ).applyQuaternion(turn)
     p.add(q)
     m.position.copy(p)
     m.quaternion.copy(turn)
@@ -422,13 +560,13 @@ export function immersive(scene, board, ui) {
     tag.mesh.visible = !!about
     tagFor = id
     if (!about) return
-    const next = about.title + about.line + about.rank
+    const next = about.title + about.line + about.rank + about.tip + about.tone
     if (next !== tagKey) {
       tagKey = next
       paintTag(tag.c, about)
       tag.tex.needsUpdate = true
     }
-    const b = id < SPOT ? board.buildings[id] : board.spots[id - SPOT],
+    const b = about.at || (id < SPOT ? board.buildings[id] : board.spots[id - SPOT]),
       m = tag.mesh
     board.root.localToWorld(
       m.position.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, (b.height ?? b.tall) * 0.003),
@@ -436,12 +574,12 @@ export function immersive(scene, board, ui) {
     const d = m.position.distanceTo(eye)
     faceEye(m.position, m.quaternion)
     m.scale.setScalar(T.MathUtils.clamp(d * 1.75, 0.55, 2.4))
-    m.position.add(q.set(0, 0.034 * m.scale.x, 0.01).applyQuaternion(m.quaternion))
+    m.position.add(q.set(0, (0.014 + tag.tall / 2) * m.scale.x, 0.01).applyQuaternion(m.quaternion))
   }
   // Pull the menu anywhere by squeezing while the dot is on it.
   function carry(i, hand, begin) {
     if (begin) {
-      if (!panel.mesh.visible || setup || lasers[i].over !== panel) return false
+      if (!panel.mesh.visible || setup || !sheets.includes(lasers[i].over)) return false
       carried.position.copy(anchor.position).applyMatrix4(look.copy(hand).invert())
       return true
     }
@@ -484,10 +622,75 @@ export function immersive(scene, board, ui) {
       return
     }
     if (glass === feed) return ui.visit(rect.row)
-    if (rect.row === 'earlier' || rect.row === 'later') return turnPage(rect.row === 'later' ? 1 : -1)
+    if (glass === bar) return ui.visit(rect.row.go)
+    if (rect.row === 'earlier' || rect.row === 'later') return turnPage(rect.row === 'later' ? 1 : -1, glass)
     if (rect.row === 'back') return ui.back()
     if (rect.row === 'close') return ui.close()
     press(rect.row, rect.part ?? undefined)
+  }
+  // Turn the wrist to look at the watch and a card opens over it.
+  const toEye = v(),
+    outward = v()
+  function lookAtWrist(g, h, view, dt) {
+    let seen = false
+    if (h.tracked && g.live && !g.mode && info) {
+      face.mesh.getWorldPosition(watchAt)
+      toEye.copy(eye).sub(watchAt)
+      const d = toEye.length()
+      toEye.divideScalar(d || 1)
+      outward.set(0, 0, 1).applyQuaternion(face.mesh.getWorldQuaternion(turn))
+      ahead.set(0, 0, -1).applyQuaternion(rot.copy(view.transform.orientation))
+      // It stays until the wrist has clearly turned away again.
+      const facing = outward.dot(toEye),
+        inView = -ahead.dot(toEye)
+      seen = d < 0.75 && facing > (raised ? 0.72 : 0.86) && inView > (raised ? 0.45 : 0.55)
+    }
+    raised = seen
+    const m = glance.mesh,
+      to = m.material.opacity + ((seen ? 1 : 0) - m.material.opacity) * (1 - Math.exp(-dt * 14))
+    m.material.opacity = to > 0.98 ? 1 : to < 0.03 ? 0 : to
+    m.visible = m.material.opacity > 0
+    if (!m.visible || !info) return
+    paintCard()
+    faceEye(watchAt, m.quaternion)
+    const S = T.MathUtils.clamp(watchAt.distanceTo(eye) * 2.3, 0.6, 1.5)
+    m.scale.setScalar(S)
+    m.position.copy(watchAt).add(q.set(0, 0.05 + glance.tall * S * 0.5, 0).applyQuaternion(m.quaternion))
+    m.updateMatrixWorld()
+  }
+  // Rest the dot on anything for a moment and a line says what it is.
+  const corner2 = v()
+  function showTip(over) {
+    const id = over ? over.glass.mesh.name + (over.glass.page || 0) + over.rect.x + '/' + over.rect.y : ''
+    if (id !== tipFor) {
+      tipFor = id
+      tipSince = clock
+    }
+    const m = tip.mesh
+    m.visible = false
+    if (!over || clock - tipSince < TIP_WAIT) return
+    const { glass, rect } = over,
+      text = glass === feed ? 'Trouble. Press it to go there.' : explain(rect.row, rect.part)
+    if (!text) return
+    if (text !== tipText) {
+      tipText = text
+      tip.height = paintTip(tip.c, text)
+      tip.tex.needsUpdate = true
+    }
+    // Under it, or over it near the bottom of the glass, and never on top of it.
+    const k = glass.width / glass.pixels,
+      S = glass.mesh.scale.x,
+      under = rect.y + rect.h + tip.height < glass.height + 40 || rect.y < tip.height,
+      wide = glass.width / 2 - 0.125,
+      x = Math.max(-wide, Math.min(wide, (rect.x + rect.w / 2) * k - glass.width / 2)),
+      // The picture hangs from the top of its pane, whatever its length.
+      top = under ? rect.y + rect.h + 8 : rect.y - 8 - (tip.height * 0.25) / TIP.width / k,
+      y = (glass.tall * glass.mesh.scale.y) / 2 - top * k * S - (tip.tall * S) / 2
+    m.quaternion.copy(glass.mesh.quaternion)
+    m.scale.setScalar(S)
+    m.position.copy(glass.mesh.position).add(corner2.set(x * S, y, 0.012).applyQuaternion(m.quaternion))
+    m.updateMatrixWorld()
+    m.visible = true
   }
   const watchAt = v()
   function wearWatch(g, hands, view) {
@@ -551,19 +754,29 @@ export function immersive(scene, board, ui) {
     eye.copy(view.transform.position)
     if (spoken && now > spoken.until) spoken = null
     const tapped = wearWatch(g, hands, view)
-    panel.mesh.visible = !!g.mode && !!want
+    lookAtWrist(g, hands[g.watch.side], view, dt)
+    panel.mesh.visible = !!g.mode && !!panel.want
+    detail.mesh.visible = panel.mesh.visible && !!detail.want
     readout.mesh.visible = panel.mesh.visible && !!setup
     if (panel.mesh.visible) {
-      if (want.id !== shown?.id || (clock - paintedAt > 700 && want !== shown)) paint()
+      for (const s of sheets)
+        if (s.want && (s.want.id !== s.shown?.id || (clock - s.at > 700 && s.want !== s.shown))) paint(s)
       positionPanel(g, view)
     } else place = true
     clearance(g, dt, count)
+    bar.mesh.visible = g.live && !!info && !setup
+    if (bar.mesh.visible) {
+      farEdge()
+      paintStores()
+      placeBar()
+    }
     sign.mesh.visible = !g.mode && g.live && !!info
     if (sign.mesh.visible) {
       paintStatus()
       paintAlerts()
       placeSign()
     } else feed.mesh.visible = false
+    tip.mesh.visible = false
     if (tapped) {
       ui.cue('press')
       eager = clock + 500
@@ -572,7 +785,8 @@ export function immersive(scene, board, ui) {
     }
     let chosen = null,
       priority = 0,
-      hovering = -1
+      hovering = -1,
+      asked = null
     // With one building's menu open, any other roof is still one press away.
     const open = panel.mesh.visible,
       roofs = g.live && (!open || g.mode === 'building')
@@ -628,11 +842,14 @@ export function immersive(scene, board, ui) {
       if (glass) {
         st.id = -1
         // Feel each control as the dot crosses onto it.
-        const over = rect ? glass.mesh.name + rect.x + '/' + rect.y : ''
+        const live = rect && !rect.still
+        if (rect && (!asked || a.trigger)) asked = { glass, rect }
+        const over = live ? glass.mesh.name + rect.x + '/' + rect.y : ''
         if (over && over !== st.over) a.buzz?.(0.07, 9)
         st.over = over
-        const rank = a.click ? 3 : poke ? 2 : 0
-        if (rect && rank > priority) {
+        // Reaching past the bar for the map must not press it.
+        const rank = a.click ? 3 : poke && glass !== bar ? 2 : 0
+        if (live && rank > priority) {
           chosen = { k, glass, rect }
           priority = rank
         }
@@ -654,6 +871,8 @@ export function immersive(scene, board, ui) {
       }
       if (target < 0) {
         st.skip = -1
+        // Somebody out on the map can be pointed at too.
+        if (hovering < 0 && point && roofs) hovering = ui.person?.(point) ?? -1
         continue
       }
       board.hover(k, target)
@@ -676,6 +895,7 @@ export function immersive(scene, board, ui) {
       }
     }
     nameTag(hovering)
+    showTip(asked)
     if (!chosen) return
     for (const st of handsState) {
       if (!open) st.skip = st.id
@@ -705,11 +925,12 @@ export function immersive(scene, board, ui) {
       return tagFor
     },
     clear() {
-      for (const s of [panel, readout, sign, feed, tag]) s.mesh.visible = false
+      for (const s of [panel, detail, readout, sign, feed, bar, glance, tip, tag]) s.mesh.visible = false
       stage.position.y = 0
-      shown = null
-      key = signNews = signTotals = feedNews = ''
-      paintedAt = signAt = -Infinity
+      for (const s of sheets) Object.assign(s, { shown: null, key: '', at: -Infinity })
+      signNews = signTotals = feedNews = barKey = barTones = glanceKey = ''
+      signAt = barAt = glanceAt = -Infinity
+      glance.mesh.material.opacity = 0
       edge = -1
       spoken = null
       reset(true)

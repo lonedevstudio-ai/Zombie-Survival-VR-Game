@@ -87,7 +87,7 @@ void main(){
   }else `
       : ''
   }if(at.x<=1.){
-    vec3 full=state.y<.5?vec3(.28,1.,.75):state.y<1.5?vec3(1.,.68,.23):state.y<2.5?vec3(1.,.31,.26):state.y<3.5?vec3(.48,.74,1.):vec3(1.,.82,.41);
+    vec3 full=state.y<.5?vec3(.28,1.,.75):state.y<1.5?vec3(1.,.68,.23):state.y<2.5?vec3(1.,.31,.26):state.y<3.5?vec3(.48,.74,1.):vec3(.62,.92,1.);
     bool inside=at.x>.03&&at.x<.97&&at.y>.17&&at.y<.83;
     col=inside?((at.x-.03)/.94<state.x?full:vec3(.13,.16,.18)):vec3(.05,.08,.1);
   }else{
@@ -262,8 +262,8 @@ export function movingMarks({ root, buildings, spots }) {
       const b = buildings[i],
         left = q.integrity / wallHP(q)
       walls.spot.setXYZ(k, b.x, b.y, b.height + 4)
-      // Blue while sound, amber then red as it gives way. A sliver when it is down.
-      walls.fill.setXYZ(k++, Math.max(0.02, Math.min(1, left)), left > 0.6 ? 3 : left > 0.3 ? 1 : 2, 0)
+      // Green while sound, amber then red as it gives way. A sliver when it is down.
+      walls.fill.setXYZ(k++, Math.max(0.02, Math.min(1, left)), left > 0.6 ? 0 : left > 0.3 ? 1 : 2, 0)
     })
     walls.mesh.geometry.instanceCount = k
     walls.spot.needsUpdate = walls.fill.needsUpdate = true
@@ -498,6 +498,23 @@ export function movingMarks({ root, buildings, spots }) {
     rings: visible,
     inside: () => indoors,
     needs: (i) => hunger[i],
+    // Whoever is closest to a place on the map, within reach of the dot.
+    near(x, y) {
+      let best = 2.2 * 2.2,
+        who = -1
+      if (people)
+        for (let i = 0; i < wants.length; i++) {
+          const k = i * 4
+          if (!(people[k + 3] >= 0)) continue
+          const r = (people[k] - x) ** 2 + (people[k + 1] - y) ** 2
+          if (r < best) {
+            best = r
+            who = i
+          }
+        }
+      return who
+    },
+    place: (who) => place({ who }),
     badge: (i) => badges[wants[i] - 1],
     draw(clock, shown) {
       if (lives) lives.mesh.visible = over.mesh.visible = shown

@@ -73,6 +73,9 @@ To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, 
 - `landmarks.mjs` draws the purpose-built place for each kind of work. `landmarks` in `board.mjs` hides the old house and keeps its shape for pointing at.
 - `tell` in `town.mjs` carries out the orders from the Y menu, whose pages are `quick` and `orders` in `management.mjs`. A page returns `lit`, the people `marks.follow` lights up.
 - `badge` in `marks.mjs` picks the one badge shown over each person. `paintFeed` in `hologram.mjs` draws the alerts stacked over the map sign, from `warnings` in `advice.mjs`.
+- `tips.mjs` is the one table of what everything is. `showTip` in `xr.mjs` and `hints.mjs` on the page both read it.
+- In a headset `companion` in `main.mjs` finds the list to keep on the left, and `beside` in `management.mjs` draws it. `xr.mjs` paints the two as separate panes, each only when it changes. The resource bar is `paintBar` and the card at the wrist is `paintGlance`, both in `hologram.mjs`.
+- Tones are `good`, `warn` and `bad` everywhere. A tone always comes with a word, an icon or a `!`.
 - `marks.mjs` draws health, food and water, work, wall strength, the number of people in each building, and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.
 - While a session is running, the hidden page is left alone.
 

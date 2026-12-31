@@ -7,8 +7,10 @@ const ice = '#74f9f0',
   white = '#f3fffb',
   amber = '#ffcf82',
   muted = '#b4d8dc',
-  dark = '#2a1c08'
-const tones = { good: '#6fe9b8', warn: '#ffc56e', bad: '#ff8f78' }
+  // Whatever is chosen, or best to press. Amber and red are kept for trouble.
+  chosen = '#8fe6f5',
+  dark = '#05262f'
+const tones = { good: '#74e99a', warn: '#ffc56e', bad: '#ff8f78' }
 export const WIDE = 1024
 const EDGE = 38,
   FULL = WIDE - EDGE * 2,
@@ -71,6 +73,15 @@ function plate(c, x, y, w, h, cut) {
   c.lineTo(x, y + cut)
   c.closePath()
 }
+// A small disc with a ! in it, so that trouble is never told by colour alone.
+function mark(c, x, y, tone) {
+  c.fillStyle = tones[tone]
+  c.beginPath()
+  c.arc(x, y, 14, 0, Math.PI * 2)
+  c.fill()
+  write(c, '!', x, y + 9, 26, '#1b0f08', 30, true, 'center')
+}
+const uneasy = (tone) => tone === 'warn' || tone === 'bad'
 function stroke(c, points, color, size) {
   c.beginPath()
   points.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)))
@@ -123,7 +134,7 @@ function depth(c, row, wide) {
       lines = 1
     c.font = font(29)
     row.spots = row.items.map((item) => {
-      const w = width(c, item.text) + 68
+      const w = width(c, item.text) + 68 + (uneasy(item.tone) ? 34 : 0)
       if (x && x + w > FULL) {
         x = 0
         lines++
@@ -178,11 +189,11 @@ export function pages(c, rows, budget) {
   }
   return out
 }
-function paintRow(c, row, x, y, w, h, hit) {
+function paintRow(c, row, x, y, w, h, hit, tell) {
   const { kind, style } = row
   if (kind === 'head') return write(c, row.label, x + 4, y + 36, 30, '#c9ede6', w, true)
   if (kind === 'note') {
-    if (row.icon) drawGlyph(c, row.icon, x + 26, y + 28, 0.8, amber)
+    if (row.icon) drawGlyph(c, row.icon, x + 26, y + 28, 0.8, tones[row.tone] || ice)
     return row.lines.forEach((l, i) =>
       write(c, l, x + (row.icon ? 62 : 4), y + 34 + i * 38, 30, white, w + 30),
     )
@@ -195,15 +206,17 @@ function paintRow(c, row, x, y, w, h, hit) {
       c.fillRect(x + s.x, y + s.y, s.w, 52)
       drawGlyph(c, item.icon, x + s.x + 29, y + s.y + 26, 0.68, item.tone ? color : '#8fd3d3')
       write(c, item.text, x + s.x + 54, y + s.y + 36, 29, color, s.w)
+      if (uneasy(item.tone)) mark(c, x + s.x + s.w - 24, y + s.y + 26, item.tone)
+      tell(item, x + s.x, y + s.y, s.w, 52)
     })
   const primary = style === 'primary',
     alert = style === 'alert',
     still = kind === 'stat',
     ink = primary ? dark : row.off ? '#a3babd' : style === 'danger' ? tones.bad : white,
-    soft = primary ? '#5a3f16' : muted
+    soft = primary ? '#1d4c58' : muted
   plate(c, x, y, w, h, 13)
   c.fillStyle = primary
-    ? '#ffc572'
+    ? chosen
     : alert
       ? row.tone === 'bad'
         ? '#52241c'
@@ -214,9 +227,9 @@ function paintRow(c, row, x, y, w, h, hit) {
           ? '#0a222c'
           : '#103c4c'
   c.fill()
-  if (!still && !primary) {
-    c.strokeStyle = row.off ? '#1c3f4b' : '#2f7484'
-    c.lineWidth = 2
+  if (row.chosen || (!still && !primary)) {
+    c.strokeStyle = row.chosen ? chosen : row.off ? '#1c3f4b' : '#2f7484'
+    c.lineWidth = row.chosen ? 5 : 2
     c.stroke()
   }
   if (row.fill !== undefined) {
@@ -249,7 +262,7 @@ function paintRow(c, row, x, y, w, h, hit) {
     write(c, row.label, left, y + 56, 34, ink, x0 - left - 14, true)
     row.options.forEach((o, i) => {
       const u = x0 + i * cell
-      c.fillStyle = o.on ? '#ffc572' : '#092730'
+      c.fillStyle = o.on ? chosen : '#092730'
       c.fillRect(u + 2, y + 9, cell - 4, 74)
       write(c, o.text, u + cell / 2, y + 56, size, o.on ? dark : '#cbe9e8', cell - 12, true, 'center')
       hit(row, i, u, y + 4, cell, 84)
@@ -269,7 +282,7 @@ function paintRow(c, row, x, y, w, h, hit) {
       drawGlyph(c, sign, u + pad / 2, y + h / 2, 0.95, on ? white : '#3f6670', 4.4)
       if (on) hit(row, part, u, y + 2, pad, h - 4)
     }
-    write(c, row.value, x + w - 169, y + h / 2 + 12, 34, amber, 138, true, 'center')
+    write(c, row.value, x + w - 169, y + h / 2 + 12, 34, white, 138, true, 'center')
     end = x + w - 345
   } else if (kind === 'toggle') {
     const u = x + w - 122,
@@ -284,7 +297,7 @@ function paintRow(c, row, x, y, w, h, hit) {
     end = u - 14
   } else if (row.quick) {
     const u = x + w - (row.quick.label.length > 2 ? 160 : 104)
-    c.fillStyle = primary ? '#8a5f1f' : '#1f6b66'
+    c.fillStyle = primary ? '#2b7f92' : '#1f6b66'
     c.fillRect(u, y + 7, x + w - u - 7, h - 14)
     write(c, row.quick.label, (u + x + w - 7) / 2, y + h / 2 + 12, 32, white, x + w - u - 22, true, 'center')
     hit(row, 'quick', u - 2, y + 2, x + w - u, h - 4)
@@ -297,7 +310,7 @@ function paintRow(c, row, x, y, w, h, hit) {
         [end, y + body / 2],
         [end - 10, y + body / 2 + 11],
       ],
-      primary ? '#6d4a17' : '#69b9c1',
+      primary ? '#1d5c6b' : '#69b9c1',
       4,
     )
     end -= 24
@@ -305,14 +318,15 @@ function paintRow(c, row, x, y, w, h, hit) {
   if (row.tag) {
     c.font = font(30, true)
     const t = Math.min(200, width(c, row.tag))
-    write(c, row.tag, end, y + body / 2 + 11, 30, tones[row.tone] || amber, 200, true, 'right')
+    write(c, row.tag, end, y + body / 2 + 11, 30, tones[row.tone] || '#d9f3f1', 200, true, 'right')
     end -= t + 16
   }
   const lines = row.words.length,
     top = y + body / 2 + 12 - lines * 16.5
   write(c, row.label, left, top, w < FULL ? 33 : 35, ink, end - left, true)
   row.words.forEach((l, i) => write(c, l, left, top + 34 + i * 33, 27, soft, end - left))
-  if (!still && kind !== 'step') hit(row, null, x, y, row.quick ? end + 10 - x : w, h)
+  if (still || kind === 'step') tell(row, x, y, w, h)
+  else hit(row, null, x, y, row.quick ? end + 10 - x : w, h)
 }
 // The same few pages, always in the same order, with the open one filled in.
 function paintTabs(c, tabs, hit) {
@@ -321,12 +335,13 @@ function paintTabs(c, tabs, hit) {
   tabs.forEach((tab, i) => {
     const x = EDGE + i * (w + gap)
     plate(c, x, HEAD, w, TABS, 11)
-    c.fillStyle = tab.on ? '#ffc572' : '#0a2a35'
+    c.fillStyle = tab.on ? chosen : '#0a2a35'
     c.fill()
-    c.strokeStyle = tab.on ? '#ffdfa8' : '#2f7484'
+    c.strokeStyle = tab.on ? '#d6f8ff' : '#2f7484'
     c.lineWidth = 2
     c.stroke()
     drawGlyph(c, tab.icon, x + w / 2, HEAD + 30, 0.86, tab.on ? dark : '#88dfe6')
+    if (tab.tone === 'bad' || tab.tone === 'warn') mark(c, x + w - 26, HEAD + 25, tab.tone)
     write(c, tab.label, x + w / 2, HEAD + 75, 27, tab.on ? dark : white, w - 12, true, 'center')
     hit(tab, null, x - gap / 2, HEAD - 6, w + gap, TABS + 12)
   })
@@ -347,6 +362,8 @@ export function paintMenu(c, view, page, clock) {
     height = Math.min(WIDE, Math.ceil(top + tallest + (many || foot ? 76 : 28))),
     rects = []
   const hit = (row, part, x, y, w, h) => rects.push({ row, part, x, y, w, h })
+  // Nothing to press, but it can still be asked about.
+  const tell = (row, x, y, w, h) => rects.push({ row, part: null, x, y, w, h, still: true })
   c.save()
   glass(c, WIDE, height, 34)
   let left = EDGE + 6
@@ -361,17 +378,17 @@ export function paintMenu(c, view, page, clock) {
   }
   let right = WIDE - EDGE
   if (canClose) {
-    drawGlyph(c, 'close', right - 22, 66, 1.05, amber, 4.6)
+    drawGlyph(c, 'close', right - 22, 66, 1.05, ice, 4.6)
     hit('close', null, right - 74, 14, 102, 100)
     right -= 84
   }
-  if (clock && right - left > 520) write(c, clock, right - 6, 78, 28, amber, 230, true, 'right')
+  if (clock && right - left > 520) write(c, clock, right - 6, 78, 28, muted, 230, true, 'right')
   write(c, title, left, 84, 50, white, right - left - (clock && right - left > 520 ? 250 : 0), true)
   notes.forEach((l, i) => write(c, l, EDGE + 4, head + 20 + i * 37, 29, muted))
   if (tabs) paintTabs(c, tabs, hit)
   for (const line of lines)
     line.cells.forEach(({ row, wide }, i) =>
-      paintRow(c, row, EDGE + i * (HALF + GAP), top + line.y, wide === 2 ? FULL : HALF, line.h, hit),
+      paintRow(c, row, EDGE + i * (HALF + GAP), top + line.y, wide === 2 ? FULL : HALF, line.h, hit, tell),
     )
   if (many) {
     const y = height - 68,
@@ -385,7 +402,7 @@ export function paintMenu(c, view, page, clock) {
       drawGlyph(c, sign, u + 70, y + 28, 0.85, on ? white : '#3f6670', 4.4)
       if (on) hit(part, null, u - 6, y - 8, 152, 72)
     }
-    write(c, now + 1 + ' of ' + all.length, mid, y + 38, 29, amber, 200, true, 'center')
+    write(c, now + 1 + ' of ' + all.length, mid, y + 38, 29, white, 200, true, 'center')
   } else if (foot) write(c, foot, EDGE + 6, height - 30, 27, muted, FULL - 12)
   c.restore()
   return { height, rects, page: now, pages: all.length }
@@ -405,15 +422,14 @@ export function paintSign(c, { now, message, paused, speed, sleeping, bell, rest
     write(c, text, x + 48, 68, 34, color, 330, bold)
     x += 48 + width(c, text) + 30
   }
-  chip(now.night ? 'moon' : 'sun', now.label.replace(' · ', ', '), now.night ? 'warn' : '', true)
-  chip('people', String(now.people))
-  chip('zombie', String(now.zombies))
-  for (const g of now.goods.slice(3).concat(now.goods.slice(0, 3)))
-    if (x < 860) chip(g.icon, String(g.n), g.tone)
+  chip(now.night ? 'moon' : 'sun', now.label.replace(' · ', ', '), '', true)
+  chip('zombie', now.zombies + (now.zombies === 1 ? ' zombie' : ' zombies'))
+  // The bar at the near edge has the rest.
+  for (const g of now.goods) if (['stone', 'metal'].includes(g.icon)) chip(g.icon, String(g.n), g.tone)
   c.fillStyle = '#2f7484'
   c.fillRect(34, 98, w - 68, 2)
   // What to look at next. Pressing it goes there.
-  const color = tones[message.tone] || (message.step ? amber : white)
+  const color = tones[message.tone] || (message.step ? chosen : white)
   if (message.go) {
     plate(c, 30, 114, 560, 112, 13)
     c.fillStyle = message.tone === 'bad' ? '#52241c' : message.tone ? '#4a3318' : '#103c4c'
@@ -440,7 +456,7 @@ export function paintSign(c, { now, message, paused, speed, sleeping, bell, rest
     plate(c, u, 114, 92, 112, 11)
     c.fillStyle =
       key === 'toggle' && paused
-        ? '#ffc572'
+        ? chosen
         : key !== 'bell'
           ? '#17505c'
           : bell
@@ -481,25 +497,89 @@ export function paintFeed(c, alerts) {
     .filter(Boolean)
 }
 // ------------------------------------------------ the name of what you point at
-export const TAG = { width: 512, height: 128 }
+export const TAG = { width: 512, height: 172 }
 export function paintTag(c, p) {
+  // Without a tip it is shorter, and hangs from the same bottom edge.
+  const h = p.tip ? TAG.height : 128
   c.save()
-  glass(c, TAG.width, TAG.height, 18)
-  drawGlyph(c, p.icon, 58, 64, 1.05, p.tint)
+  c.clearRect(0, 0, TAG.width, TAG.height)
+  c.translate(0, TAG.height - h)
+  glass(c, TAG.width, h, 18)
+  drawGlyph(c, p.icon, 58, 64, 1.05, tones[p.tone] || p.tint)
   write(c, p.title, 104, 58, 34, white, 388, true)
   write(c, p.line + (p.rank ? ', rank ' + p.rank : ''), 104, 99, 28, tones[p.tone] || muted, 388)
+  if (p.tip) write(c, p.tip, 30, 145, 27, '#cfe9ea', 456)
   c.restore()
+}
+// ----------------------------------------------------------- always in view
+const low = { bad: 'very low', warn: 'low' }
+export const BAR = { width: WIDE, height: 92 }
+export function paintBar(c, items) {
+  c.clearRect(0, 0, BAR.width, BAR.height)
+  plate(c, 4, 4, BAR.width - 8, BAR.height - 8, 16)
+  c.fillStyle = 'rgba(5,24,33,.94)'
+  c.fill()
+  c.strokeStyle = '#4fb9bf'
+  c.lineWidth = 3
+  c.stroke()
+  const w = (BAR.width - 24) / items.length
+  return items.map((g, i) => {
+    const x = 12 + i * w,
+      color = tones[g.tone] || white
+    if (uneasy(g.tone)) {
+      c.fillStyle = g.tone === 'bad' ? '#52241c' : '#3f2e17'
+      c.fillRect(x + 3, 9, w - 6, BAR.height - 18)
+    }
+    drawGlyph(c, g.icon, x + 34, 46, 0.98, g.tone ? color : '#8fd3d3')
+    write(c, String(g.n), x + 66, low[g.tone] ? 47 : 59, 38, color, w - 74, true)
+    if (low[g.tone]) write(c, low[g.tone], x + 66, 75, 26, color, w - 70)
+    return { row: g, part: null, x, y: 0, w, h: BAR.height }
+  })
+}
+// A look at the wrist: the few numbers worth knowing without opening anything.
+export const GLANCE = { width: 640, height: 430 }
+export function paintGlance(c, rows, alert) {
+  c.save()
+  glass(c, GLANCE.width, GLANCE.height, 22)
+  rows.forEach((r, i) => {
+    const x = 34 + (i % 2) * 296,
+      y = 24 + Math.floor(i / 2) * 98,
+      color = tones[r.tone] || white
+    drawGlyph(c, r.icon, x + 26, y + 46, 1.02, r.tone ? color : '#8fd3d3')
+    write(c, r.label + (low[r.tone] ? ', ' + low[r.tone] : ''), x + 62, y + 32, 27, muted, 224)
+    write(c, r.text, x + 62, y + 74, 37, color, 224, true)
+  })
+  c.fillStyle = alert ? (alert.tone === 'bad' ? '#52241c' : '#3f2e17') : '#0d3340'
+  c.fillRect(24, 326, GLANCE.width - 48, 80)
+  drawGlyph(c, alert ? alert.icon : 'check', 60, 366, 0.95, tones[alert?.tone || 'good'])
+  const lines = wrap(c, alert ? alert.text : 'Nothing needs you right now', 28, 500, 2, true)
+  lines.forEach((l, i) => write(c, l, 96, 376 + (i - (lines.length - 1) / 2) * 33, 28, white, 510, true))
+  c.restore()
+}
+// What something is, beside whatever is being pointed at.
+export const TIP = { width: 640, height: 172 }
+export function paintTip(c, text) {
+  const lines = wrap(c, text, 29, TIP.width - 56, 4),
+    h = lines.length * 36 + 30
+  c.save()
+  c.clearRect(0, 0, TIP.width, TIP.height)
+  plate(c, 3, 3, TIP.width - 6, h - 6, 12)
+  c.fillStyle = '#e4f7f8'
+  c.fill()
+  lines.forEach((l, i) => write(c, l, 28, 45 + i * 36, 29, '#08252d', TIP.width - 52))
+  c.restore()
+  return h
 }
 export function paintWatch(c, now, alert) {
   c.fillStyle = '#061820'
   c.fillRect(0, 0, 256, 256)
   if (!now) {
     drawGlyph(c, 'map', 128, 118, 3, ice)
-    return write(c, 'Alderwick', 128, 222, 34, amber, 240, true, 'center')
+    return write(c, 'Alderwick', 128, 222, 34, ice, 240, true, 'center')
   }
   const [day, time] = now.label.split(' · ')
-  write(c, day, 20, 46, 32, now.night ? '#ffc56e' : ice, 150, true)
-  drawGlyph(c, now.night ? 'moon' : 'sun', 218, 36, 0.86, now.night ? '#a9c1ff' : amber)
+  write(c, day, 20, 46, 32, now.night ? '#a9c1ff' : ice, 150, true)
+  drawGlyph(c, now.night ? 'moon' : 'sun', 218, 36, 0.86, now.night ? '#a9c1ff' : '#ffe9a8')
   write(c, time, 128, 126, 82, white, 240, true, 'center')
   if (alert) {
     c.fillStyle = alert.tone === 'bad' ? '#7a2c20' : '#6b4b1d'

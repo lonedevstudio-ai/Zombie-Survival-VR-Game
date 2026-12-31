@@ -1,6 +1,17 @@
 // What a player needs to know right now, worked out from the saved state alone.
 // The page, the headset sign and the menus all read the same answers.
-import { names, title, daytime, legacyOffset, shortage, mealsIn, sectors, MEAL, fed } from './economy.mjs'
+import {
+  names,
+  title,
+  daytime,
+  gameMinutes,
+  legacyOffset,
+  shortage,
+  mealsIn,
+  sectors,
+  MEAL,
+  fed,
+} from './economy.mjs'
 import { armed } from './kit.mjs'
 import {
   busy,
@@ -23,18 +34,30 @@ export const minutesOf = (n, people) => (people ? (n * MEAL) / 600 / people : In
 export const fighters = (s) => s.crew.flatMap((c, i) => (s.hp[i] && armed(c.kit) ? [i] : []))
 const low = (n, people) => {
   const left = minutesOf(n, people)
-  return left < 1 ? 'bad' : left < 4 ? 'warn' : ''
+  return left < 1 ? 'bad' : left < 4 ? 'warn' : 'good'
 }
+// Seconds until it gets dark, or light again. Day and night pass at different speeds.
+function change(tick, offset, { night, hour }) {
+  const left = ((night ? 30 : 20) - hour + 24) % 24,
+    pace = (gameMinutes(tick + 10, offset) - gameMinutes(tick, offset)) / 10
+  return Math.round((left * 60) / pace / 10)
+}
+// A colour never says it alone, so every tone has a word to go with it.
+export const words = { bad: 'very low', warn: 'low' }
 export function status(s, tick) {
   const time = daytime(tick, s.clockOffset),
     people = population(s),
-    { Wood, Stone, Metal, Food, Rations = 0, Water } = s.stock,
-    meals = mealsIn(s.stock)
+    { Wood, Stone, Metal, Food, Rations = 0, Water, Ammo = 0 } = s.stock,
+    meals = mealsIn(s.stock),
+    guns = s.crew.filter((c, i) => s.hp[i] > 0 && c.kit?.gun).length
   return {
     ...time,
     // To the nearest ten minutes, for signs that should not flicker.
     short: time.label.replace(/\d$/, '0'),
     people,
+    // Real minutes that what is in store will last.
+    lasts: { Food: minutesOf(meals, people), Water: minutesOf(Water, people) },
+    change: change(tick, s.clockOffset, time),
     zombies: s.alive,
     armed: fighters(s).length,
     free: s.jobs.filter((j, i) => !j && !s.care[i]?.route && s.hp[i]).length,
@@ -45,6 +68,12 @@ export function status(s, tick) {
       { key: 'Metal', icon: 'metal', n: Metal },
       { key: 'Food', icon: 'food', n: Food + Rations, tone: low(meals, people) },
       { key: 'Water', icon: 'water', n: Water, tone: low(Water, people) },
+      {
+        key: 'Ammo',
+        icon: 'ammo',
+        n: Ammo,
+        tone: !guns ? '' : !Ammo ? 'bad' : Ammo < guns * 6 ? 'warn' : 'good',
+      },
     ],
   }
 }

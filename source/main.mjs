@@ -1005,7 +1005,7 @@ async function enterHeadset() {
 $('enter').onclick = enterHeadset
 // A copy of the game opened as a file has no handbook beside it.
 if (location.protocol === 'file:')
-  $('manual').href = 'https://lonedevstudio-ai.github.io/the-last-county/alderwick/handbook.html'
+  $('manual').href = 'https://lonedevstudio-ai.github.io/alderwick/handbook.html'
 renderer.xr.addEventListener('sessionstart', () => {
   const session = renderer.xr.getSession()
   pointer.clear()

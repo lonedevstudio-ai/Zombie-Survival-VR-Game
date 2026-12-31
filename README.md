@@ -2,9 +2,9 @@
 
 A village survival game for Meta Quest, phones and computers.
 
-- [Play Alderwick](https://lonedevstudio-ai.github.io/the-last-county/alderwick/)
-- [Play on the 2D map](https://lonedevstudio-ai.github.io/the-last-county/alderwick/?map=2d), for browsers that cannot draw the 3D one
-- [Settlement handbook](https://lonedevstudio-ai.github.io/the-last-county/alderwick/handbook.html), with every workplace, job, study and store
+- [Play Alderwick](https://lonedevstudio-ai.github.io/alderwick/)
+- [Play on the 2D map](https://lonedevstudio-ai.github.io/alderwick/?map=2d), for browsers that cannot draw the 3D one
+- [Settlement handbook](https://lonedevstudio-ai.github.io/alderwick/handbook.html), with every workplace, job, study and store
 
 ## Starting out
 
@@ -55,3 +55,8 @@ What a building holds depends on what it was. Farmhouses and stores have food, g
 ## Building it
 
 See [the technical notes](source/SETTLEMENT.md).
+
+## Credits
+
+- [Three.js](https://threejs.org/), MIT licence ([notice](source/THREE-LICENSE.txt))
+- Movement adapted from [RatInABox](https://github.com/RatInABox-Lab/RatInABox) by Tom M George, MIT licence ([notice](source/RATINABOX-LICENSE.txt))

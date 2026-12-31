@@ -6,7 +6,8 @@ const ROOM = 5.2,
   TIGHT = 1.6,
   // How wide a gate is, and the least fence there must be either side of one.
   GATE = 4.4,
-  POST = 0.6
+  POST = 0.6,
+  APART = 12
 const span = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 const round = (n) => Math.round(n * 100) / 100
@@ -146,16 +147,30 @@ export function gate(line, side, t) {
 }
 function gates(line) {
   const out = []
+  // Never a row of them side by side.
   const add = (side, t) => {
     const g = gate(line, side, t)
-    if (out.every((o) => Math.hypot(o.x - g.x, o.y - g.y) > (o.wide + g.wide) / 2 + 1)) out.push(g)
+    if (
+      out.every(
+        (o) => Math.hypot(o.x - g.x, o.y - g.y) > (o.side === g.side ? APART : (o.wide + g.wide) / 2 + 1),
+      )
+    )
+      out.push(g)
   }
   // One wherever a road goes through.
   line.forEach((a, i) => {
     const b = line[(i + 1) % line.length]
     for (const [u, v] of edges) {
       const t = crossing(a, b, nodes[u], nodes[v])
-      if (t >= 0) add(i, t)
+      if (t < 0) continue
+      // A road that only brushes along the fence is not a way through it.
+      const [ax, ay, bx, by] = [
+        b[0] - a[0],
+        b[1] - a[1],
+        nodes[v][0] - nodes[u][0],
+        nodes[v][1] - nodes[u][1],
+      ]
+      if (Math.abs(ax * by - ay * bx) > 0.35 * Math.hypot(ax, ay) * Math.hypot(bx, by)) add(i, t)
     }
   })
   // And always a way out at the other end.

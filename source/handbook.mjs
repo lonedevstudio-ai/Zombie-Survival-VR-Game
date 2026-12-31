@@ -18,7 +18,8 @@ import {
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
 import { nextCosts, benchCosts, result, field } from './rules.mjs'
 import { hands, guns, armour, word, POUCH } from './kit.mjs'
-import { range, SWING, FISTS } from './combat.mjs'
+import { range, SWING, FISTS, SHOT_HEARD } from './combat.mjs'
+import { STEPS_HEARD } from './behaviour.mjs'
 import { WIN, FLOOR, LAST_STAND } from './mindset.mjs'
 import { TABLE } from './town.mjs'
 
@@ -93,9 +94,8 @@ section(
       ['Right stick', 'Turn and zoom the map, or turn the pages of a menu'],
       ['Left stick', 'Slide the map'],
       ['A', 'Ring the bell'],
-      ['B', 'Open Settlement, or go back'],
+      ['B', 'Open Survivors, or go back to the rest of Settlement'],
       ['X', 'Bring the map and menu back in front of you'],
-      ['Y', 'Line up the dot and the watch with your own hands'],
     ]),
     card('Bare hands', 'Put the controllers down and the headset follows your hands instead.', [
       ['Pinch', 'Choose what the dot is on'],
@@ -109,7 +109,7 @@ section(
     ),
     card('Headset options', 'Find these under Options, then Headset.', [
       ['Menus', 'Further away is easier on the eyes. Within reach lets you touch the buttons'],
-      ['Around you', 'Open moorland, or your own room through the headset cameras'],
+      ['Around you', 'In AR, swaps your own room for the hellscape and back'],
       ['Picture', 'Automatic lowers the detail for a moment whenever frames would be late'],
       ['Vibration', 'A small tap in the controller for each thing you point at or press'],
     ]),
@@ -183,6 +183,14 @@ section(
         ' ammo and refills it at any base that has some. Armed people with nothing to do guard whoever is out working on walls.',
     ),
     card(
+      'Noise',
+      'A gunshot brings zombies from ' +
+        SHOT_HEARD +
+        ' metres, and running feet from ' +
+        STEPS_HEARD +
+        '. Whoever can already see someone takes no notice. Survivors know how sound carries. They slip away at a walk when nothing is close, and go softly past a zombie that has not seen them. Someone with both a gun and a melee weapon uses the quiet one if a single blow will do, or if there are others near enough to hear. Hurt, cornered or crowded, they shoot.',
+    ),
+    card(
       'Mindset',
       'Armed people share one memory of how their fights have gone. It is saved with the game, and it decides who stands when trouble comes. Weapons and armour, under Survivors, shows how they feel now.',
       [
@@ -219,6 +227,10 @@ section(
     card(
       'Bites and infection',
       'A bite does 15 damage on the first day, and twice that at night. The zombie also grabs hold for a second. One is easy to shake off, but several can keep someone there until a friend knocks one back. About two bites in three pass on an infection, which takes a point of health every four seconds until it is treated. Anyone who dies gets up again as a zombie.',
+    ),
+    card(
+      'Hidden bites',
+      'Somebody infected who comes in among others may own up to it or hide it. It is an even chance. Whoever owns up is treated. Whoever hides it carries on as usual while their health runs down. The others may notice as it gets worse. To be sure, open whoever it is and choose Tell the others. Anyone who dies indoors gets up in there, with whoever else is inside. If the bite was known they are ready for it. If not, it strikes first.',
     ),
     card('Treatment', 'The bitten go to the nearest base they know, and to a clinic if there is one.', [
       ['Nothing in store', 'About a minute and a half'],
@@ -294,7 +306,15 @@ section(
         minutes(MEAL) +
         ' minutes, and a ration lasts twice as long as fresh food. They eat at any base within ' +
         TABLE +
-        ' metres that has some, so one well-stocked base feeds its neighbours. A minute late and hungry people work at half speed, and thirst slows them by a fifth more. Going without both can make people ill.',
+        ' metres that has some, so one well-stocked base feeds its neighbours. A minute late and hungry people work at half speed, and thirst slows them by a fifth more. Each person has a food bar and a water bar. When one is empty they slowly lose health until they eat or drink, or die. Anyone free with nothing in reach walks to a base that has some.',
+    ),
+    card(
+      'Groups',
+      'Survivors, then Groups, puts people together. They move, run and shelter as one. When a member has a job, whoever is free goes along, and each helper adds half as much work again.',
+    ),
+    card(
+      'Who is where',
+      'People who go into a building leave the map. The number over a roof is how many are inside, and the bar under it is how strong the walls are.',
     ),
     card(
       'Work and deliveries',

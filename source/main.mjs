@@ -90,7 +90,6 @@ const prefs = {
   vibration: true,
   dwell: true,
   near: false,
-  around: 'moor',
   picture: 'auto',
   watch: watchDefaults(),
   lasers: [neutral(), neutral()],
@@ -131,7 +130,8 @@ let worker,
     side: 1,
     fine: true,
   },
-  support = { vr: false, room: false }
+  support = { vr: false, room: false },
+  level = true
 const trail = []
 
 let noticeTimer
@@ -217,7 +217,7 @@ function report(d) {
   audio.update(d, gameTime.night)
   if (d.frame) marks.move(d.frame.people)
   if (!d.s) return
-  marks.update(s)
+  marks.update(s, tick)
   if (!s.hp.some(Boolean) && !fallen) {
     fallen = paused = true
     go('lost')
@@ -467,6 +467,17 @@ const game = {
   get headset() {
     return support.vr
   },
+  // In AR the room can be swapped for the hellscape and back at any time.
+  get mixed() {
+    return presenting() && renderer.xr.getEnvironmentBlendMode() !== 'opaque'
+  },
+  get around() {
+    return surroundings.group.visible ? 'hell' : 'room'
+  },
+  surround(kind) {
+    surroundings.show(kind, level)
+    draw()
+  },
   get when() {
     return gameTime.label.replace(' · ', ', ')
   },
@@ -573,6 +584,7 @@ function health(i) {
   if (!s.hp[i]) return 'Lost'
   const a = s.care[i]
   if (!a) return 'Healthy'
+  if (a.hidden) return 'Hiding a bite'
   if (!a.route) return 'Hurt, and knows no base'
   if (!a.arrived) return 'Hurt, going home'
   return (
@@ -901,7 +913,10 @@ const hands = controllers(scene, head, renderer, root, grab, index, bell, {
   adjust: adjustments,
   back() {
     audio.cue('back')
-    back()
+    if (mode || !s) return back()
+    // Survivors come up first. B again goes back to the rest of Settlement.
+    go('overview')
+    mgr.open('crew')
   },
   turnPage: vr.turnPage,
   carry: vr.carry,
@@ -972,15 +987,18 @@ async function checkHeadset() {
     $('enter').title = 'Drawing without 3D graphics'
     return
   }
-  support = { vr: await supported('immersive-vr'), room: await supported('immersive-ar') }
-  $('enter').hidden = !support.vr && !support.room
+  // A phone can show the room too, but has no hands or controllers to play with.
+  const phone = /Android.*Mobile/.test(navigator.userAgent) && !/OculusBrowser|VR/.test(navigator.userAgent)
+  support = { vr: await supported('immersive-vr'), room: !phone && (await supported('immersive-ar')) }
+  $('enter').hidden = !support.vr
+  $('room').hidden = !support.room
   draw()
 }
-async function enterHeadset() {
+// VR puts the hellscape round the map. AR leaves the player's own room there.
+async function enterHeadset(room) {
   if (renderer.flat)
-    return notice('This is the 2D map. For VR, open the normal link in the Meta Quest Browser.')
-  const room = support.room && (prefs.around === 'room' || !support.vr),
-    wants = { optionalFeatures: ['local-floor', 'hand-tracking'] }
+    return notice('This is the 2D map. For VR or AR, open the normal link in the Meta Quest Browser.')
+  const wants = { optionalFeatures: ['local-floor', 'hand-tracking'] }
   let session
   try {
     session = await navigator.xr.requestSession(room ? 'immersive-ar' : 'immersive-vr', wants)
@@ -992,17 +1010,22 @@ async function enterHeadset() {
     }
     renderer.xr.setReferenceSpaceType(floor ? 'local-floor' : 'local')
     renderer.xr.setFramebufferScaleFactor(quality.begin(prefs.picture, prefs.scale))
-    surroundings.show(room ? 'room' : 'moor', floor)
+    surroundings.show(room ? 'room' : 'hell', floor)
+    level = floor
     await renderer.xr.setSession(session)
     // A steady 72 matters more than a higher number that slips.
     if (session.supportedFrameRates?.includes(72)) await session.updateTargetFrameRate?.(72).catch(() => {})
   } catch (e) {
     if (session) await session.end().catch(() => {})
-    notice('VR did not start. Check that this site is allowed to use the headset, then try again.')
+    notice(
+      (room ? 'AR' : 'VR') +
+        ' did not start. Check that this site is allowed to use the headset, then try again.',
+    )
     console.warn(e)
   }
 }
-$('enter').onclick = enterHeadset
+$('enter').onclick = () => enterHeadset(false)
+$('room').onclick = () => enterHeadset(true)
 // A copy of the game opened as a file has no handbook beside it.
 if (location.protocol === 'file:')
   $('manual').href = 'https://lonedevstudio-ai.github.io/Zombie-Survival-VR-Game/handbook.html'
@@ -1136,6 +1159,7 @@ renderer.setAnimationLoop((now, frame) => {
   crowd?.draw(clock)
   const detailed = inspect && !xr
   marks.draw(clock, !!s && !detailed)
+  if (crowd) crowd.people.uniforms.open.value = detailed
   walls.mesh.visible = !detailed && walls.boxes.count > 0
   const camera = xr ? head : detailed ? inspectionCamera() : desktop
   if (renderer.flat) renderer.draw(camera, board, s, crowd, walls, light, marks)

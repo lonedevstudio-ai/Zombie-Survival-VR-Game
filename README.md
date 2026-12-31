@@ -16,7 +16,7 @@ The game saves itself into one of five slots in that browser. **Continue** on th
 
 ## On a Quest
 
-Open the first link in the Quest Browser and choose **Enter VR**. Point with either hand. The dot shows where you are aiming.
+Open the first link in the Quest Browser. Choose **Enter VR** to play in the hellscape, or **Enter AR** to have the map in your own room. Point with either hand. The dot shows where you are aiming.
 
 | Control | What it does |
 | --- | --- |
@@ -26,13 +26,12 @@ Open the first link in the Quest Browser and choose **Enter VR**. Point with eit
 | Right stick | Turn and zoom the map, or turn the pages of a menu |
 | Left stick | Slide the map |
 | A | Ring the bell |
-| B | Open Settlement, or go back |
+| B | Open Survivors, or go back to the rest of Settlement |
 | X | Bring the map and menu back in front of you |
-| Y | Line up the dot and the watch with your own hands |
 
 Put the controllers down to use bare hands: pinch to choose, tap with a fingertip, and close your fist beside the map to pick it up. Tap your watch for the menu.
 
-**Options**, then **Headset**, moves the menus within reach, swaps the moor for your own room, and sets how sharp the picture is. Automatic lowers the detail for a moment whenever frames would be late.
+**Options**, then **Headset**, moves the menus within reach and sets how sharp the picture is. In AR it also swaps your room for the hellscape and back. Automatic lowers the detail for a moment whenever frames would be late.
 
 ## On a computer or phone
 
@@ -49,6 +48,15 @@ Zombies run at anyone they can see, across open ground as well as roads. When th
 - Infections do harm until they are treated, and medicine cures them far faster. Anyone who dies gets up as a zombie.
 - By day, zombies that fall are slow to come back. After dark the streets fill up, they come to your walls, and they hit twice as hard.
 - The bell draws them to the chapel for 18 seconds, then needs a minute's rest.
+- Noise carries. A gunshot brings zombies from 35 metres, and running from 9. Survivors know it: they slip away at a walk when nothing is close, and use a melee weapon instead of a gun when that gives them the better chance.
+- Everyone has a food bar and a water bar. Once one is empty they slowly lose health until they eat or drink. Anyone free walks to a base that has some.
+- Somebody bitten who goes in among others may show the bite or hide it. If they die indoors they get up in there, and a hidden bite takes the others by surprise. The others may notice as it gets worse. To be sure, open whoever is hiding one and choose **Tell the others**.
+
+## Groups and buildings
+
+**Survivors**, then **Groups**, puts people together. A group moves and shelters together, and whoever is free goes along to help a member with a job, which gets it done faster.
+
+People who go into a building leave the map, and a number over the roof shows how many are inside. The bar over a walled building shows how strong its walls are.
 
 ## Scavenging
 

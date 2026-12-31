@@ -296,8 +296,20 @@ export function immersive(scene, board, ui) {
     settle()
   }
   // Lower the map until none of it stands between the player and the menu.
-  const corner = v()
+  const corner = v(),
+    spot = v(),
+    step = v(),
+    was = v()
   function clearance(g, dt, held) {
+    // A menu travels with the map it is beside. Otherwise moving the map would
+    // only put it in the menu's way, and it would be lowered back again.
+    spot.copy(board.root.position).add(stage.position)
+    if (!panel.mesh.visible) chosen = false
+    else if (held && !setup) {
+      anchor.position.add(step.subVectors(spot, was))
+      chosen = true
+    }
+    was.copy(spot)
     // Never pull the map out of someone's hand. Once let go, it stays put.
     if (held) {
       moved = true
@@ -309,7 +321,8 @@ export function immersive(scene, board, ui) {
       stage.position.y = 0
     }
     let drop = 0
-    if (panel.mesh.visible && !setup) {
+    // Wherever the player has put the two of them is where they stay.
+    if (panel.mesh.visible && !setup && !chosen) {
       panel.mesh.localToWorld(p.set(0, -0.2, 0)).sub(eye)
       sideways.set(1, 0, 0).applyQuaternion(panel.mesh.quaternion)
       normal.crossVectors(sideways, p).normalize()
@@ -330,7 +343,8 @@ export function immersive(scene, board, ui) {
     stage.updateMatrixWorld()
   }
   let bounds,
-    moved = false
+    moved = false,
+    chosen = false
   const EDGES = [
     [0, 0.205],
     [0, -0.205],
@@ -416,7 +430,10 @@ export function immersive(scene, board, ui) {
     }
   }
   function reset(recenter = false) {
-    if (recenter || !panel.mesh.visible || !ui.look().mode) place = true
+    if (recenter || !panel.mesh.visible || !ui.look().mode) {
+      place = true
+      chosen = false
+    }
     releasePointers()
   }
   function use(glass, rect) {

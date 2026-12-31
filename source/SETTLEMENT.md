@@ -8,6 +8,11 @@ The village runs in a worker. The page only draws and listens.
 
 - `worker.mjs` owns the clock (100 ms a tick), care, arrivals and saves. `sim.mjs`, `layout.mjs` and `motion.mjs` move the crowd along the road graph.
 - `behaviour.mjs` and `navigation.mjs` decide where survivors and zombies go. Survivors see 34 m. Someone on an errand goes round zombies, and runs only when one is within 6 m, or within 10 m and after them. At work outdoors that is 11 m and 22 m, and with nothing to do 20 m and 22 m. They run to a base they know, into the nearest house (`house`) or to an armed friend (`ally`), whichever is best. Armed people stand while the odds are fair and their mindset allows it (`brave`). When every way out is blocked (`cornered`), everyone there may make a last stand. Each choice is made once per encounter, kept in `agent.mood`, and shared by those side by side (`decide`). Armed people with nothing to do go to help a friend in trouble, and keep builders and each other company (`company`).
+- Groups are lists of people in `s.groups`. A free member follows whoever in the group has a job, or else the lowest numbered (`leader`), heads for the same shelter (`follow`), and speeds the job up in `town.advance`.
+- Noise is `sim.noise`. Shots carry `SHOT_HEARD` metres and anyone faster than `QUIET` is heard at `STEPS_HEARD`. A zombie that hears something goes to look, unless it can already see someone. People slow down to `QUIET` near a zombie that has not noticed them, and `quietly` in `combat.mjs` decides between a gun and a melee weapon.
+- Going indoors: `building` in `worker.mjs` says which building each person is in, once a tick. `s.inside` is the count for each building. `s.loose` lists anyone who has died indoors and is up again, and `shutIn` in `combat.mjs` fights it out.
+- Food and water: `fed` in `economy.mjs` turns the time of the next meal into a bar. `starve` in `town.mjs` takes health once it is empty, and `fetchMeals` sends free people to where there is some.
+- A bitten person who gets home among others hides it with a chance of `HIDES`. `care.hidden` means nobody is looking after them, so use `unwell` to ask whether somebody is out of action. From `SICKLY` health down, every ten points lost gives anyone with them a chance of `NOTICES` to see it. The player can also tell them (`check`).
 - Zombies see as far as `levels[].sight` ahead, or 6 m all round. They move at `RUN` with someone in sight and `SHAMBLE` otherwise, and go on to where they last saw someone. After dark, just over half their wandering leads to a base (`beckon`).
 - `mindset.mjs` is what the village has learned from its fights. `s.mind` holds the chance of standing `alone` and `together`. `mourn` is called when somebody armed is killed, and `win` when a zombie is beaten in the open.
 - `combat.mjs` holds bites, blows, shots and sieges, and `kit.mjs` what each survivor carries. A kit lives on the crew record, so stock totals leave it out.
@@ -37,7 +42,7 @@ A quick player should lose almost nobody on Normal, and hold most villages on Ha
 
 A headset draws a frame every 14 ms, so what crosses to the page stays small.
 
-- Positions come every tick in two buffers that the page hands back to be filled again.
+- Positions come every tick in two buffers that the page hands back to be filled again. The fourth number is what each one is doing: -1 is dead, and below that is somebody indoors, who is drawn only when the roof is off.
 - The full state `s` comes a few times a second, and at once after an order or an event.
 - `events` lists the blows, shots and bites since the last picture, for sound. `arms` says who is carrying what, and comes only when that changes.
 - A save is a finished JSON string, made in the worker every 12 seconds, when asked, and when play stops. In a headset the page writes it to storage after the picture has been drawn.
@@ -50,12 +55,13 @@ To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, 
 
 ## In the headset
 
-- `xr.mjs` places the menu, the sign beyond the map's far edge, the name tag and the watch. The menu sits 1 m away, or 0.45 m with **Within reach**. Both follow Meta's guidance, which advises against 0.5 to 0.8 m. It lowers the map whenever the map would cover the menu.
+- `xr.mjs` places the menu, the sign beyond the map's far edge, the name tag and the watch. The menu sits 1 m away, or 0.45 m with **Within reach**. Both follow Meta's guidance, which advises against 0.5 to 0.8 m. It lowers the map whenever the map would cover the menu. Picking up the map with a menu open takes the menu along, and from then on both stay where the player puts them.
 - `laser.mjs` turns a hand into a dot. One intersection serves the dot, the highlight, the trigger, touch and holding still.
 - A held-still dot opens a building only after the hand itself has moved. A tap on a roof counts when the finger lifts straight off, so reaching in to grab the map opens nothing.
 - `controls.mjs` reads controllers and bare hands. `hands.mjs` draws the gloves and tells a fist from a pointing hand by the index finger.
 - `quality.mjs` watches frame times. When more than one in ten is late it raises foveation, then lowers the viewport scale. It climbs back slowly, and remembers a lighter starting point for next time.
-- `habitat.mjs` is the moor, in three draws. `marks.mjs` draws health, work and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.
+- **Enter VR** starts an `immersive-vr` session with the hellscape (`habitat.mjs`, three draws). **Enter AR** starts an `immersive-ar` one with the player's own room, and there the two can be swapped at any time. Phones are not offered AR, because they have nothing to point with.
+- `marks.mjs` draws health, food and water, work, wall strength, the number of people in each building, and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.
 - While a session is running, the hidden page is left alone.
 
 ## The 2D map

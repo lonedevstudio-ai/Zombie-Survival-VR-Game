@@ -1,6 +1,6 @@
 // What a player needs to know right now, worked out from the saved state alone.
 // The page, the headset sign and the menus all read the same answers.
-import { names, title, daytime, legacyOffset, shortage, mealsIn, sectors, MEAL } from './economy.mjs'
+import { names, title, daytime, legacyOffset, shortage, mealsIn, sectors, MEAL, fed } from './economy.mjs'
 import { armed } from './kit.mjs'
 import { busy, spec, protectedSite, operational, population, wallHP } from './rules.mjs'
 import { trades, paints, css } from './glyphs.mjs'
@@ -46,10 +46,14 @@ export function warnings(s, tick) {
   s.sites.forEach((q, id) => {
     if (q.owned && q.wall && !q.integrity) add('bad', 'danger', 'Walls down at ' + title(id, q), { id })
   })
+  for (const z of s.loose || [])
+    if (tick >= z.from)
+      add('bad', 'zombie', 'A zombie is loose inside ' + title(z.id, s.sites[z.id]), { id: z.id })
   s.hp.forEach((hp, who) => {
     if (!hp) return
     const care = s.care[who]
-    if (hp <= 35) add('bad', 'heart', names[who] + ' is badly hurt', { who })
+    if (care?.hidden) add(hp <= 35 ? 'bad' : 'warn', 'medical', names[who] + ' is hiding a bite', { who })
+    else if (hp <= 35) add('bad', 'heart', names[who] + ' is badly hurt', { who })
     else if (care && !care.route) add('warn', 'heart', names[who] + ' is hurt and knows no base', { who })
     else if (care?.infected && !care.treated && hp <= 60)
       add('warn', 'medical', names[who] + ' is getting worse from an infection', { who })
@@ -74,7 +78,16 @@ export function warnings(s, tick) {
     [food, 'food', 'food'],
     [s.stock.Water, 'water', 'water'],
   ]) {
-    if (!n) add('bad', icon, 'No ' + name + ' left. Work has slowed down', { page: 'total' })
+    const key = name === 'food' ? 'meal' : 'drink',
+      empty = s.hp.flatMap((hp, i) => (hp && !fed(s.crew[i][key], tick) ? [i] : []))
+    if (!n)
+      add('bad', icon, 'No ' + name + ' left. People ' + (empty.length ? 'are dying' : 'will start to die'), {
+        page: 'total',
+      })
+    else if (empty.length)
+      add('bad', icon, names[empty[0]] + (key === 'meal' ? ' is starving' : ' is dying of thirst'), {
+        who: empty[0],
+      })
     else if (minutesOf(n, people) < 4)
       add(
         'warn',

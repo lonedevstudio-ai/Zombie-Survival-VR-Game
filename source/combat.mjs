@@ -2,7 +2,7 @@
 import { names, title, daytime, refill, levels } from './economy.mjs'
 import { nodes } from './layout.mjs'
 import { protectedSite } from './rules.mjs'
-import { armed, fires, blow, shot, stops, wear, word, guns } from './kit.mjs'
+import { armed, fires, blow, shot, stops, wear, word, guns, hands } from './kit.mjs'
 import { win } from './mindset.mjs'
 export const REACH = 2.4,
   BITE = 1.9
@@ -12,9 +12,11 @@ export const SWING = 14,
   CHEW = 24,
   GRIP = 12,
   range = [7, 9, 12, 16],
+  // How far off a gunshot brings them.
+  SHOT_HEARD = 35,
   // What a cornered person can do with bare hands.
   FISTS = 18
-export function combat(s, B, sim, near, { note, lost, town }) {
+export function combat(s, B, sim, near, { note, lost, town, leave }) {
   const d = sim.data
   const away = (a, z) => {
     a.goal = (z * 7 + sim.tick) % nodes.length
@@ -62,6 +64,24 @@ export function combat(s, B, sim, near, { note, lost, town }) {
     const gone = wear(s.crew[i].kit, slot)
     if (gone) note(names[i] + "'s " + word(gone) + ' has worn out')
   }
+  // A shot carries. With a blade or club to hand, people keep quiet when that
+  // gives them the better chance: one blow will finish it, or there are others
+  // about who would come to the noise. Hurt, cornered or crowded, they shoot.
+  function quietly(i, z) {
+    const h = sim.agents[i],
+      kit = s.crew[i].kit
+    if (!kit?.hand || h.last || s.hp[i] <= 40) return false
+    let close = 0,
+      others = 0
+    for (let k = sim.people; k < sim.count; k++) {
+      const a = sim.agents[k]
+      if (a.dead || a.riseUntil) continue
+      const r = Math.hypot(d[k * 9] - d[i * 9], d[k * 9 + 1] - d[i * 9 + 1])
+      if (r < 5) close++
+      else if (r < SHOT_HEARD && k !== z) others++
+    }
+    return close <= 2 && (others >= 2 || hands[kit.hand[0]].blow >= sim.agents[z].hp)
+  }
   // One survivor against one zombie. True if they did something about it. An empty
   // gun still makes a club, and in a last stand so do bare hands.
   function fight(i, z, r, reach, slow = 1) {
@@ -72,7 +92,8 @@ export function combat(s, B, sim, near, { note, lost, town }) {
     if (h.ready > t || !force) return false
     // Fear lends them speed.
     if (h.last) slow = 0.8
-    if (fires(kit) && r < reach) {
+    if (fires(kit) && r < reach && !quietly(i, z)) {
+      sim.noise(d[i * 9], d[i * 9 + 1], SHOT_HEARD, 90)
       kit.ammo--
       h.ready = t + Math.round(RELOAD * slow)
       sim.events.push('shot', d[i * 9], d[i * 9 + 1])
@@ -95,6 +116,11 @@ export function combat(s, B, sim, near, { note, lost, town }) {
     const care = (s.care[i] ??= { infected: false }),
       kit = s.crew[i].kit,
       damage = amount * (1 - stops(kit))
+    // Nobody can hide a second bite while the first is still bleeding.
+    if (care.hidden) {
+      delete care.hidden
+      delete care.shown
+    }
     sim.events.push('bite', d[i * 9], d[i * 9 + 1])
     if (kit?.armour) worn(i, 'armour')
     s.hp[i] = Math.max(0, Math.round((s.hp[i] - damage) * 100) / 100)
@@ -158,7 +184,39 @@ export function combat(s, B, sim, near, { note, lost, town }) {
     })
     return list
   }
+  // Somebody who died indoors is up again, shut in with whoever else is there.
+  function shutIn() {
+    const t = sim.tick
+    for (const z of [...(s.loose || [])]) {
+      if (t < z.from) continue
+      const inside = s.hp.flatMap((hp, i) => (hp && sim.agents[i].inside === z.id ? [i] : []))
+      const gone = () => (s.loose = s.loose.filter((v) => v !== z))
+      if (!inside.length) {
+        gone()
+        leave(z.id)
+        continue
+      }
+      for (const i of inside) {
+        const h = sim.agents[i],
+          kit = s.crew[i].kit
+        if (z.hp <= 0 || h.ready > t || !armed(kit)) continue
+        h.ready = t + SWING
+        h.swing = t + 4
+        z.hp -= blow(kit)
+        worn(i, kit.hand ? 'hand' : 'gun')
+      }
+      if (z.hp <= 0) {
+        gone()
+        s.kills = (s.kills || 0) + 1
+        note('The one loose in ' + title(z.id, s.sites[z.id]) + ' is dead')
+      } else if (!(z.bite > t)) {
+        z.bite = t + CHEW
+        hurt(inside[Math.floor(sim.rand() * inside.length)], 12 * levels[s.level].damage * s.evolution.damage)
+      }
+    }
+  }
   function tick() {
+    shutIn()
     const t = sim.tick,
       night = daytime(t, s.clockOffset).night,
       walls = forts(night)

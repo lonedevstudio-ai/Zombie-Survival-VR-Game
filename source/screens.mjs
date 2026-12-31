@@ -56,6 +56,18 @@ const lessons = {
       ['Ring the bell', 'It draws them to the chapel for 18 seconds. Then it needs a minute to rest.'],
     ],
   ],
+  groups: [
+    'Groups and buildings',
+    'people',
+    'Put people together under Survivors, then Groups.',
+    [
+      ['Sticking together', 'A group moves, runs and shelters as one.'],
+      ['Working together', 'Give one of them a job, and whoever is free goes along and helps.'],
+      ['Going inside', 'People indoors leave the map. The number over the roof is how many are in there.'],
+      ['How the walls are doing', 'The bar under the number. Blue is sound, then amber, then red.'],
+      ['Hidden bites', 'Somebody bitten may keep it quiet. Open them and tell the others, before they turn.'],
+    ],
+  ],
   weapons: [
     'Weapons and wounds',
     'weapon',
@@ -64,6 +76,8 @@ const lessons = {
       ['Making them', 'Rough weapons at a Construction Workshop. Better ones at a Weapons Workshop.'],
       ['Picking them up', 'Free people collect the best thing in your stores. Nothing to hand out.'],
       ['They wear out', 'So keep a few spare. Guns also need ammo.'],
+      ['Noise', 'A shot brings zombies from 35 metres, and running feet from 9.'],
+      ['Keeping quiet', 'People know it. They go softly, and use a melee weapon when it gives better odds.'],
       ['Looking after builders', 'Armed people with nothing to do stand guard over anyone working on walls.'],
       ['Bites', 'The bitten go home to be checked. Until it is treated, an infection keeps doing harm.'],
       ['Medicine', 'It cures an infection three times as fast. A clinic is quicker still.'],
@@ -104,6 +118,7 @@ const lessons = {
       ['Supply routes', 'Keep a building stocked, or move goods once.'],
       ['Meals', 'Everyone needs one food and one water every two minutes. A ration lasts twice as long.'],
       ['A table for everyone', 'People eat at any base within 45 metres that has something.'],
+      ['Going without', 'Everyone has a food bar and a water bar. When one is empty, they slowly die.'],
       ['Dropped loads', 'Orange crates mark cargo left behind. Someone is sent to fetch it.'],
     ],
   ],
@@ -119,7 +134,6 @@ const lessons = {
       ['Ring the bell', '', 'A'],
       ['Open the menu, or go back', '', 'B'],
       ['Bring everything back in front', '', 'X'],
-      ['Aim and watch position', '', 'Y'],
     ],
   ],
   hands: [
@@ -174,7 +188,7 @@ export function screens(game) {
         if (last || saves.keys.some(saves.summary)) page('Load game', 'load', { icon: 'save' })
         page('Options', 'options', { icon: 'options' })
         page('How to play', 'guide', { icon: 'book' })
-        if (game.presenting) ui.act('Leave VR', game.leave, { icon: 'exit' })
+        if (game.presenting) ui.act(game.mixed ? 'Leave AR' : 'Leave VR', game.leave, { icon: 'exit' })
         if (!game.headset) foot = 'To play in VR, open this page in the browser on a Meta Quest.'
         break
       }
@@ -264,7 +278,10 @@ export function screens(game) {
         page('How to play', 'guide', { icon: 'book' })
         ui.act('Save now', game.save, { icon: 'save' })
         if (game.presenting)
-          ui.act('Leave VR', game.leave, { icon: 'headset', sub: 'Carry on in the browser window' })
+          ui.act(game.mixed ? 'Leave AR' : 'Leave VR', game.leave, {
+            icon: 'headset',
+            sub: 'Carry on in the browser window',
+          })
         ui.act('Save and quit to title', game.quit, { icon: 'exit' })
         break
       case 'lost':
@@ -329,21 +346,25 @@ export function screens(game) {
           (v) => game.prefer('near', v),
           { sub: prefs.near ? 'Close enough to touch with a finger' : 'Easier on the eyes. Point and press' },
         )
-        if (game.passthrough)
+        if (game.mixed)
           ui.pick(
             'Around you',
             [
-              ['moor', 'Moorland'],
               ['room', 'Your room'],
+              ['hell', 'Hellscape'],
             ],
-            prefs.around,
-            (v) => game.prefer('around', v),
-            {
-              sub: game.presenting
-                ? 'Changes the next time you enter VR'
-                : 'Your room uses the headset cameras',
-            },
+            game.around,
+            game.surround,
+            { sub: 'Changes straight away' },
           )
+        else if (game.passthrough)
+          ui.stat('Play in your own room', {
+            icon: 'shelter',
+            style: 'wide',
+            sub: game.presenting
+              ? 'Leave VR, then choose Enter AR'
+              : 'Choose Enter AR at the top of the page',
+          })
         ui.pick(
           'Picture',
           [
@@ -361,10 +382,6 @@ export function screens(game) {
         })
         ui.toggle('Controller vibration', prefs.vibration, (v) => game.prefer('vibration', v), {
           icon: 'hand',
-        })
-        page('Aim and watch position', 'adjust', {
-          icon: 'clock',
-          sub: 'Fine tune the dot and the wristwatch',
         })
         break
       case 'difficulty': {
@@ -453,7 +470,6 @@ export function screens(game) {
         desc = 'Line the dot and the watch up with your own hands.'
         page('Aiming dot', 'laser', { icon: 'locate', sub: 'Where each finger points from' })
         page('Wristwatch', 'watch', { icon: 'clock', sub: 'Which wrist, and where it sits' })
-        foot = 'Y closes this.'
         break
       case 'laser':
       case 'watch': {

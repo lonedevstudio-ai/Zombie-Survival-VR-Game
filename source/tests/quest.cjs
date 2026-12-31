@@ -191,8 +191,8 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
         },
         [kind, side, d],
       ),
-    async enter() {
-      await p.click('#enter')
+    async enter(button = '#enter') {
+      await p.click(button)
       await q.until(() => lab.renderer.xr.isPresenting)
       await wait(700)
       await q.rest()
@@ -276,6 +276,53 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await q.tap('left', 'x-button')
     console.log('Controllers: carry, resize, thumbsticks and recentre')
 
+    // With a building's menu open the map stays where it is put, by either way
+    // of moving it, and the menu goes with it.
+    const glass = () =>
+      q.p.evaluate(() =>
+        lab.scene
+          .getObjectByName('Alderwick hologram')
+          // Its top edge, which it hangs from as lists change length.
+          .localToWorld(new lab.T.Vector3(0, 0.2, 0))
+          .toArray(),
+      )
+    await q.aim('right', await q.roof(chapel), hand)
+    await q.until((id) => lab.mode === 'building' && lab.id === id, chapel)
+    await q.rest()
+    await wait(700)
+    for (const move of [
+      [0.06, 0.12, 0.03],
+      [-0.1, 0.05, 0],
+      [0.03, -0.1, -0.05],
+    ]) {
+      await q.reach('right', await q.onMap(0.22, -0.05), 'grip')
+      const from = await q.look(),
+        menu = await glass()
+      await q.set('right', 'squeeze', 1)
+      await wait(250)
+      assert.equal((await q.look()).held, 1)
+      await q.nudge('right', move)
+      await wait(400)
+      await q.set('right', 'squeeze', 0)
+      await wait(900)
+      const to = await q.look(),
+        beside = await glass()
+      for (let k = 0; k < 3; k++) {
+        assert(
+          Math.abs(to.map[k] - from.map[k] - move[k]) < 0.025,
+          'map ' + move + ' became ' + to.map.map((v, i) => (v - from.map[i]).toFixed(3)),
+        )
+        assert(
+          Math.abs(beside[k] - menu[k] - move[k]) < 0.025,
+          'menu ' + move + ' became ' + beside.map((v, i) => (v - menu[i]).toFixed(3)),
+        )
+      }
+    }
+    await q.press('close')
+    await q.rest()
+    await q.tap('left', 'x-button')
+    console.log('Controllers: the map and its menu move together and stay put')
+
     // The system menu stops the clock. Saves keep coming while playing.
     await q.p.evaluate(() => quest.updateVisibilityState('visible-blurred'))
     await wait(400)
@@ -297,7 +344,13 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await q.p.waitForFunction((t) => JSON.parse(localStorage['alderwick-v4-1']).tick > t, old, {
       timeout: 25000,
     })
+    // B opens on the survivors, and once more is the rest of Settlement.
     await q.tap('right', 'b-button')
+    assert(await q.spot('Weapons and armour'), 'B opens Survivors')
+    await q.tap('right', 'b-button')
+    // Y does nothing for now.
+    await q.tap('left', 'y-button')
+    assert.equal((await q.look()).mode, 'overview')
     await q.press('Game menu')
     await q.press('Leave VR')
     await q.until(() => !lab.renderer.xr.isPresenting)
@@ -351,15 +404,25 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     console.log('Bare hands: pinch, point, tap, fist and picking up controllers')
 
     // --------------------------------- your own room, menus in reach, both eyes
-    q = await headset(browser, dir, { prefs: { around: 'room', near: true }, stereo: true })
-    await q.enter()
+    q = await headset(browser, dir, { prefs: { near: true }, stereo: true })
+    await q.enter('#room')
     const room = await q.p.evaluate(() => ({
       blend: lab.renderer.xr.getSession().environmentBlendMode,
-      moor: lab.surroundings.group.visible,
+      hell: lab.surroundings.group.visible,
       far: lab.scene.getObjectByName('Alderwick hologram').position.distanceTo(new lab.T.Vector3(0, 1.5, 0)),
     }))
     assert.equal(room.blend, 'alpha-blend')
-    assert(!room.moor && room.far < 0.6, JSON.stringify(room))
+    assert(!room.hell && room.far < 0.6, JSON.stringify(room))
+    // The room and the hellscape swap without leaving.
+    const around = () => q.p.evaluate(() => lab.surroundings.group.visible)
+    await q.press('Options')
+    await q.press('Headset')
+    await q.press('Around you', { part: 1 })
+    assert(await around(), 'the hellscape comes up in AR')
+    await q.press('Around you', { part: 0 })
+    assert(!(await around()), 'and goes again')
+    await q.tap('right', 'b-button')
+    await q.tap('right', 'b-button')
     // Touch the button instead of pointing at it.
     const button = await q.spot('New game')
     await q.aim('right', button, [0.1, 1.35, -0.15])

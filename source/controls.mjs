@@ -80,14 +80,15 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     spawn = true
   }
   function button(i, j) {
+    // Y, the left hand's second button, does nothing for now.
     if (!i && !j) {
       spawn = true
       grab.clear()
       hands.forEach((h) => (h.locked = true))
       ui.recenter()
-    } else if (!i) ui.adjust()
-    else if (j) ui.back()
-    else bell()
+    } else if (j) {
+      if (i) ui.back()
+    } else if (i) bell()
   }
   const matrix = (i) => (hands[i].tracked ? hands[i].hand.root.matrixWorld : null)
   // Thumbsticks turn, zoom and slide the map, so one hand is enough. With a

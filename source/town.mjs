@@ -1,4 +1,4 @@
-import { names, sectors, resources, describe, title, mealsIn, MEAL } from './economy.mjs'
+import { names, sectors, resources, describe, title, mealsIn, MEAL, fed, daytime } from './economy.mjs'
 import { professions, thresholds, slug } from './catalog.mjs'
 import {
   spec,
@@ -21,6 +21,9 @@ import {
   beds,
   population,
   idle as free,
+  groupOf,
+  unwell,
+  reveal,
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
 import { armed, equip, wants, word } from './kit.mjs'
@@ -43,11 +46,11 @@ const reservedOutput = (s, id) => {
 // How far people will go for a meal, in metres, and what one pair of hands carries.
 export const TABLE = 45
 export const load = (c) => 4 + skill(c, 'Supply runner')
-export function settlement(s, B, sim, near, { note, release, path, road, scuffle }) {
+export function settlement(s, B, sim, near, { note, release, path, road, scuffle, lost }) {
   const sites = s.sites
   const buff = (key, id) =>
     s.buffs[key]?.until > sim.tick && (s.radio || dist(B[id], B[s.buffs[key].id]) <= 48)
-  const at = (i, id) => s.jobs[i]?.arrived && s.jobs[i].id === id && !s.care[i] && s.hp[i]
+  const at = (i, id) => s.jobs[i]?.arrived && s.jobs[i].id === id && !unwell(s, i) && s.hp[i]
   function walk(i, j, target = j.id) {
     const a = sim.agents[i]
     s.jobs[i] = j
@@ -121,9 +124,24 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       if (r) r.priority = [1, 2, 3].includes(c.priority) ? c.priority : (r.priority % 3) + 1
       return
     }
+    if (op === 'check') {
+      const care = s.care[who]
+      if (!care?.hidden || !s.hp[who]) return
+      reveal(s, who)
+      return note('The others know about ' + names[who] + "'s bite")
+    }
+    if (op === 'group') {
+      if (!s.crew[who] || !s.hp[who]) return
+      leaveGroup(s, who)
+      if (c.key == null) return note(names[who] + ' has left the group')
+      let g = s.groups.find((g) => g.key === c.key)
+      if (!g) s.groups.push((g = { key: c.key, members: [] }))
+      g.members.push(who)
+      return note(names[who] + ' joins group ' + g.key)
+    }
     if (op === 'assign') {
       if (!s.crew[who] || !s.hp[who] || (!q?.owned && id !== -1)) return
-      if (!free(s.jobs[who]) || s.care[who]) return note(names[who] + ' is busy. Call them back first')
+      if (!free(s.jobs[who]) || unwell(s, who)) return note(names[who] + ' is busy. Call them back first')
       if (id !== -1 && staff(s, id).length >= seats(q)) return note('No free places at ' + title(id, q))
       s.crew[who].home = id
       if (id < 0) release(who)
@@ -375,7 +393,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       )
       if (n <= 0) continue
       const i = r.who >= 0 && s.hp[r.who] ? r.who : choose(id, { role: 'Supply runner' }, true)
-      if (i < 0 || !s.hp[i] || !free(s.jobs[i]) || s.care[i]) continue
+      if (i < 0 || !s.hp[i] || !free(s.jobs[i]) || unwell(s, i)) continue
       let garage = -1
       if (r.vehicle !== false)
         garage = sites.findIndex(
@@ -408,7 +426,8 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       walk(i, j, garage >= 0 ? garage : id)
     }
     for (const [i, c] of s.crew.entries())
-      if (c.home >= 0 && s.hp[i] && !s.jobs[i] && !s.care[i]) onSite(i, c.home)
+      if (c.home >= 0 && s.hp[i] && !s.jobs[i] && !unwell(s, i)) onSite(i, c.home)
+    fetchMeals()
     outfit()
   }
   // When a builder has been driven off, somebody free who is standing at the gate
@@ -420,7 +439,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       let best = Math.min(16, away(i) - 8),
         who = -1
       for (const k of s.crew.keys())
-        if (k !== i && free(s.jobs[k]) && !s.care[k] && !sim.agents[k].escape && away(k) < best)
+        if (k !== i && free(s.jobs[k]) && !unwell(s, k) && !sim.agents[k].escape && away(k) < best)
           if (qualified(s, j.id, k, j)) {
             best = away(k)
             who = k
@@ -432,11 +451,39 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       note(names[who] + ' has taken over from ' + names[i] + ' at ' + title(j.id, sites[j.id]))
     }
   }
+  // Anyone with nothing to eat or drink in reach goes to a base that has some.
+  // After dark only somebody already wasting away will risk it.
+  function fetchMeals() {
+    const t = sim.tick,
+      brink = daytime(t, s.clockOffset).night ? 0 : 0.35
+    for (const [i, c] of s.crew.entries()) {
+      if (!s.hp[i] || unwell(s, i) || !free(s.jobs[i]) || s.jobs[i]?.op === 'equip') continue
+      for (const [due, goods, label] of [
+        [c.drink, ['Water'], 'Get some water'],
+        [c.meal, ['Food', 'Rations'], 'Get something to eat'],
+      ]) {
+        if (fed(due, t) > brink) continue
+        let best = Infinity,
+          id = -1
+        for (const [k, q] of sites.entries()) {
+          if (!table(k) || q.threat || !goods.some((g) => has(q, g))) continue
+          const r = Math.hypot(B[k].x - sim.data[i * 9], B[k].y - sim.data[i * 9 + 1])
+          if (r < best) {
+            best = r
+            id = k
+          }
+        }
+        if (id < 0 || best < TABLE) continue
+        walk(i, { id, op: 'equip', label, total: 0, done: 0 })
+        break
+      }
+    }
+  }
   // People with nothing better to do go and pick up a weapon or armour.
   function outfit() {
     const going = sites.map((_, id) => s.jobs.filter((j) => j?.op === 'equip' && j.id === id).length)
     for (const [i, c] of s.crew.entries()) {
-      if (!s.hp[i] || s.care[i] || !free(s.jobs[i]) || s.jobs[i]?.op === 'equip') continue
+      if (!s.hp[i] || unwell(s, i) || !free(s.jobs[i]) || s.jobs[i]?.op === 'equip') continue
       let best = Infinity,
         id = -1
       for (const [k, q] of sites.entries()) {
@@ -585,6 +632,19 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
         s.care[i] = { sick: true }
         note(names[i] + ' is ill from hunger and thirst')
       }
+    }
+  }
+  // Somebody whose bar is empty wastes away, faster from thirst than hunger.
+  function starve() {
+    const t = sim.tick
+    for (const [i, c] of s.crew.entries()) {
+      if (!s.hp[i]) continue
+      const thirst = !fed(c.drink, t),
+        hunger = !fed(c.meal, t)
+      const harm = (thirst && t % 50 === 0 ? 1 : 0) + (hunger && t % 100 === 0 ? 1 : 0)
+      if (!harm) continue
+      s.hp[i] = Math.max(0, s.hp[i] - harm)
+      if (!s.hp[i]) lost(i, false, thirst ? 'thirst' : 'hunger')
     }
   }
   // Once a day somebody on the road may ask to stay, if there is a safe base
@@ -794,7 +854,18 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     }
     j.stalled = ''
     const tier = skill(c, j.role)
+    // Free members of their group who are with them lend a hand.
+    const helpers = (groupOf(s, i)?.members || []).filter(
+      (k) =>
+        k !== i &&
+        s.hp[k] &&
+        !unwell(s, k) &&
+        !s.jobs[k] &&
+        (sim.agents[k].helping === j.id ||
+          Math.hypot(sim.data[k * 9] - sim.data[i * 9], sim.data[k * 9 + 1] - sim.data[i * 9 + 1]) < 8),
+    ).length
     j.done +=
+      (1 + 0.5 * helpers) *
       (j.op === 'clear' && !armed(c.kit) ? 0.65 : 1) *
       (c.hungry ? 0.5 : 1) *
       (c.dry ? 0.8 : 1) *
@@ -808,6 +879,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     if (j.done >= j.total) complete(i, j, q)
   }
   function tick() {
+    starve()
     if (sim.tick % 10 === 0) {
       utilities(true)
       meals()
@@ -827,6 +899,11 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     if (sim.tick % 10 === 1) schedule()
   }
   return { command, tick, utilities, advance, buff, choose, schedule, recruit }
+}
+export function leaveGroup(s, who) {
+  s.groups ??= []
+  for (const g of s.groups) g.members = g.members.filter((i) => i !== who)
+  s.groups = s.groups.filter((g) => g.members.length)
 }
 // Bench work, and anything done in the rooms of a building nobody has walled.
 // Out of sight of the street, so a passing zombie does not stop it.

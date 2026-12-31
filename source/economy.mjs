@@ -300,6 +300,9 @@ export const clock = (tick) =>
     .join(':')
 // Everyone needs a meal and a drink this often. Rations last twice as long.
 export const MEAL = 1200
+// How full somebody is, from 1 down to 0. The bar empties a whole MEAL after
+// the next one was due, and only then does going without start to hurt.
+export const fed = (due, t) => Math.max(0, Math.min(1, ((due ?? t) + MEAL - t) / (2 * MEAL)))
 export const mealsIn = (stock) => (stock.Food || 0) + 2 * (stock.Rations || 0)
 export function neighbours(buildings) {
   return buildings.map((b) =>

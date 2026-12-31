@@ -58,6 +58,23 @@ export class VillageSim {
     })
     this.resize(ZOMBIES)
   }
+  // A racket close by turns heads. Whoever can already see someone ignores it.
+  noise(x, y, radius, ticks) {
+    const d = this.data
+    let node = -1
+    for (let z = this.people; z < this.count; z++) {
+      const a = this.agents[z]
+      if (a.dead || a.riseUntil || Math.hypot(d[z * F] - x, d[z * F + 1] - y) > radius) continue
+      if (node < 0)
+        node = nodes.reduce(
+          (k, q, i) =>
+            Math.hypot(q[0] - x, q[1] - y) < Math.hypot(nodes[k][0] - x, nodes[k][1] - y) ? i : k,
+          0,
+        )
+      a.heard = node
+      a.hearUntil = this.tick + ticks
+    }
+  }
   resize(count) {
     this.count = this.people + Math.max(1, Math.min(ZOMBIES, count | 0))
     this.active = this.data.subarray(0, this.count * F)
@@ -140,6 +157,10 @@ export class VillageSim {
         h.mode = flags.HUNT
         h.goal = h.last
         h.speed = RUN
+      } else if (h.hearUntil > this.tick) {
+        h.mode = flags.SOUND
+        h.goal = h.heard
+        h.speed = 2.2
       } else {
         h.mode = flags.ROAM
         h.speed = SHAMBLE
@@ -376,13 +397,16 @@ export class VillageSim {
       out[k + 2] = a.facing || 0
       // 5 is a survivor striking, or a zombie reeling from it.
       const busy = i < this.people ? a.swing > this.tick : a.stun > this.tick
-      const mode = (out[k + 3] = a.dead
+      const now = a.dead
         ? -1
         : a.riseUntil
           ? Math.max(6, 7 - (a.riseUntil - this.tick) / 30)
           : busy
             ? 5
-            : a.mode)
+            : a.mode
+      // Anyone indoors is off the map. Below -1 is what they are doing in there,
+      // for when the roof is off.
+      const mode = (out[k + 3] = i < this.people && !a.dead && a.inside >= 0 ? -2 - now : now)
       if (mode === 1) fleeing++
       if (mode === 3) hunting++
     }

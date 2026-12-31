@@ -1,10 +1,14 @@
 import { nodes, W, H } from './layout.mjs'
 import { daytime, names, levels, BITE_DAMAGE } from './economy.mjs'
-import { protectedSite, perimeterJob as outside } from './rules.mjs'
+import { protectedSite, perimeterJob as outside, groupOf, unwell } from './rules.mjs'
 import { terrain, distance } from './navigation.mjs'
 import { workPoint, indoors } from './town.mjs'
 import { armed as carries, nerve, stops } from './kit.mjs'
 import { LAST_STAND } from './mindset.mjs'
+// The fastest anyone can go without being heard, in metres a second, and how far
+// off running feet are heard.
+const QUIET = 3.4
+export const STEPS_HEARD = 9
 const sq = (x, y) => x * x + y * y
 const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1]
 
@@ -102,7 +106,7 @@ export function behaviour(sim, s, B, trees, road) {
     }
     // On an errand people go round zombies, and run only when one is close or
     // after them. At work in the open, or with nothing to do, they leave sooner.
-    const j = s.jobs[i] || s.care[i],
+    const j = s.jobs[i] || (unwell(s, i) ? s.care[i] : null),
       errand = !!j?.route && !j.arrived && !a.escape,
       // Builders hold on longer when walls are down, or when two armed people are
       // there to look after them.
@@ -308,7 +312,7 @@ export function behaviour(sim, s, B, trees, road) {
     for (let k = 0; k < sim.people; k++) {
       const j = s.jobs[k],
         b = sim.agents[k],
-        exposed = outside(j) && !s.care[k]
+        exposed = outside(j) && !unwell(s, k)
       if (k === i || !s.hp[k] || (!exposed && (b.safe || !armed(k)))) continue
       const away = distance(p, [d[9 * k], d[9 * k + 1]]),
         call =
@@ -388,6 +392,27 @@ export function behaviour(sim, s, B, trees, road) {
     }
     return plans++ < (first ? 6 : 3)
   }
+  const mates = (i) =>
+    (groupOf(s, i)?.members || []).filter((k) => k !== i && s.hp[k] && !unwell(s, k) && !sim.agents[k].dead)
+  // Whom a free member of a group goes with: one with a job if there is one,
+  // otherwise the lowest numbered, so that two never chase each other.
+  function leader(i) {
+    const m = mates(i)
+    const working = m.find((k) => s.jobs[k] && !['standby', 'equip'].includes(s.jobs[k].op))
+    if (working !== undefined) return working
+    const first = Math.min(i, ...m.filter((k) => !s.jobs[k]))
+    return first === i ? undefined : first
+  }
+  // Head for the same door as a friend in the group.
+  const follow = (e, until) => ({
+    id: e.id,
+    house: e.house,
+    goal: e.door || e.goal,
+    room: e.room,
+    score: 0,
+    until,
+    rest: e.rest,
+  })
   function walk(i, j, speed) {
     const a = sim.agents[i],
       c = s.crew[i],
@@ -396,6 +421,9 @@ export function behaviour(sim, s, B, trees, road) {
       z = a.knownThreats || []
     const k = 9 * i
     const sheltered = inRefuge(i, j)
+    a.helping = -1
+    const lead = j ? undefined : leader(i),
+      job = lead === undefined ? null : s.jobs[lead]
     if (j?.arrived && !j.route.length && sheltered) {
       c.intent = ''
       a.escape = null
@@ -456,12 +484,16 @@ export function behaviour(sim, s, B, trees, road) {
         (t >= a.escape.until && !a.escape.indoors && (a.escape.id < 0 || !protectedSite(sites[a.escape.id]))))
     ) {
       const skip = outside(j) ? j.id : -1
-      const escape = [refuge(i, p, false, skip), house(p, z, skip), ally(i, p, z)]
-        .filter(Boolean)
-        .sort((a, b) => a.score - b.score)[0] || {
-        id: -1,
-        goal: map.plan(p, null, z).at(-1) || p.slice(),
-      }
+      const friend = mates(i)
+        .map((k) => sim.agents[k].escape)
+        .find((e) => e && !e.rest && distance(p, e.door || e.goal) < 40)
+      const escape = (friend && follow(friend, 0)) ||
+        [refuge(i, p, false, skip), house(p, z, skip), ally(i, p, z)]
+          .filter(Boolean)
+          .sort((a, b) => a.score - b.score)[0] || {
+          id: -1,
+          goal: map.plan(p, null, z).at(-1) || p.slice(),
+        }
       // A friend keeps moving, so look again sooner.
       a.escape = { ...escape, until: t + (escape.ally === undefined ? 32 : 12) }
       if (j && (j.arrived || !j.route.length || indoors(j))) {
@@ -500,9 +532,10 @@ export function behaviour(sim, s, B, trees, road) {
     // After dark, people with nothing to do go indoors.
     if (a.escape?.rest && (j || !night())) a.escape = a.travel = null
     else if (a.escape?.rest && alarm) delete a.escape.rest
-    if (!a.escape && !j && !alarm && night()) {
+    if (!a.escape && !j && !job && !alarm && night()) {
+      const friend = lead === undefined ? null : sim.agents[lead].escape
       const base = refuge(i, p),
-        home = base && protectedSite(sites[base.id]) ? base : house(p, z)
+        home = friend?.rest ? follow(friend, t) : base && protectedSite(sites[base.id]) ? base : house(p, z)
       if (home) a.escape = { ...home, until: t, rest: true }
     }
     const flee = a.escape,
@@ -511,6 +544,11 @@ export function behaviour(sim, s, B, trees, road) {
     a.mode = flee && !rest ? 1 : 0
     a.speed = flee && !rest ? (j ? Math.max(5.6, speed * 10) : 4.1) : a.hurry && !j ? 4.1 : speed * 10
     a.safe = false
+    // Running is loud, and they know it. With nothing close they slip away, and
+    // on an errand they go softly past a zombie that has not noticed them.
+    const near = z.length ? z[0].r : Infinity
+    if (flee && !rest && near < Infinity && near > 16 * 16) a.speed = Math.min(a.speed, 2.8)
+    else if (!flee && j && near < 13 * 13) a.speed = Math.min(a.speed, QUIET)
     d.fill(0, k + 2, k + 5)
     if (!flee && j && !j.route.length) {
       a.travel = null
@@ -520,7 +558,24 @@ export function behaviour(sim, s, B, trees, road) {
         c.known.push(j.destination)
       return false
     }
-    if (!flee && !j) {
+    if (!flee && !j && lead !== undefined) {
+      a.company = null
+      a.with = -1
+      const there = job?.arrived && job.gate ? job.gate.slice() : [d[9 * lead], d[9 * lead + 1]]
+      const away = distance(p, there)
+      a.hurry = away > 8
+      if (away < 3.5) {
+        a.patrol = a.travel = null
+        if (job?.arrived && indoors(job)) {
+          a.helping = job.id
+          a.safe = true
+        }
+        c.intent = job ? 'Helping ' + names[lead] : 'With ' + names[lead]
+        return true
+      }
+      // Only look for a new way once they have moved a fair distance.
+      if (!a.patrol || distance(a.patrol, there) > 3) a.patrol = there
+    } else if (!flee && !j) {
       if (a.company && t % 15 === i % 15) a.patrol = a.company = null
       if (!a.patrol) {
         a.company = company(i, p)
@@ -549,6 +604,7 @@ export function behaviour(sim, s, B, trees, road) {
     const remaining = distance(p, goal)
     let nav = a.travel
     if (flee?.room && !flee.indoors && remaining < 0.16) {
+      flee.door = flee.goal
       flee.goal = flee.room
       flee.indoors = true
       // Long enough to listen at the door before going out again.
@@ -610,7 +666,8 @@ export function behaviour(sim, s, B, trees, road) {
       } else nav.check = t + 6
     }
     const target = nav.steps[0]
-    const rush = a.speed / 10
+    const rush = a.speed / 10,
+      loud = a.speed > QUIET
     const stalled =
       !target ||
       (!flee &&
@@ -630,15 +687,18 @@ export function behaviour(sim, s, B, trees, road) {
                 : 'Seeking cover'
         : nav.detour && z.length
           ? 'Avoiding zombies'
-          : !j
-            ? a.hurry
-              ? 'Going to help ' + names[a.with]
-              : 'Scouting'
-            : ''
+          : !j && lead !== undefined
+            ? 'Catching up with ' + names[lead]
+            : !j
+              ? a.hurry
+                ? 'Going to help ' + names[a.with]
+                : 'Scouting'
+              : ''
     if (stalled) {
       nav.check = t + 5
       return true
     }
+    if (loud && t % 10 === i % 10) sim.noise(...p, STEPS_HEARD, 40)
     if (move(i, p, target, rush)) {
       nav.steps.shift()
       if (!nav.steps.length && distance(p, goal) < 0.1) {

@@ -123,6 +123,13 @@ footer {
 #enter:hover {
   background: #8ff7e0;
 }
+#room {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+#enter[hidden] + #room {
+  margin-left: auto;
+}
 #enter.plain {
   background: none;
   border-color: var(--line);
@@ -714,7 +721,7 @@ div.chips {
   background: none;
   border: 0;
 }
-.opening header > :not(#enter),
+.opening header > :not(#enter, #room),
 .opening footer,
 .opening main > :is(#readings, #label, nav, #hint) {
   display: none;

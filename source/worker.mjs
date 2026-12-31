@@ -15,8 +15,8 @@ import {
   names,
   title,
 } from './economy.mjs'
-import { migrate, totals, credit, skill, protectedSite } from './rules.mjs'
-import { settlement, workPoint, indoors } from './town.mjs'
+import { migrate, totals, credit, skill, protectedSite, unwell, reveal } from './rules.mjs'
+import { settlement, workPoint, indoors, leaveGroup } from './town.mjs'
 import { slug } from './catalog.mjs'
 import { equip, hands, armed, fires } from './kit.mjs'
 import { summarise } from './advice.mjs'
@@ -126,12 +126,19 @@ function start(d) {
   if (!d.save)
     for (let i = 0; i < levels[d.level].armed; i++) s.crew[i].kit = { hand: ['Melee', hands.Melee.uses] }
   ai = behaviour(sim, s, B, d.trees, road)
-  town = settlement(s, B, sim, near, { note, release, path, road, scuffle: (i) => fights.scuffle(i) })
-  fights = combat(s, B, sim, near, { note, lost, town })
+  town = settlement(s, B, sim, near, { note, release, path, road, lost, scuffle: (i) => fights.scuffle(i) })
+  fights = combat(s, B, sim, near, {
+    note,
+    lost,
+    town,
+    // With nobody left in there, it finds its way out of the door.
+    leave: (id) => rise(...ai.map.doors[id][0], 1),
+  })
   town.utilities(false)
   beckon()
   s.limit = populationLimit(s.level, sim.tick, s.clockOffset)
   s.nextSpawn ??= sim.tick
+  headcount()
   dirty = true
 }
 function note(m) {
@@ -151,6 +158,33 @@ function release(i) {
   a.travel = null
   a.patrol = null
   s.crew[i].intent = ''
+}
+// How often somebody bitten keeps it from the people they shelter with.
+const HIDES = 0.5,
+  // How likely the others are to notice each time, once health is down to this.
+  NOTICES = 0.5,
+  SICKLY = 50
+// Is anyone else in there, or for noticing, close by?
+const company = (i, id, near = 0) =>
+  s.hp.some(
+    (hp, k) =>
+      hp &&
+      k !== i &&
+      ((id >= 0 && sim.agents[k].inside === id) ||
+        Math.hypot(sim.data[k * 9] - sim.data[i * 9], sim.data[k * 9 + 1] - sim.data[i * 9 + 1]) < near),
+  )
+// Back to whatever they were doing before they were hurt.
+function resume(i, j) {
+  sim.agents[i].safe = false
+  if (!j) return release(i)
+  path(
+    j,
+    i,
+    j.cargo ? j.to : j.collectVehicle ? j.garage : j.id,
+    s.drops.find((x) => x.key === j.pickup)?.pos,
+  )
+  if (indoors(j)) j.route.push(workPoint(B[j.id], j.station ?? 1))
+  j.arrived = false
 }
 function path(j, who, id, point) {
   ai.path(j, who, id, point)
@@ -196,13 +230,27 @@ function rise(x, y, delay, onRoad) {
   }
   dirty = true
 }
-function lost(i, fever = false) {
+function lost(i, fever = false, cause = '') {
   const j = s.jobs[i],
     k = i * 9,
     a = sim.agents[i]
-  // Nobody bitten to death stays down.
-  rise(sim.data[k], sim.data[k + 1], 100)
+  // Nobody who dies stays down. Indoors, they get up among whoever is in there.
+  const at = a.inside
+  if (at >= 0) {
+    // Those who were shown the bite are waiting for it. Otherwise it takes
+    // them by surprise.
+    const known = !s.care[i]?.hidden,
+      from = sim.tick + 100
+    s.loose.push({ id: at, from, hp: 150, bite: known ? from + 40 : from })
+    if (!known)
+      for (let k = 0; k < sim.people; k++)
+        if (k !== i && sim.agents[k].inside === at) sim.agents[k].ready = from + 30
+    note(
+      names[i] + (known ? ' has died indoors. The others are ready' : ' hid a bite, and is turning indoors'),
+    )
+  } else rise(sim.data[k], sim.data[k + 1], 100)
   a.busy = a.safe = a.dead = true
+  leaveGroup(s, i)
   s.care[i] = s.jobs[i] = null
   for (const r of s.routes) if (r.who === i) r.who = -1
   if (j?.cargo) {
@@ -223,10 +271,13 @@ function lost(i, fever = false) {
       drop.auto = sim.tick + 50
     }
     if (j?.cost) credit(s.sites[j.id].local, j.cost)
-    note(names[i] + (fever ? ' has died of an infection' : ' was killed by a zombie'))
+    note(
+      names[i] +
+        (cause ? ' has died of ' + cause : fever ? ' has died of an infection' : ' was killed by a zombie'),
+    )
   }
   // The others remember how it went for somebody who had a weapon.
-  if (fever || !armed(s.crew[i].kit)) return
+  if (fever || cause || !armed(s.crew[i].kit)) return
   const [x, y] = sim.data.slice(k, k + 2),
     beside = s.hp.flatMap((hp, q) =>
       hp &&
@@ -325,12 +376,21 @@ function work() {
     const care = s.care[i],
       agent = sim.agents[i]
     if (care) {
-      const k = i * 9
       // Until it is treated, an infection takes a point of health every four seconds.
       if (care.infected && !care.treated && t % 40 === i % 40 && t > (care.since ?? t) + 200) {
         s.hp[i] = Math.max(0, s.hp[i] - 1)
         if (!s.hp[i]) return lost(i, true)
+        // The worse it gets, the harder it is to hide. Every ten points they lose
+        // is another chance for somebody with them to notice.
+        const worse = s.hp[i] <= SICKLY && Math.ceil(s.hp[i]) % 10 === 0
+        if (care.hidden && worse && company(i, agent.inside, 8) && sim.rand() < NOTICES) {
+          reveal(s, i)
+          note('The others have noticed ' + names[i] + "'s bite")
+        }
       }
+    }
+    if (care && !care.hidden) {
+      const k = i * 9
       if (!care.route) {
         care.id = ai.medical(i)
         if (care.id !== undefined) {
@@ -366,6 +426,16 @@ function work() {
         const supply = (keys) => keys.find((k) => consume(ward, k))
         if (!care.arrived) {
           care.arrived = true
+          // Among others, somebody bitten may own up to it or keep it quiet.
+          if (care.infected && care.shown === undefined && company(i, care.id)) {
+            care.shown = sim.rand() >= HIDES
+            if (!care.shown) {
+              s.care[i] = { infected: true, since: care.since, hidden: true }
+              note(names[i] + ' is hiding a bite from the others')
+              return resume(i, j)
+            }
+            note(names[i] + ' has shown the others a bite')
+          }
           const item = supply(
             care.sick
               ? ['Medkits', 'Antibiotics', 'Medicine']
@@ -404,20 +474,9 @@ function work() {
         if (t < care.until) return
         s.hp[i] = Math.min(100, Math.max(60, s.hp[i]) + 40)
         s.care[i] = null
-        agent.safe = false
         agent.cool = t + 150
         note(names[i] + (care.infected ? ' has recovered' : ' is all clear'))
-        if (j) {
-          path(
-            j,
-            i,
-            j.cargo ? j.to : j.collectVehicle ? j.garage : j.id,
-            s.drops.find((x) => x.key === j.pickup)?.pos,
-          )
-          if (indoors(j)) j.route.push(workPoint(B[j.id], j.station ?? 1))
-          j.arrived = false
-        } else release(i)
-        return
+        return resume(i, j)
       }
     }
 
@@ -517,6 +576,36 @@ function send(save = false, frame = false, exiting = false) {
   }
   postMessage(msg)
 }
+// Which building a survivor has gone into, or -1 while they are out on the map.
+function building(i) {
+  const a = sim.agents[i]
+  if (!s.hp[i] || a.dead || a.stand || a.held > sim.tick) return -1
+  const x = sim.data[i * 9],
+    y = sim.data[i * 9 + 1]
+  const found = B.findIndex((b) => {
+    const u = (x - b.x) * Math.cos(b.angle) + (y - b.y) * Math.sin(b.angle),
+      v = (y - b.y) * Math.cos(b.angle) - (x - b.x) * Math.sin(b.angle)
+    return Math.abs(u) < b.w / 2 && Math.abs(v) < b.h / 2
+  })
+  if (found >= 0) return found
+  const j = unwell(s, i) ? s.care[i] : s.jobs[i]
+  if (!j && a.helping >= 0) return a.helping
+  // Safe at a base's door counts as gone inside. Couriers are only passing.
+  if (!a.safe) return -1
+  if (a.escape) return a.escape.id
+  return j?.arrived && j.op !== 'trade' ? j.id : -1
+}
+function headcount() {
+  const counts = B.map(() => 0)
+  for (let i = 0; i < sim.people; i++) {
+    const at = (sim.agents[i].inside = building(i))
+    if (at >= 0) counts[at]++
+  }
+  if (String(counts) !== String(s.inside)) {
+    s.inside = counts
+    dirty = true
+  }
+}
 const standing = () =>
   s.hp.filter(Boolean).length * 100 + s.sites.filter((q) => q.wall && q.integrity > 0).length
 function step() {
@@ -534,6 +623,7 @@ function step() {
     evolve(s, sim)
     work()
     populationTick(s, sim, town, note)
+    headcount()
     if (s.sleeping && (!daytime(sim.tick, s.clockOffset).night || !s.hp.some(Boolean))) {
       s.sleeping = false
       break

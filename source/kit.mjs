@@ -32,8 +32,6 @@ function better(kit, q, slot) {
     pick
   for (const k of Object.keys(table)) if (order(table, k) > best && spare(q, k) > 0) pick = k
   if (pick && slot === 'gun' && !(kit?.ammo > 0) && spare(q, 'Ammo') <= 0) return
-  // Enough of a weapon is a weapon: nobody swaps a gun they can fire for a club.
-  if (pick && slot === 'hand' && fires(kit) && order(guns, kit.gun[0]) > 0) return
   return pick
 }
 // What somebody would come here for, if anything.

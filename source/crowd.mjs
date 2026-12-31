@@ -76,24 +76,26 @@ attribute vec4 poseA,poseB;
 attribute vec3 tint;
 attribute float limb,eye,pace,held;
 uniform float mixB,clock;
-uniform bool packedEyes,friendly;
+uniform bool packedEyes,friendly,open;
 uniform mat4 vp[2];
 uniform vec4 rect[2];
 varying vec3 colour;
 varying vec3 clipPos;
 void main(){
+  // Below -1 is somebody indoors, seen only with the roof off.
+  float wa=poseA.w,wb=poseB.w;
+  if(open){if(wa<-1.5)wa=-2.-wa;if(wb<-1.5)wb=-2.-wb;}
   vec2 xy=mix(poseA.xy,poseB.xy,mixB);
   float da=poseB.z-poseA.z;
   float angle=poseA.z+mixB*atan(sin(da),cos(da));
   float c=cos(angle),s=sin(angle);
-  float mode=mix(poseA.w,poseB.w,mixB);
+  float mode=mix(wa,wb,mixB);
   // No interpolation across the map when reusing a slot.
-  if(poseA.w<0.||poseB.w<0.||((poseA.w>=6.)!=(poseB.w>=6.))){
-    vec4 current=mixB<.5?poseA:poseB;
-    mode=current.w;xy=current.xy;
+  if(wa<0.||wb<0.||((wa>=6.)!=(wb>=6.))){
+    mode=mixB<.5?wa:wb;xy=mixB<.5?poseA.xy:poseB.xy;
   }
   // Nor between a blow and whatever came before it.
-  if(max(poseA.w,poseB.w)>4.5&&max(poseA.w,poseB.w)<5.5)mode=mixB<.5?poseA.w:poseB.w;
+  if(max(wa,wb)>4.5&&max(wa,wb)<5.5)mode=mixB<.5?wa:wb;
   if(mode<-.4||(limb>2.5&&held<.5)){gl_Position=vec4(2.,2.,2.,1.);clipPos=vec3(0.);colour=vec3(0.);return;}
   // Mode 3 is a zombie with someone in sight. It leans in and sprints.
   float run=1.-smoothstep(.2,.6,abs(mode-3.));
@@ -180,6 +182,7 @@ class Batch {
       clock: { value: 0 },
       packedEyes: { value: false },
       friendly: { value: friendly },
+      open: { value: false },
       vp: { value: [new T.Matrix4(), new T.Matrix4()] },
       rect: { value: [new T.Vector4(), new T.Vector4()] },
     }

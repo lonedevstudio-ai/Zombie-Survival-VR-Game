@@ -1,5 +1,6 @@
 // Orthographic canvas renderer for mobile browsers that cannot allocate WebGL2.
 // Share the village mesh, collision grid, camera, simulation and menus with VR.
+import { wallHP } from './rules.mjs'
 import * as T from './three.mjs'
 import { W, H, U } from './layout.mjs'
 
@@ -152,7 +153,15 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
     if (light.r < 0.42) for (const x of [-0.32, 0.32]) rect('#ffcd76', b.w * x - 0.35, b.h * 0.52, 0.7, 0.45)
     if (q?.owned) {
       rect('#1a433d', -b.w * 0.48, -b.h * 0.64, b.w * 0.96, 0.72)
-      rect(q.wall && !q.integrity ? '#ff493a' : '#46ffe3', -b.w * 0.46, -b.h * 0.61, b.w * 0.92, 0.46)
+      // As long as the walls are strong.
+      const left = q.wall ? q.integrity / wallHP(q) : 1
+      rect(
+        left > 0.6 ? '#46ffe3' : left > 0.3 ? '#ffb13d' : '#ff493a',
+        -b.w * 0.46,
+        -b.h * 0.61,
+        b.w * 0.92 * Math.max(left, 0.04),
+        0.46,
+      )
     }
     if (q?.threat) disc('#d54134', b.w * 0.45, -b.h * 0.42, 0.71)
     if (q && !q.owned && busyAt.has(b.id)) rect('#ffb933', -1.4, -b.h * 0.5 - 1.6, 2.8, 1.1)
@@ -199,12 +208,13 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
         total = Math.min(batch.capacity, batch.geometry.instanceCount)
       for (let i = 0; i < total; i++) {
         const k = i * 4,
-          mode = (t < 0.5 ? a : b)[k + 3]
+          sent = (t < 0.5 ? a : b)[k + 3],
+          mode = room && sent < -1 ? -2 - sent : sent
         if (mode < 0) continue
         const x = a[k] * (1 - t) + b[k] * t,
           y = a[k + 1] * (1 - t) + b[k + 1] * t
         const r = Math.max(0.35, mode >= 6 ? mode - 6 : 1)
-        const col = people ? (s.care[i] ? '#76c5ff' : '#40ffde') : '#ff5742'
+        const col = people ? (s.care[i] && !s.care[i].hidden ? '#76c5ff' : '#40ffde') : '#ff5742'
         // A bright ring for a blow landing, on whichever side it lands.
         if (mode === 5) disc(people ? '#fff3c4' : '#ffd0a8', x, y, r * 1.35)
         disc('#1e2629', x, y, r * 0.96)
@@ -215,13 +225,31 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
           if (held) rect(held > 1 ? '#1b2226' : '#e6c184', x + 0.35, y - 0.95, 0.32, 1.5)
           if (j?.cargo) rect('#ffc650', x + 0.5, y - 0.5, j.vehicle ? 2 : 1, 1)
           if (!room) {
-            rect('#4b272b', x - 1.8, y - 1.9, 3.6, 0.55)
-            rect(col, x - 1.8, y - 1.9, (3.6 * s.hp[i]) / 100, 0.55)
+            const [food, water] = marks?.needs(i) || [1, 1]
+            for (const [y0, h, back, front, full] of [
+              [2.75, 0.55, '#4b272b', col, s.hp[i] / 100],
+              [2.1, 0.32, '#3a2a14', '#ffab3f', food],
+              [1.68, 0.32, '#15283c', '#4fb0ff', water],
+            ]) {
+              rect(back, x - 1.8, y - y0, 3.6, h)
+              rect(front, x - 1.8, y - y0, 3.6 * full, h)
+            }
           }
         }
       }
     }
   }
+  if (!room)
+    for (const [i, n] of (marks?.inside() || []).entries()) {
+      if (!n) continue
+      const { x, y } = board.buildings[i]
+      disc('#10201f', x, y, 2.1)
+      c.fillStyle = '#40ffde'
+      c.font = 'bold 2.6px sans-serif'
+      c.textAlign = 'center'
+      c.textBaseline = 'middle'
+      c.fillText(n, x, y + 0.15)
+    }
   if (!room)
     for (const p of marks?.rings(performance.now()) || []) {
       c.globalAlpha = p.light

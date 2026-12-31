@@ -50,14 +50,14 @@ step()
 press(right.gamepad.buttons[4])
 assert.equal(did.bell, 2, 'and rings again on the next press')
 press(left.gamepad.buttons[5])
-assert.equal(did.adjust, 1)
+assert.equal(did.adjust, undefined, 'Y does nothing')
 press(right.gamepad.buttons[5])
 assert.equal(did.back, 1)
 root.position.x += 3
 press(left.gamepad.buttons[4])
 assert.equal(did.recentre, 1)
 close(root.position.x, 0)
-console.log('A rings, B goes back, X brings the map back, Y opens adjustments')
+console.log('A rings, B goes back, X brings the map back, Y does nothing')
 
 // --------------------------------------------------- hands, roofs and triggers
 const angles = (i) => ctrl.hands[i].hand.fingers.map((f) => f.joints[0].rotation.x)

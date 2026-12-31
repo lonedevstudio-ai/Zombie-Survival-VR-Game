@@ -264,7 +264,7 @@ export function soundscape(settings, buildings, createBank) {
     return bank.has(key) ? key : prefix + 0
   }
   function canSpeak(i) {
-    return state.hp[i] > 0 && !state.care[i] && frame.people[i * 4 + 3] >= 0 && state.jobs[i]?.op !== 'hide'
+    return state.hp[i] > 0 && !state.care[i] && frame.people[i * 4 + 3] !== -1 && state.jobs[i]?.op !== 'hide'
   }
   function talk(i, answer) {
     const n = (i % 2) + 2 * Math.floor(Math.random() * 4)

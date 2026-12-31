@@ -2,6 +2,8 @@
 // progress, claims under way, and a pulse wherever something has gone wrong.
 import * as T from './three.mjs'
 import { W, H, U, SURVIVORS } from './layout.mjs'
+import { wallHP } from './rules.mjs'
+import { fed } from './economy.mjs'
 
 const local = (x, y) => [(x - W / 2) * U, (H / 2 - y) * U]
 const PULSE = 2600
@@ -9,14 +11,19 @@ const MAX = 60
 // Little bars that always face the player, whichever way the map is turned.
 // The ones over people read the same two poses as the bodies on the graphics
 // card, so they move as smoothly as the crowd and cost nothing per frame.
-function bars(name, count, people) {
+// `lift` is how far above its spot a bar floats, so that several can stack.
+function bars(name, count, people, lift = '.0042') {
   const g = new T.InstancedBufferGeometry(),
     fill = new T.InstancedBufferAttribute(new Float32Array(count * 3), 3),
-    spot = people ? null : new T.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+    spot = people ? null : new T.InstancedBufferAttribute(new Float32Array(count * 3), 3),
+    need = people ? new T.InstancedBufferAttribute(new Float32Array(count * 2).fill(1), 2) : null,
+    // Food and water hang under a survivor's health.
+    foot = people ? -1.75 : -0.5
   g.setAttribute(
     'position',
-    new T.Float32BufferAttribute([-0.5, -0.5, 0, 0.9, -0.5, 0, 0.9, 0.5, 0, -0.5, 0.5, 0], 3),
+    new T.Float32BufferAttribute([-0.5, foot, 0, 0.9, foot, 0, 0.9, 0.5, 0, -0.5, 0.5, 0], 3),
   )
+  if (people) g.setAttribute('need', need.setUsage(T.DynamicDrawUsage))
   g.setIndex([0, 1, 2, 0, 2, 3])
   g.setAttribute('fill', fill.setUsage(T.DynamicDrawUsage))
   if (people) for (const name of ['poseA', 'poseB']) g.setAttribute(name, people.geometry.getAttribute(name))
@@ -32,6 +39,8 @@ function bars(name, count, people) {
 ${
   people
     ? `attribute vec4 poseA,poseB;
+attribute vec2 need;
+varying vec2 fed;
 uniform float mixB;
 vec3 place(){
   vec2 xy=mix(poseA.xy,poseB.xy,mixB);
@@ -44,24 +53,37 @@ attribute vec3 fill;
 varying vec2 at;
 varying vec3 state;
 void main(){
-  state=fill;
+  state=fill;${people ? 'fed=need;' : ''}
   at=vec2(position.x+.5,position.y+.5);
   vec3 p=place();
   vec4 v=modelViewMatrix*vec4(vec3(p.x-${W / 2}.0,${H / 2}.0-p.y,p.z)*${U},1.);
   float size=length(modelMatrix[0].xyz);
-  v.xy+=(position.xy*vec2(${people ? '.0142,.0036' : '.021,.0034'})+vec2(0.,${people ? '.0052' : '.0042'}))*size;
+  v.xy+=(position.xy*vec2(${people ? '.0142,.0036' : '.021,.0034'})+vec2(0.,${people ? '.0092' : lift}))*size;
   // Slide towards the eye without moving on screen, so roofs and trees never
   // hide a bar but a hand held over the map does.
   if(projectionMatrix[2][3]<0.)v.xyz*=1.-.032*size/length(v.xyz);
   else v.z+=.032*size;
-  gl_Position=fill.x<=0.?vec4(2.,2.,2.,1.):projectionMatrix*v;
+  ${people ? 'if((mixB<.5?poseA:poseB).w<0.)v.w=0.;' : ''}
+  gl_Position=fill.x<=0.||v.w==0.?vec4(2.,2.,2.,1.):projectionMatrix*v;
 }`,
       fragmentShader: `
 varying vec2 at;
 varying vec3 state;
+${people ? 'varying vec2 fed;' : ''}
 void main(){
   vec3 col;
-  if(at.x<=1.){
+  ${
+    people
+      ? `if(at.y<0.){
+    // Orange for food, blue for water.
+    if(at.x>1.)discard;
+    bool top=at.y>-.62;
+    float y=top?(at.y+.6)/.52:(at.y+1.22)/.52;
+    bool in_=at.x>.03&&at.x<.97&&y>.1&&y<.9;
+    col=!in_?vec3(.05,.08,.1):(at.x-.03)/.94<(top?fed.x:fed.y)?(top?vec3(1.,.67,.25):vec3(.31,.69,1.)):vec3(.13,.16,.18);
+  }else `
+      : ''
+  }if(at.x<=1.){
     vec3 full=state.y<.5?vec3(.28,1.,.75):state.y<1.5?vec3(1.,.68,.23):state.y<2.5?vec3(1.,.31,.26):state.y<3.5?vec3(.48,.74,1.):vec3(1.,.82,.41);
     bool inside=at.x>.03&&at.x<.97&&at.y>.17&&at.y<.83;
     col=inside?((at.x-.03)/.94<state.x?full:vec3(.13,.16,.18)):vec3(.05,.08,.1);
@@ -77,9 +99,107 @@ void main(){
   mesh.name = name
   mesh.frustumCulled = false
   mesh.renderOrder = people ? 88 : 86
-  return { mesh, fill, spot }
+  return { mesh, fill, spot, need }
+}
+// How many people are inside each building, as a number over its roof.
+const MOST = 36
+function counters(count) {
+  const canvas = document.createElement('canvas'),
+    atlas = new T.CanvasTexture(canvas)
+  atlas.colorSpace = T.SRGBColorSpace
+  canvas.width = canvas.height = 384
+  const c = canvas.getContext('2d')
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  c.font = 'bold 34px sans-serif'
+  for (let n = 1; n <= MOST; n++) {
+    const x = ((n - 1) % 6) * 64 + 32,
+      y = Math.floor((n - 1) / 6) * 64 + 32
+    c.fillStyle = '#10201f'
+    c.beginPath()
+    c.arc(x, y, 30, 0, Math.PI * 2)
+    c.fill()
+    c.fillStyle = '#40ffde'
+    c.fillText(String(n), x, y + 2)
+  }
+  const g = new T.InstancedBufferGeometry(),
+    spot = new T.InstancedBufferAttribute(new Float32Array(count * 3), 3),
+    n = new T.InstancedBufferAttribute(new Float32Array(count), 1)
+  g.setAttribute(
+    'position',
+    new T.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3),
+  )
+  g.setIndex([0, 1, 2, 0, 2, 3])
+  g.setAttribute('spot', spot.setUsage(T.DynamicDrawUsage))
+  g.setAttribute('n', n.setUsage(T.DynamicDrawUsage))
+  g.instanceCount = 0
+  const mesh = new T.Mesh(
+    g,
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { atlas: { value: atlas } },
+      vertexShader: `
+attribute vec3 spot;
+attribute float n;
+varying vec2 at;
+void main(){
+  float k=n-1.;
+  at=(vec2(mod(k,6.),5.-floor(k/6.))+position.xy+.5)/6.;
+  vec4 v=modelViewMatrix*vec4(vec3(spot.x-${W / 2}.0,${H / 2}.0-spot.y,spot.z)*${U},1.);
+  float size=length(modelMatrix[0].xyz);
+  // Above the bars for work and walls.
+  v.xy+=(position.xy*.0125+vec2(0.,.0172))*size;
+  if(projectionMatrix[2][3]<0.)v.xyz*=1.-.032*size/length(v.xyz);
+  else v.z+=.032*size;
+  gl_Position=projectionMatrix*v;
+}`,
+      fragmentShader: `
+uniform sampler2D atlas;
+varying vec2 at;
+void main(){
+  gl_FragColor=texture2D(atlas,at);
+  if(gl_FragColor.a<.5)discard;
+  #include <colorspace_fragment>
+}`,
+    }),
+  )
+  mesh.name = 'Inside'
+  mesh.frustumCulled = false
+  mesh.renderOrder = 87
+  return { mesh, spot, n }
 }
 export function movingMarks({ root, buildings }) {
+  const heads = counters(buildings.length)
+  root.add(heads.mesh)
+  const walls = bars('Walls', buildings.length, null, '.0084')
+  root.add(walls.mesh)
+  function barricades(s) {
+    let k = 0
+    s.sites.forEach((q, i) => {
+      if (!q.wall) return
+      const b = buildings[i],
+        left = q.integrity / wallHP(q)
+      walls.spot.setXYZ(k, b.x, b.y, b.height + 4)
+      // Blue while sound, amber then red as it gives way. A sliver when it is down.
+      walls.fill.setXYZ(k++, Math.max(0.02, Math.min(1, left)), left > 0.6 ? 3 : left > 0.3 ? 1 : 2, 0)
+    })
+    walls.mesh.geometry.instanceCount = k
+    walls.spot.needsUpdate = walls.fill.needsUpdate = true
+  }
+  let indoors = []
+  function count(s) {
+    indoors = s.inside || []
+    let k = 0
+    indoors.forEach((n, i) => {
+      if (!n) return
+      const b = buildings[i]
+      heads.spot.setXYZ(k, b.x, b.y, b.height + 4)
+      heads.n.setX(k++, Math.min(MOST, n))
+    })
+    heads.mesh.geometry.instanceCount = k
+    heads.spot.needsUpdate = heads.n.needsUpdate = true
+  }
   const matrix = new T.Matrix4(),
     tint = new T.Color()
   // A small flag on any building that is being searched or taken over.
@@ -124,8 +244,12 @@ export function movingMarks({ root, buildings }) {
     lives.mesh.material.dispose()
     lives = null
   }
-  function health(s) {
+  let hunger = []
+  function health(s, tick) {
+    hunger = s.crew.map((c) => [fed(c.meal, tick), fed(c.drink, tick)])
     if (!lives) return
+    hunger.forEach(([food, water], i) => lives.need.setXY(i, food, water))
+    lives.need.needsUpdate = true
     s.hp.forEach((hp, i) => {
       const j = s.jobs[i],
         tone = s.care[i]?.arrived ? 3 : hp > 70 ? 0 : hp > 35 ? 1 : 2
@@ -173,7 +297,8 @@ export function movingMarks({ root, buildings }) {
   const place = (p) => {
     if (p.who === undefined) return [p.x, p.y]
     const k = p.who * 4
-    return people && k + 3 < people.length && people[k + 3] >= 0 ? [people[k], people[k + 1]] : null
+    // Someone indoors still has a place: the building they are in.
+    return people && k + 3 < people.length ? [people[k], people[k + 1]] : null
   }
   // One list drives both the 3D rings and the flat map.
   function visible(clock) {
@@ -209,12 +334,14 @@ export function movingMarks({ root, buildings }) {
     hide() {
       detach()
       flags.count = rings.count = work.mesh.geometry.instanceCount = 0
+      heads.mesh.geometry.instanceCount = walls.mesh.geometry.instanceCount = 0
+      indoors = []
       who = -1
       people = before = null
       pulses = []
     },
     move: (positions) => (people = positions),
-    update(s) {
+    update(s, tick) {
       now = performance.now()
       const seen = { hp: s.hp, walls: s.sites.map((q) => (q.wall ? q.integrity : -1)) }
       if (before && before.hp !== seen.hp) {
@@ -230,14 +357,18 @@ export function movingMarks({ root, buildings }) {
         })
       }
       before = seen
-      health(s)
+      health(s, tick)
       jobs(s)
+      count(s)
+      barricades(s)
     },
     follow: (i) => (who = i),
     rings: visible,
+    inside: () => indoors,
+    needs: (i) => hunger[i],
     draw(clock, shown) {
       if (lives) lives.mesh.visible = shown
-      flags.visible = work.mesh.visible = shown
+      flags.visible = work.mesh.visible = heads.mesh.visible = walls.mesh.visible = shown
       const list = shown ? visible(clock) : []
       rings.count = list.length
       if (!list.length) return

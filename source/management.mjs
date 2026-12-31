@@ -25,6 +25,7 @@ import {
   daytime,
   holds,
   likely,
+  fed,
 } from './economy.mjs'
 import { armed, carrying, hands, guns, armour } from './kit.mjs'
 import { fresh, outlook } from './mindset.mjs'
@@ -47,6 +48,8 @@ import {
   incoming,
   beds,
   population,
+  groupOf,
+  unwell,
 } from './rules.mjs'
 import { nextStep, warnings, status, profile, plural, fighters } from './advice.mjs'
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
@@ -233,7 +236,7 @@ export function management({ refresh, select, go, send }) {
     const work = (i) => {
       if (!s.hp[i]) return 'Lost'
       const j = s.jobs[i],
-        doing = s.care[i]
+        doing = unwell(s, i)
           ? health(i)
           : !j
             ? 'Free'
@@ -246,12 +249,24 @@ export function management({ refresh, select, go, send }) {
                 : j.label + ' at ' + here(j.id)
       return [s.crew[i].intent, doing].filter(Boolean).join('. ')
     }
+    // Only once a meal is overdue. The rest of the time the bars say enough.
+    const cravings = (i) =>
+      [fed(s.crew[i].meal, tick) < 0.45 && 'hungry', fed(s.crew[i].drink, tick) < 0.45 && 'thirsty']
+        .filter(Boolean)
+        .join(' and ')
+        .replace(/^./, (a) => a.toUpperCase())
     const tone = (hp) => (hp > 70 ? 'good' : hp > 35 ? 'warn' : 'bad')
     const member = (i) =>
       link(
         names[i] + ', ' + s.crew[i].role + ' ' + roman[skill(s.crew[i], s.crew[i].role)],
         'person',
-        { sub: work(i), icon: 'people', tag: s.hp[i] + ' HP', fill: s.hp[i] / 100, tone: tone(s.hp[i]) },
+        {
+          sub: [cravings(i), work(i)].filter(Boolean).join('. '),
+          icon: 'people',
+          tag: s.hp[i] + ' HP',
+          fill: s.hp[i] / 100,
+          tone: tone(s.hp[i]),
+        },
         { who: i },
       )
     const blankRoute = (id) => ({
@@ -324,11 +339,12 @@ export function management({ refresh, select, go, send }) {
             style: step.busy ? '' : 'primary',
             sub: step.busy ? 'Someone is on it. ' + step.why : 'Next step. ' + step.why,
           })
+        tile('Survivors', 'crew', { icon: 'people', sub: now.free + ' free, ' + beds(s) + ' beds' })
+        tile('Groups', 'groups', { icon: 'people', sub: plural((s.groups || []).length, 'group') })
         tile('Buildings', 'sites', {
           icon: 'shelter',
           sub: owned.length + ' yours, ' + clusters.length + ' walled',
         })
-        tile('Survivors', 'crew', { icon: 'people', sub: now.free + ' free, ' + beds(s) + ' beds' })
         tile('Resources', 'total', { icon: 'stores', sub: 'What you have and where' })
         tile('Supply routes', 'routes', {
           icon: 'route',
@@ -354,7 +370,7 @@ export function management({ refresh, select, go, send }) {
         if (xr)
           ui.link('Game menu', () => go('pause'), {
             icon: 'menu',
-            sub: 'Speed, options, help, saving and leaving VR',
+            sub: 'Speed, options, help, saving and leaving',
           })
         else foot = s.log[0]
         break
@@ -520,6 +536,10 @@ export function management({ refresh, select, go, send }) {
           : f
             ? f.tiers[q.rank - 1] + ', rank ' + roman[q.rank] + '. ' + operational(q) + '.'
             : operational(q) + '.'
+        // In the text, so that nothing below moves as people come and go.
+        desc += ' ' + (s.inside?.[id] ? plural(s.inside[id], 'survivor') : 'Nobody') + ' inside.'
+        if (s.loose?.some((z) => z.id === id))
+          ui.stat('A zombie is loose inside', { icon: 'danger', tone: 'bad' })
         if (q.owned)
           ui.chips([
             {
@@ -623,11 +643,41 @@ export function management({ refresh, select, go, send }) {
           icon: 'weapon',
           sub: fighters(s).length + ' of ' + alive.length + ' have a weapon. ' + outlook(s.mind).title,
         })
+        link('Groups', 'groups', { icon: 'people', sub: 'Keep people together' })
         alive.forEach(member)
         if (lost.length) ui.head('Lost')
         for (const i of lost) ui.note(names[i] + ', ' + s.crew[i].role)
         break
       }
+      case 'groups': {
+        h = 'Groups'
+        icon = 'people'
+        desc = 'A group sticks together. Whoever is free goes with a member who has a job, and helps.'
+        const groups = s.groups || []
+        link('New group', 'group', { icon: 'plus' }, { key: 1 + Math.max(0, ...groups.map((g) => g.key)) })
+        for (const g of groups)
+          link(
+            'Group ' + g.key,
+            'group',
+            { icon: 'people', sub: g.members.map((i) => names[i]).join(', ') },
+            { key: g.key },
+          )
+        break
+      }
+      case 'group':
+        h = 'Group ' + data.key
+        icon = 'people'
+        desc = 'Choose who is in it.'
+        s.hp.forEach((hp, i) => {
+          if (!hp) return
+          const g = groupOf(s, i),
+            mine = g?.key === data.key
+          ui.toggle(names[i], mine, () => act('group', { who: i, key: mine ? null : data.key }), {
+            icon: 'people',
+            sub: g && !mine ? 'In group ' + g.key : work(i),
+          })
+        })
+        break
       case 'person': {
         const i = data.who,
           c = s.crew[i],
@@ -636,6 +686,41 @@ export function management({ refresh, select, go, send }) {
         icon = 'people'
         who = s.hp[i] ? i : -1
         desc = work(i) + '.'
+        if (s.hp[i]) {
+          const care = s.care[i]
+          if (care?.infected && !care.treated) {
+            const left = Math.ceil((Math.max(0, (care.since ?? tick) + 200 - tick) + s.hp[i] * 40) / 10)
+            ui.stat(care.hidden ? 'Hiding a bite' : 'Bitten', {
+              icon: 'danger',
+              style: 'wide',
+              sub:
+                'Turns in ' +
+                Math.floor(left / 60) +
+                ':' +
+                String(left % 60).padStart(2, '0') +
+                (care.hidden ? '. The others do not know' : ' unless treated'),
+              tone: 'bad',
+            })
+            if (care.hidden)
+              ui.act('Tell the others', () => act('check', { who: i }), {
+                icon: 'medical',
+                style: 'primary',
+                sub: 'They will see to the bite',
+              })
+          }
+          for (const [label, due, icon] of [
+            ['Food', c.meal, 'food'],
+            ['Water', c.drink, 'water'],
+          ]) {
+            const left = fed(due, tick)
+            ui.stat(label, {
+              icon,
+              tag: Math.round(left * 100) + '%',
+              fill: left,
+              tone: left > 0.5 ? 'good' : left > 0.2 ? 'warn' : 'bad',
+            })
+          }
+        }
         ui.chips([
           { icon: 'heart', text: s.hp[i] + ' HP', tone: s.hp[i] > 70 ? '' : s.hp[i] > 35 ? 'warn' : 'bad' },
           { icon: 'school', text: c.role + ' ' + roman[skill(c, c.role)] },
@@ -710,7 +795,7 @@ export function management({ refresh, select, go, send }) {
         desc = 'Anyone in the middle of a job has to be called back first.'
         s.crew.forEach((c, i) => {
           if (!s.hp[i] || c.home === id) return
-          const occupied = (s.jobs[i] && s.jobs[i].op !== 'standby') || s.care[i]
+          const occupied = (s.jobs[i] && s.jobs[i].op !== 'standby') || unwell(s, i)
           ui.act(names[i] + ', ' + c.role, () => act('assign', { who: i }, true), {
             icon: 'people',
             sub: assignment(i) + '. ' + work(i),

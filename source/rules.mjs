@@ -30,6 +30,12 @@ export function skill(c, role) {
   return thresholds.filter((t) => xp >= t).length
 }
 export const rankName = (n) => roman[n] + ' ' + ranks[n]
+// Hurt, and being looked after or on the way to it. Whoever hides a bite goes on
+// as if nothing had happened.
+export const unwell = (s, i) => !!s.care[i] && !s.care[i].hidden
+// The others know, so the bite can be treated.
+export const reveal = (s, i) => (s.care[i] = { infected: true, since: s.care[i].since, shown: true })
+export const groupOf = (s, i) => s.groups?.find((g) => g.members.includes(i))
 export const staff = (s, id) => s.crew.flatMap((c, i) => (c.home === id && s.hp[i] ? [i] : []))
 export const cap = (q) =>
   Math.max(
@@ -351,6 +357,8 @@ export function migrate(s) {
   }))
   s.learned ??= {}
   s.routes ??= []
+  s.groups ??= []
+  s.loose ??= []
   s.nextRoute ??= 1
   s.serial ??= 1
   s.buffs ??= {}

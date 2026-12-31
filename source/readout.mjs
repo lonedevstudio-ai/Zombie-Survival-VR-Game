@@ -64,5 +64,5 @@ export function drawReadout(ctx, settings) {
   box(38, 840, 948, 2, '#2f7484')
   label('Dots are measured from the fingertip, the watch from the wrist.', 44, 892, 29, muted)
   label('Changes show on your hands straight away. Save to keep them.', 44, 943, 30, mint)
-  label('B goes back. Y closes this.', 44, 992, 30, amber, 'left', true)
+  label('B goes back.', 44, 992, 30, amber, 'left', true)
 }

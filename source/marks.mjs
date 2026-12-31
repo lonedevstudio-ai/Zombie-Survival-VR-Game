@@ -8,7 +8,8 @@ import { WANTED } from './town.mjs'
 import { drawGlyph } from './glyphs.mjs'
 
 const local = (x, y) => [(x - W / 2) * U, (H / 2 - y) * U]
-const PULSE = 2600
+const PULSE = 2600,
+  LINGER = 6000
 const MAX = 60
 // Little bars that always face the player, whichever way the map is turned.
 // The ones over people read the same two poses as the bodies on the graphics
@@ -290,19 +291,34 @@ export function movingMarks({ root, buildings, spots }) {
     ),
     work = bars('Work', MAX)
   const rings = new T.InstancedMesh(
-    new T.RingGeometry(0.74, 1, 40),
-    new T.MeshBasicMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: T.DoubleSide,
-      blending: T.AdditiveBlending,
-      toneMapped: false,
-    }),
-    14,
-  )
+      new T.RingGeometry(0.74, 1, 40),
+      new T.MeshBasicMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: T.DoubleSide,
+        blending: T.AdditiveBlending,
+        toneMapped: false,
+      }),
+      60,
+    ),
+    // A shaft of light down onto whoever has been picked out.
+    beams = new T.InstancedMesh(
+      new T.CylinderGeometry(0.5, 0.5, 1, 6, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5),
+      new T.MeshBasicMaterial({
+        color: 0x4dffd9,
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+        side: T.DoubleSide,
+        blending: T.AdditiveBlending,
+        toneMapped: false,
+      }),
+      SURVIVORS,
+    )
   for (const [m, order, name] of [
     [flags, 0, 'Flags'],
     [rings, 90, 'Pulses'],
+    [beams, 91, 'Picked out'],
   ]) {
     m.name = name
     m.frustumCulled = false
@@ -314,7 +330,8 @@ export function movingMarks({ root, buildings, spots }) {
   let lives,
     over,
     people,
-    who = -1,
+    picked = [],
+    until = Infinity,
     before,
     pulses = [],
     now = 0
@@ -412,11 +429,19 @@ export function movingMarks({ root, buildings, spots }) {
         color: p.color,
       })
     }
-    if (who >= 0) {
-      const at = place({ who })
-      if (at)
-        out.push({ x: at[0], y: at[1], r: 3 + 0.35 * Math.sin(clock * 0.005), light: 0.95, color: 0x4dffd9 })
-    }
+    if (clock < until)
+      for (const who of picked) {
+        const at = place({ who })
+        if (at && before?.hp[who])
+          out.push({
+            x: at[0],
+            y: at[1],
+            r: 3 + 0.35 * Math.sin(clock * 0.005),
+            light: 0.95,
+            color: 0x4dffd9,
+            who,
+          })
+      }
     return out
   }
   return {
@@ -434,7 +459,8 @@ export function movingMarks({ root, buildings, spots }) {
       flags.count = rings.count = work.mesh.geometry.instanceCount = 0
       heads.mesh.geometry.instanceCount = walls.mesh.geometry.instanceCount = 0
       indoors = []
-      who = -1
+      picked = []
+      beams.count = 0
       people = before = null
       pulses = []
     },
@@ -460,7 +486,15 @@ export function movingMarks({ root, buildings, spots }) {
       count(s)
       barricades(s)
     },
-    follow: (i) => (who = i),
+    // Light these people up. They stay lit a few seconds after a menu closes, so
+    // that they can still be found.
+    follow(list) {
+      if (list.length) {
+        picked = list
+        until = Infinity
+      } else if (until === Infinity) until = performance.now() + LINGER
+    },
+    picked: () => (performance.now() < until ? picked : []),
     rings: visible,
     inside: () => indoors,
     needs: (i) => hunger[i],
@@ -469,14 +503,18 @@ export function movingMarks({ root, buildings, spots }) {
       if (lives) lives.mesh.visible = over.mesh.visible = shown
       flags.visible = work.mesh.visible = heads.mesh.visible = walls.mesh.visible = shown
       const list = shown ? visible(clock) : []
-      rings.count = list.length
+      rings.count = Math.min(60, list.length)
+      beams.count = 0
       if (!list.length) return
-      list.forEach((p, i) => {
+      list.slice(0, 60).forEach((p, i) => {
         const [x, y] = local(p.x, p.y)
+        if (p.who !== undefined)
+          beams.setMatrixAt(beams.count++, matrix.makeScale(1.5 * U, 1.5 * U, 26 * U).setPosition(x, y, 0))
         rings.setMatrixAt(i, matrix.makeScale(p.r * U, p.r * U, 1).setPosition(x, y, 0.006))
         rings.setColorAt(i, tint.setHex(p.color).multiplyScalar(p.light))
       })
       rings.instanceMatrix.needsUpdate = true
+      beams.instanceMatrix.needsUpdate = true
       rings.instanceColor.needsUpdate = true
     },
   }

@@ -168,7 +168,8 @@ export function management({ refresh, select, go, send }) {
       foot = '',
       icon,
       tint,
-      who = -1
+      who = -1,
+      lit = null
     const edit = (obj, d) => {
       Object.assign(obj, d)
       refresh()
@@ -847,10 +848,79 @@ export function management({ refresh, select, go, send }) {
           )
         break
       }
+      // Everybody at a glance, for giving an order in two presses.
+      case 'quick': {
+        const alive = s.hp.flatMap((hp, i) => (hp ? [i] : []))
+        h = 'Orders'
+        icon = 'people'
+        lit = alive
+        tile(
+          'Everyone',
+          'orders',
+          { icon: 'people', sub: plural(alive.length, 'survivor') },
+          { crew: alive, all: true },
+        )
+        for (const g of s.groups || [])
+          tile(
+            'Group ' + g.key,
+            'orders',
+            { icon: 'people', sub: g.members.map((i) => names[i]).join(', ') },
+            { key: g.key },
+          )
+        if (!s.groups?.length)
+          tile('Make a group', 'group', { icon: 'plus', sub: 'Keep people together' }, { key: 1 })
+        ui.head('Survivors')
+        for (const i of alive)
+          tile(
+            names[i],
+            'orders',
+            {
+              icon: s.care[i] ? 'medical' : armed(s.crew[i].kit) ? 'weapon' : 'people',
+              sub: cravings(i) || work(i),
+              fill: s.hp[i] / 100,
+              tone: tone(s.hp[i]),
+            },
+            { crew: [i] },
+          )
+        break
+      }
+      case 'orders': {
+        const g = s.groups?.find((g) => g.key === data.key),
+          crew = (data.all ? s.hp.map((_, i) => i) : g?.members || data.crew || []).filter((i) => s.hp[i]),
+          one = crew.length === 1 && !g && !data.all ? crew[0] : -1
+        h = one >= 0 ? names[one] : data.all ? 'Everyone' : 'Group ' + data.key
+        icon = 'people'
+        lit = crew
+        if (one >= 0) who = one
+        if (!crew.length) {
+          desc = 'Nobody is left.'
+          break
+        }
+        desc =
+          one >= 0
+            ? [cravings(one), work(one)].filter(Boolean).join('. ') + '.'
+            : crew.map((i) => names[i]).join(', ') + '. They are lit up on the map.'
+        for (const [what, label, icon, sub] of [
+          ['home', 'Go home', 'star', 'And stay in until told'],
+          ['hide', 'Take cover', 'shelter', 'In the nearest building'],
+          ['guard', 'Stand guard', 'shield', 'At the nearest base'],
+          ['eat', 'Eat and drink', 'food', 'From the nearest stores'],
+          ['arm', 'Get a weapon', 'weapon', 'The best to be had'],
+          ['free', 'Back to work', 'next', 'Free for any job'],
+        ])
+          ui.tile(label, () => act('tell', { crew, what }), { icon, sub })
+        if (one >= 0)
+          link('More about ' + names[one], 'person', { icon: 'people', sub: health(one) }, { who: one })
+        else if (g) link('Change who is in it', 'group', { icon: 'options' }, { key: g.key })
+        if (one < 0 && crew.length < 13) for (const i of crew) member(i)
+        break
+      }
       case 'group':
         h = 'Group ' + data.key
         icon = 'people'
         desc = 'Choose who is in it.'
+        lit = s.groups?.find((g) => g.key === data.key)?.members || []
+        if (lit.length) link('Give them an order', 'orders', { icon: 'next' }, { key: data.key })
         s.hp.forEach((hp, i) => {
           if (!hp) return
           const g = groupOf(s, i),
@@ -919,6 +989,12 @@ export function management({ refresh, select, go, send }) {
             icon: 'map',
             sub: c.known?.map(here).join(', ') || 'None yet. They learn a base by seeing it.',
           })
+          link(
+            'Give an order',
+            'orders',
+            { icon: 'next', sub: 'Go home, take cover, guard, eat' },
+            { crew: [i] },
+          )
           if (working)
             ui.act('Call back', () => act('recall', { who: i }), {
               icon: 'back',
@@ -1778,6 +1854,7 @@ export function management({ refresh, select, go, send }) {
       rows: ui.rows,
       page,
       who,
+      lit: lit || (who >= 0 ? [who] : []),
       depth: stack.length,
       tabs:
         mode === 'overview'

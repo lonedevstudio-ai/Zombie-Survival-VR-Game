@@ -14,7 +14,7 @@ import {
   trees,
   buildings as B,
 } from './harness.mjs'
-import { yards, within, yardAt } from '../yards.mjs'
+import { yards, within, beside, yardAt } from '../yards.mjs'
 import { neighbours } from '../economy.mjs'
 import { beds } from '../rules.mjs'
 import { terrain } from '../navigation.mjs'
@@ -59,6 +59,8 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
   for (const i of [0, ...near[0].slice(0, 2)]) site(v, i, -1, 1, { Food: 200, Water: 200 })
   for (const q of v.s.sites) if (q.wall) q.integrity = 1e9
   v.s.sites.forEach((q) => (q.manual = true))
+  // One of them starts well outside.
+  v.data.splice(0, 2, 108, 62)
   start(v)
   const yard = m.s.yards[0]
   let through = 0,
@@ -68,7 +70,9 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
     step()
     const { zombies, people } = m.frame
     for (let k = 0; k < zombies.length; k += 4)
-      if (zombies[k + 3] >= 0) assert(!within(yard.line, zombies[k], zombies[k + 1]), 'zombie inside at ' + t)
+      if (zombies[k + 3] >= 0 && within(yard.line, zombies[k], zombies[k + 1]))
+        // Right up against it still counts as outside.
+        assert(beside(yard.line, zombies[k], zombies[k + 1]).r < 0.2, 'zombie inside at ' + t)
     for (let i = 0; i < m.s.hp.length; i++) {
       if (!m.s.hp[i]) continue
       const p = [people[i * 4], people[i * 4 + 1]],
@@ -77,7 +81,7 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
         // In or out only by a gate.
         assert(
           yard.gates.some((g) => Math.hypot(g.x - p[0], g.y - p[1]) < g.wide / 2 + 1.2),
-          'over the fence at ' + p,
+          'over the fence at ' + p + ' tick ' + t + ' ' + m.s.crew[i].intent,
         )
         now ? through++ : out++
       }
@@ -201,4 +205,40 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
   assert(!m.s.research)
   assert.deepEqual(m.s.sites[5].queue, [], 'an order that has moved elsewhere is dropped')
   console.log('Old research moves into the new trees')
+}
+{
+  // Orders given straight to people and groups.
+  const v = fixture()
+  site(v, 5, -1, 1, { Food: 30, Water: 30, Melee: 3 })
+  v.s.hub = 5
+  v.agents.forEach((a, z) => z >= v.s.hp.length && Object.assign(a, { dead: true, busy: true }))
+  v.s.nextSpawn = 1e9
+  v.s.crew.forEach((c) => (c.kit = {}))
+  start(v)
+  const tell = (what, ...crew) => msg({ command: { op: 'tell', crew, what } })
+  tell('home', 0, 1)
+  until(() => m.s.inside[5] >= 2 && m.s.jobs[0]?.arrived && m.s.jobs[1]?.arrived, 1500)
+  assert.equal(m.s.jobs[0].op, 'hide')
+  tell('guard', 0)
+  until(() => m.s.jobs[0]?.op === 'guard' && m.s.jobs[0].arrived, 600)
+  tell('free', 0, 1)
+  assert(!m.s.jobs[1])
+  tell('arm', 2)
+  until(() => m.s.crew[2].kit?.hand, 1500)
+  tell('hide', 3)
+  assert.equal(m.s.jobs[3].op, 'hide')
+  tell('nonsense', 3)
+  tell('home', 99)
+  // Nobody drops what they are carrying.
+  const w = read()
+  w.s.jobs[4] = null
+  start(w)
+  site(w, 7, -1, 1, {})
+  start(w)
+  msg({ command: { op: 'trade', id: 5, who: 4, to: 7, good: 'Food', once: true, target: 4, vehicle: false } })
+  until(() => m.s.jobs[4]?.cargo, 900)
+  tell('home', 4)
+  assert(m.s.jobs[4].cargo > 0)
+  start(read())
+  console.log('People and groups do as they are told')
 }

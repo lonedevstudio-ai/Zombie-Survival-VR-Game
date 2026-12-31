@@ -115,6 +115,84 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     release(i)
     note(names[i] + ' has been called back')
   }
+  // Told directly by the player: one person, a group, or everybody.
+  function tell(crew, what) {
+    const at = (i) => ({ x: sim.data[i * 9], y: sim.data[i * 9 + 1] })
+    const nearest = (i, ok) => {
+      let best = Infinity,
+        id = -1
+      sites.forEach((q, k) => {
+        const r = Math.hypot(B[k].x - at(i).x, B[k].y - at(i).y)
+        if (r < best && ok(q, k)) {
+          best = r
+          id = k
+        }
+      })
+      return id
+    }
+    const went = [],
+      busy = []
+    for (const i of new Set(crew)) {
+      const j = s.jobs[i],
+        c = s.crew[i]
+      if (!s.hp[i] || !c || s.care[i]?.route) continue
+      // Nobody throws down what they are carrying.
+      if (j?.cargo) {
+        cancel(i)
+        busy.push(i)
+        continue
+      }
+      const safe = (q) => q.owned && protectedSite(q)
+      let id = -1,
+        job = null
+      if (what === 'home') {
+        id = homeOf(s) >= 0 ? homeOf(s) : nearest(i, safe)
+        job = { op: 'hide', label: 'Staying in' }
+      } else if (what === 'hide') {
+        id = nearest(i, (q) => safe(q) || !q.threat)
+        job = { op: 'hide', label: 'Taking cover' }
+      } else if (what === 'guard') {
+        id = nearest(i, safe)
+        job = { op: 'guard', label: 'Guard duty' }
+      } else if (what === 'eat') {
+        const thirsty = fed(c.drink, sim.tick) < fed(c.meal, sim.tick)
+        id = nearest(
+          i,
+          (q, k) =>
+            table(k) && !q.threat && (thirsty ? has(q, 'Water') : has(q, 'Food') || has(q, 'Rations')),
+        )
+        job = { op: 'equip', label: thirsty ? 'Get some water' : 'Get something to eat' }
+      } else if (what === 'arm') {
+        id = nearest(i, (q, k) => table(k) && !q.threat && wants(c.kit, q))
+        job = { op: 'equip', label: 'Get a weapon' }
+      } else if (what !== 'free') return
+      if (what !== 'free' && id < 0) {
+        busy.push(i)
+        continue
+      }
+      if (j) {
+        if (j.cost) credit(sites[j.id].local, j.cost)
+        release(i)
+      }
+      sim.agents[i].escape = null
+      if (job) walk(i, { id, ...job, total: 0, done: 0 })
+      went.push(i)
+    }
+    const who = (list) => (list.length === 1 ? names[list[0]] : list.length + ' people')
+    if (went.length)
+      note(
+        who(went) +
+          {
+            home: went.length > 1 ? ' are going home to stay' : ' is going home to stay',
+            hide: went.length > 1 ? ' are taking cover' : ' is taking cover',
+            guard: went.length > 1 ? ' are going on guard' : ' is going on guard',
+            eat: went.length > 1 ? ' are going to eat and drink' : ' is going to eat and drink',
+            arm: went.length > 1 ? ' are fetching weapons' : ' is fetching a weapon',
+            free: went.length > 1 ? ' are free for work' : ' is free for work',
+          }[what],
+      )
+    else if (busy.length) note(who(busy) + ' cannot do that now')
+  }
   function command(c) {
     const { op, id, good, to, who } = c,
       q = sites[id]
@@ -135,6 +213,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       return
     }
     if (op === 'gather') return want(c.spot)
+    if (op === 'tell') return tell(c.crew || [], c.what)
     if (op === 'hub') {
       if (!q?.owned || !protectedSite(q)) return note('The main settlement needs walls around it')
       return settle(id)

@@ -74,6 +74,8 @@ Post people to a specialist building, under **Crew**, and all the work there goe
 
 A badge over somebody's head says what they need: red for a bite, blue for thirst, orange for hunger, and grey when they are free. In the headset, troubles are stacked above the map. Press one to go there.
 
+Press **Y**, on the left controller or the keyboard, for orders. Choose everyone, a group or one person, and tell them to go home, take cover, stand guard, eat, fetch a weapon or get back to work. Whoever you choose is lit up on the map, and so is anybody whose name you press in any menu.
+
 **Settlement** has five tabs along the top: Home, Survivors, Stores, Routes and Buildings.
 
 ## Scavenging

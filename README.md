@@ -1,10 +1,10 @@
-# Alderwick
+# Alderwick, a zombie survival VR game
 
-A village survival game for Meta Quest, phones and computers.
+Keep a village alive on a map you can pick up. Plays on Meta Quest, phones and computers.
 
-- [Play Alderwick](https://lonedevstudio-ai.github.io/alderwick/)
-- [Play on the 2D map](https://lonedevstudio-ai.github.io/alderwick/?map=2d), for browsers that cannot draw the 3D one
-- [Settlement handbook](https://lonedevstudio-ai.github.io/alderwick/handbook.html), with every workplace, job, study and store
+- [Play Alderwick](https://lonedevstudio-ai.github.io/Zombie-Survival-VR-Game/)
+- [Play on the 2D map](https://lonedevstudio-ai.github.io/Zombie-Survival-VR-Game/?map=2d), for browsers that cannot draw the 3D one
+- [Settlement handbook](https://lonedevstudio-ai.github.io/Zombie-Survival-VR-Game/handbook.html), with every workplace, job, study and store
 
 ## Starting out
 

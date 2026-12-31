@@ -1005,7 +1005,7 @@ async function enterHeadset() {
 $('enter').onclick = enterHeadset
 // A copy of the game opened as a file has no handbook beside it.
 if (location.protocol === 'file:')
-  $('manual').href = 'https://lonedevstudio-ai.github.io/alderwick/handbook.html'
+  $('manual').href = 'https://lonedevstudio-ai.github.io/Zombie-Survival-VR-Game/handbook.html'
 renderer.xr.addEventListener('sessionstart', () => {
   const session = renderer.xr.getSession()
   pointer.clear()

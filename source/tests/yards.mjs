@@ -77,8 +77,8 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
       if (!m.s.hp[i]) continue
       const p = [people[i * 4], people[i * 4 + 1]],
         now = within(yard.line, ...p)
-      if (was.has(i) && was.get(i) !== now) {
-        // In or out only by a gate.
+      // In or out only by a gate, once whoever was standing on the line has stepped off.
+      if (t > 40 && was.has(i) && was.get(i) !== now) {
         assert(
           yard.gates.some((g) => Math.hypot(g.x - p[0], g.y - p[1]) < g.wide / 2 + 1.2),
           'over the fence at ' + p + ' tick ' + t + ' ' + m.s.crew[i].intent,

@@ -502,6 +502,8 @@ export function migrate(s) {
   s.loose ??= []
   s.wanted ??= []
   s.hub ??= -1
+  s.rules ??= {}
+  s.trader ??= null
   s.charter = { expand: 0, fences: 0, quarters: 0, craft: 0, ...s.charter }
   s.habits = { ...HABITS, ...s.habits }
   s.cut ??= {}

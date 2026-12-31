@@ -85,14 +85,14 @@ Date.now = () => seed
   v.s.visit = 1e9
   v.s.sites[0].local = {}
   const near = B.findIndex((b) => b.id && Math.hypot(b.x - B[5].x, b.y - B[5].y) < TABLE - 12)
-  site(v, 5, -1, 1, { Food: 60, Water: 60 }).manual = true
+  site(v, 5, -1, 1, { Food: 40, Water: 60 }).manual = true
   site(v, near, -1, 1, {}).manual = true
   for (let i = 0; i < 5; i++) v.s.crew[i].home = near
   for (const a of v.agents.slice(5)) Object.assign(a, { dead: true, safe: true, busy: true })
   v.s.nextSpawn = 1e9
   start(v)
   advance(MEAL * 4)
-  assert.equal(60 - m.s.sites[5].local.Food, 20)
+  assert.equal(40 - m.s.sites[5].local.Food, 20)
   assert.equal(60 - m.s.sites[5].local.Water, 20)
   assert(m.s.crew.every((c) => !c.hungry && !c.dry))
   // Rations keep them going for twice as long.

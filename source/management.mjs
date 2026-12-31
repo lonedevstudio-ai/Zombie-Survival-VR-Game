@@ -63,6 +63,8 @@ import { nextStep, warnings, status, profile, plural, fighters, minutesOf } from
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
 import { sheet } from './rows.mjs'
 import { kindOf } from './harvest.mjs'
+import { worth, scarcity, spoils, cooling, danger, riskName, LIGHT, KEEPS } from './trade.mjs'
+import { load } from './town.mjs'
 
 const priorities = [
   [1, 'Low'],
@@ -312,6 +314,13 @@ export function management({ refresh, select, go, send, tab }) {
           tone: tone(s.hp[i]),
         },
         { who: i },
+      )
+    // The village works this out for its routes. Before there is one, from the map.
+    const peril = (r) =>
+      r.risk ??
+      danger(
+        Math.hypot(buildings[r.id].x - buildings[r.to].x, buildings[r.id].y - buildings[r.to].y),
+        daytime(tick, s.clockOffset).night,
       )
     const blankRoute = (id) => ({
       id,
@@ -1004,6 +1013,11 @@ export function management({ refresh, select, go, send, tab }) {
         ])
         if (s.hp[i]) {
           ui.stat('Carries', { icon: 'weapon', sub: loadout(i) })
+          ui.stat('Can carry', {
+            icon: 'stores',
+            tag: String(load(c)),
+            sub: 'More with practice. Over ' + LIGHT + ' slows them down',
+          })
           ui.stat('Posted to', { icon: 'shelter', sub: assignment(i) })
           ui.stat('Bases known', {
             icon: 'map',
@@ -1450,6 +1464,15 @@ export function management({ refresh, select, go, send, tab }) {
                 { good: k },
               )
             }
+          const off = owned.reduce((n, i) => n + spoils(s.sites[i]), 0)
+          if (off)
+            ui.stat('Food going off', {
+              icon: 'food',
+              tone: 'warn',
+              style: 'wide',
+              tag: '−' + off.toFixed(1),
+              sub: 'Each minute. A Warehouse or a farm keeps it cool, and rations never spoil',
+            })
           ui.head('Essentials')
           essentials.forEach(shelf)
           goods(
@@ -1466,6 +1489,17 @@ export function management({ refresh, select, go, send, tab }) {
           })
           link('Keep something in reserve', 'goods', { icon: 'lock', sub: 'Never send away the last of it' })
         }
+        if (q.owned && (q.local.Food || 0) > KEEPS)
+          ui.stat(spoils(q) >= 0.05 ? 'Food is going off' : 'Food is keeping', {
+            icon: 'food',
+            style: 'wide',
+            tone: spoils(q) >= 0.05 ? 'warn' : 'good',
+            tag: spoils(q) >= 0.05 ? '−' + spoils(q).toFixed(1) : undefined,
+            sub:
+              cooling(q) < 1
+                ? 'Lost each minute. Cool storage here saves ' + percent(1 - cooling(q)) + ' of it'
+                : 'Lost each minute over ' + KEEPS + '. A Warehouse or a farm keeps it cool',
+          })
         const some = resources.filter((k) => q.local[k] || q.min[k] || q.requests?.[k] || incoming(s, id, k))
         goods(some, (k) => {
           const notes = [
@@ -1494,6 +1528,29 @@ export function management({ refresh, select, go, send, tab }) {
           (c, i) => s.hp[i] && [c.kit?.hand, c.kit?.gun, c.kit?.armour].some((v) => v?.[0] === data.good),
         ).length
         desc = (s.stock[data.good] || 0) + ' in store' + (held ? ', and ' + held + ' carried' : '') + '.'
+        {
+          const n = scarcity(s, data.good)
+          ui.stat(n > 1.35 ? 'Scarce' : n < 0.75 ? 'Plentiful' : 'Fair supply', {
+            icon: 'star',
+            tag: worth(s, data.good).toFixed(1),
+            tone: n > 1.35 ? 'warn' : n < 0.75 ? 'good' : '',
+            style: 'wide',
+            sub: 'What one is worth to traders. A log is usually 1',
+          })
+          const keep = s.rules[data.good]
+          link(
+            'Stock rule',
+            'rule',
+            {
+              icon: 'lock',
+              sub:
+                keep === undefined
+                  ? 'Keep some at home and send the rest to outposts'
+                  : 'Keeps ' + keep + ' at home and shares out the rest',
+            },
+            { good: data.good },
+          )
+        }
         const at = s.sites
           .flatMap((v, i) => (v.local[data.good] ? [i] : []))
           .sort((a, b) => s.sites[b].local[data.good] - s.sites[a].local[data.good])
@@ -1604,6 +1661,66 @@ export function management({ refresh, select, go, send, tab }) {
           )
         break
       }
+      case 'rule': {
+        const keep = s.rules[data.good],
+          set = (n) => act('rule', { good: data.good, keep: n })
+        h = slug(data.good) + ' rule'
+        icon = goodIcon(data.good)
+        desc =
+          s.hub < 0
+            ? 'You need a main settlement first.'
+            : 'Home keeps this many and asks for more when it runs low. The rest goes to whichever outpost has least.'
+        ui.toggle('Use a rule for this', keep !== undefined, () => set(keep === undefined ? 20 : null), {
+          icon: 'lock',
+        })
+        if (keep !== undefined)
+          ui.dial('Keep at home', keep, [0, 5, 10, 15, 20, 30, 40, 60, 80, 120, 200], set, {
+            icon: goodIcon(data.good),
+            sub: (s.sites[s.hub]?.local[data.good] || 0) + ' there now',
+          })
+        break
+      }
+      case 'trader': {
+        const v = s.trader
+        h = v ? 'Traders from ' + v.from : 'Traders'
+        icon = 'route'
+        if (!v) {
+          desc = 'Nobody is here. Other camps call by day at a main settlement with walls.'
+          break
+        }
+        const shop = s.sites[v.id]
+        desc =
+          'They leave in about ' +
+          soon((v.until - tick) / 10) +
+          '. Swaps come out of the stores at ' +
+          here(v.id) +
+          '.'
+        for (const o of v.offers) {
+          const [give, n] = o.give,
+            [want, m] = o.want,
+            held = shop.local[want] || 0
+          ui.act(
+            n + ' ' + slug(give).toLowerCase() + ' for ' + m + ' ' + slug(want).toLowerCase(),
+            () => act('swap', { key: o.key }),
+            {
+              icon: goodIcon(give),
+              tag: o.left ? '×' + o.left : undefined,
+              off: !o.left || held < m,
+              sub: !o.left
+                ? 'All gone'
+                : 'You have ' +
+                  held +
+                  ' ' +
+                  slug(want).toLowerCase() +
+                  ' and ' +
+                  (shop.local[give] || 0) +
+                  ' ' +
+                  slug(give).toLowerCase(),
+            },
+          )
+        }
+        break
+      }
       case 'minimum':
         h = slug(data.good)
         icon = goodIcon(data.good)
@@ -1671,6 +1788,18 @@ export function management({ refresh, select, go, send, tab }) {
             sub: plural(s.drops.length, 'load') + ' to pick up',
             tone: 'warn',
           })
+        if (s.trader)
+          link('Traders at the gate', 'trader', {
+            icon: 'star',
+            tone: 'good',
+            sub:
+              'From ' + s.trader.from + '. ' + plural(s.trader.offers.filter((o) => o.left).length, 'offer'),
+          })
+        if (id < 0 && Object.keys(s.rules).length) {
+          ui.head('Stock rules')
+          for (const [k, n] of Object.entries(s.rules))
+            tile(slug(k), 'rule', { icon: goodIcon(k), sub: 'Keep ' + n + ' at home' }, { good: k })
+        }
         if (routes.length) ui.head('Routes')
         for (const r of routes) {
           // How well it is doing its job, at a glance.
@@ -1681,7 +1810,13 @@ export function management({ refresh, select, go, send, tab }) {
             'routeView',
             {
               icon: goodIcon(r.good),
-              sub: 'From ' + here(r.id),
+              sub:
+                'From ' +
+                here(r.id) +
+                '. ' +
+                riskName(peril(r)) +
+                ' risk' +
+                (r.escort == null ? '' : ', escorted'),
               tag: r.once ? r.target + ' left' : got + ' / ' + r.target,
               fill: full,
               tone: r.once ? '' : full >= 1 ? 'good' : full > 0.3 ? 'warn' : 'bad',
@@ -1719,6 +1854,23 @@ export function management({ refresh, select, go, send, tab }) {
           (r.once ? ' to ' + here(r.to) : '') +
           '.'
         ui.stat('Courier', { icon: 'people', sub: r.who < 0 ? 'Whoever is free' : names[r.who] })
+        ui.stat(riskName(peril(r)) + ' risk', {
+          icon: 'danger',
+          fill: peril(r),
+          tone: { Low: 'good', Medium: 'warn', High: 'bad' }[riskName(peril(r))],
+          style: 'wide',
+          sub: 'Long roads, the dark and zombies near the way all add to it',
+        })
+        if (s.groups.length) {
+          ui.head('Escort')
+          for (const g of s.groups)
+            ui.toggle(
+              'Group ' + g.key,
+              r.escort === g.key,
+              () => act('escort', { key: r.key, group: r.escort === g.key ? null : g.key }),
+              { icon: 'people', sub: g.members.map((i) => names[i]).join(', ') },
+            )
+        } else ui.note('Put people in a group, and it can walk with the courier.', { icon: 'people' })
         ui.pick('Priority', priorities, r.priority, (priority) =>
           act('routePriority', { key: r.key, priority }),
         )
@@ -1771,8 +1923,17 @@ export function management({ refresh, select, go, send, tab }) {
           { icon: 'stores' },
         )
         ui.pick('Priority', priorities, data.priority, (priority) => edit(data, { priority }))
+        if (data.id >= 0 && data.to >= 0)
+          ui.stat(riskName(peril(data)) + ' risk', {
+            icon: 'danger',
+            sub: 'More after dark, and with zombies about. A group can escort it',
+            style: 'wide',
+          })
         ui.toggle('Use a vehicle if there is one', data.vehicle, (vehicle) => edit(data, { vehicle }), {
           icon: 'route',
+          sub: owned.some((i) => s.sites[i].vehicle)
+            ? 'It carries much more than a pair of hands'
+            : 'Carts, vans and trucks come from Transport research at a Garage',
         })
         link(
           'Courier',
@@ -1853,7 +2014,8 @@ export function management({ refresh, select, go, send, tab }) {
       case 'drops':
         h = 'Dropped loads'
         icon = 'danger'
-        desc = 'Orange crates on the map. Someone is sent for each one after five seconds.'
+        desc =
+          'Orange crates on the map. Loads left behind because they were too heavy, or because a courier was killed. Someone is sent after five seconds.'
         for (const d of s.drops)
           if (d.assigned != null) member(d.assigned)
           else

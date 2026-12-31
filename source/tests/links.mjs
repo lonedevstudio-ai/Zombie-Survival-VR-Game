@@ -22,7 +22,7 @@ for (const a of v.agents) a.cool = 1e6
 start(v)
 msg({ command: { id: 5, op: 'trade', who: 0, to: 7, good: 'Wood' } })
 for (let n = 0; n < 1000 && !m.s.jobs[0].cargo; n++) step()
-assert.equal(m.s.jobs[0].cargo, 5)
+assert.equal(m.s.jobs[0].cargo, 6)
 msg({ save: true })
 const q = JSON.parse(m.save)
 q.s.sites[5].local.Medicine = 1
@@ -36,12 +36,12 @@ assert(m.s.care[0].arrived)
 msg({ save: true })
 start(JSON.parse(m.save))
 for (let n = 0; n < 1000 && !m.s.sites[7].local?.Wood; n++) step()
-assert.equal(m.s.sites[7].local.Wood, 5)
+assert.equal(m.s.sites[7].local.Wood, 6)
 assert.equal(m.s.sites[5].local.Medicine, 0)
 // Totals are worked out when a report is due, so ask for one before reading them.
 msg({ save: true })
 assert.equal(m.s.stock.Wood, 12)
-assert.equal(m.s.sites[5].local.Wood, 7)
+assert.equal(m.s.sites[5].local.Wood, 6)
 console.log(
   'Reload in quarantine with cargo, treatment from local supplies, route resume, stock conservation pass',
 )

@@ -80,6 +80,14 @@ The same colours are used everywhere: red for danger, amber for low, green for f
 
 **Settlement** has five tabs along the top: Home, Survivors, Stores, Routes and Buildings.
 
+## Trade
+
+- **Stock rules** say how many of something to keep at home. Couriers share out the rest among your outposts.
+- **Loads** are limited to what one person can carry. Carts, vans and trucks come from the Garage's research.
+- **Routes** show how risky they are. Long ones can be ambushed, so give them a group as an escort.
+- **Fresh food** goes off when too much is piled up in one place. A Warehouse or a farm keeps it, and rations never spoil.
+- **Traders** call by day at a main settlement with walls, and swap what you have plenty of for what you are short of.
+
 ## Scavenging
 
 What a building holds depends on what it was. Farmhouses and stores have food, garages and mills have metal, and lodges and manors have weapons and sometimes a gun. Those with zombies inside hold half as much again. Search every room for more of the same and perhaps something rare. Free people carry the finds home.

@@ -145,7 +145,7 @@ for (const manual of [false, true]) {
   start('Easy', init)
   order(5, 'trade', { to: 7, good: 'Wood', target: 6, who: 0 })
   for (let t = 0; t < 500 && !message.s.jobs[0].cargo; t++) step()
-  assert.equal(message.s.jobs[0].cargo, 5)
+  assert.equal(message.s.jobs[0].cargo, 6)
   advance(12)
   run({ save: true })
   const v = JSON.parse(message.save)

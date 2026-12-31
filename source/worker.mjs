@@ -135,6 +135,7 @@ function start(d) {
     lost,
     spots: d.spots || [],
     reach,
+    ambush,
     scuffle: (i) => fights.scuffle(i),
   })
   fights = combat(s, B, sim, {
@@ -269,6 +270,33 @@ function rise(x, y, delay, onRoad) {
     riseUntil: sim.tick + delay,
   }
   dirty = true
+}
+// A few come out of the ground near a courier, in a street and out of their
+// sight, never on top of them. Says how many, which may be none.
+function ambush(i, most) {
+  const x = sim.data[i * 9],
+    y = sim.data[i * 9 + 1]
+  let alive = 0,
+    n = 0
+  for (let k = sim.people; k < sim.count; k++) if (!sim.agents[k].dead) alive++
+  for (let tries = 0; tries < 60 && n < most && alive + n < s.limit; tries++) {
+    const k = Math.floor(sim.rand() * edges.length),
+      f = 0.05 + 0.9 * sim.rand(),
+      [a, b] = edges[k]
+    if ((a === 6 && b === 7) || (a === 18 && b === 19)) continue
+    const u = nodes[a][0] * (1 - f) + nodes[b][0] * f,
+      v = nodes[a][1] * (1 - f) + nodes[b][1] * f,
+      r = Math.hypot(u - x, v - y)
+    if (r < 14 || r > 34 || sim.sight(u, v, x, y)) continue
+    if (s.yards.some((q) => within(q.line, u, v) || beside(q.line, u, v).r < 4)) continue
+    // Nobody else should have one come up at their feet either.
+    if (s.hp.some((hp, p) => hp && Math.hypot(sim.data[p * 9] - u, sim.data[p * 9 + 1] - v) < 12)) continue
+    rise(u, v, 25, { a, b, t: f })
+    n++
+  }
+  // They know somebody is there, though not exactly where.
+  if (n) sim.noise(x, y, 36, 80)
+  return n
 }
 function lost(i, fever = false, cause = '') {
   const j = s.jobs[i],
@@ -600,7 +628,8 @@ function work() {
       (j.op === 'trade'
         ? (j.motor ? 2 : 1) *
           (1 + 0.08 * (skill(s.crew[i], 'Supply runner') - 1)) *
-          (town.buff('expedite', j.id) ? 1.45 : 1)
+          (town.buff('expedite', j.id) ? 1.45 : 1) *
+          town.pace(i)
         : 1)
     if (ai.walk(i, j, speed)) return
     d.set(j.pos, k)

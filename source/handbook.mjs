@@ -22,7 +22,8 @@ import { hands, guns, armour, word, POUCH } from './kit.mjs'
 import { range, SWING, FISTS, SHOT_HEARD, WITNESS } from './combat.mjs'
 import { STEPS_HEARD } from './behaviour.mjs'
 import { WIN, FLOOR, LAST_STAND } from './mindset.mjs'
-import { TABLE, WANTED } from './town.mjs'
+import { TABLE, WANTED, load } from './town.mjs'
+import { LIGHT, SHORT, KEEPS, ROT, STAY } from './trade.mjs'
 
 const percent = (n) => +(n * 100).toFixed(2) + '%'
 const sections = []
@@ -368,7 +369,39 @@ section(
     ),
     card(
       'Work and deliveries',
-      'One team works in a building at a time, and up to 16 jobs can wait there. Ask for a number of batches, a job that repeats, or a level to keep in stock. Essential work goes first. Couriers carry five units, and more with experience, a better warehouse or a vehicle. Keep something in reserve to stop the last of it being sent away. If a courier is killed, the load stays in the road until someone fetches it.',
+      'One team works in a building at a time, and up to 16 jobs can wait there. Ask for a number of batches, a job that repeats, or a level to keep in stock. Essential work goes first. Couriers carry ' +
+        load({ xp: {} }) +
+        ' units, and more with experience, a better warehouse or a vehicle. By hand, anything over ' +
+        LIGHT +
+        ' slows them a little. Keep something in reserve to stop the last of it being sent away. If a courier is killed, the load stays in the road until someone fetches it.',
+    ),
+    card(
+      'Stock rules',
+      'Settlement, then Stores, then any goods, then Stock rule. Say how many to keep at the main settlement, and couriers send the rest to whichever outpost has least. When home runs low it asks for some back. Reserves and planned jobs are never touched.',
+    ),
+    card(
+      'Dangerous roads',
+      'Every route shows how risky it is. Trips under ' +
+        SHORT +
+        ' metres are safe. Longer ones can be ambushed by two or three zombies, more often after dark or with zombies near the way. Open a route to give it a group as an escort. They walk with the courier, who waits for them, and are set upon less than half as often.',
+    ),
+    card(
+      'Food that goes off',
+      'A building keeps up to ' +
+        KEEPS +
+        ' fresh food without trouble. Of anything over that, ' +
+        percent(ROT) +
+        ' is lost each minute. A Warehouse with good storage racks, or a farm with good produce storage, slows that down and stops it altogether at rank V. Rations never spoil.',
+    ),
+    card(
+      'What things are worth',
+      'Each kind of goods has a worth, shown when you open it in Stores. It doubles when you have none and halves when there is far more than you need. Couriers see to the scarcest goods first, and traders set their prices by it.',
+    ),
+    card(
+      'Visiting traders',
+      'Once the main settlement has walls, another camp calls by day now and then, and stays about ' +
+        STAY / 600 +
+        ' minutes. A cart stands at the gate and an alert says so. Each brings up to four swaps, and each swap can be made twice. They want what you have plenty of. Good workshop goods are rare and dear, and the best are never for sale.',
     ),
     card('Storage and electricity', 'Advanced work needs power as well as space.', [
       ['Base storage', '100, and 60 more for each building rank'],

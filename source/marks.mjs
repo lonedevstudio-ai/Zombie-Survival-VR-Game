@@ -287,7 +287,7 @@ export function movingMarks({ root, buildings, spots }) {
   const flags = new T.InstancedMesh(
       new T.BoxGeometry(1, 1, 1),
       new T.MeshBasicMaterial(),
-      buildings.length * 2 + WANTED,
+      buildings.length * 2 + WANTED + 6,
     ),
     work = bars('Work', MAX)
   const rings = new T.InstancedMesh(
@@ -397,6 +397,16 @@ export function movingMarks({ root, buildings, spots }) {
     for (const k of s.wanted || []) {
       const p = spots[k]
       block(p.x, p.y, p.tall + 1.7, 1, 1, 1, 0xffc83d)
+    }
+    // A laden cart stands at the gate while there are traders.
+    const gate = s.trader && s.yards?.find((v) => v.ids.includes(s.trader.id))?.gates[0]
+    if (gate) {
+      const { x, y } = gate
+      block(x, y, 0.9, 3, 1.7, 0.5, 0x7a5230)
+      block(x, y, 1.9, 2.6, 1.5, 1.4, 0xf4d35e)
+      block(x, y, 2.9, 2, 1.2, 0.8, 0xd1495b)
+      block(x + 1.9, y, 0, 0.25, 0.25, 9, 0x463d31)
+      block(x + 0.7, y, 3.8, 2.2, 0.3, 1.3, 0xd1495b)
     }
     work.mesh.geometry.instanceCount = n
     work.spot.needsUpdate = work.fill.needsUpdate = true

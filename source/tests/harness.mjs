@@ -34,6 +34,7 @@ export function fixture() {
   v.s.settings.family.growth = false
   // Nor does anyone new turn up.
   v.s.visit = 1e9
+  v.s.nextTrader = v.s.nextAmbush = 1e9
   return v
 }
 export function site(v, id, sector = -1, rank = 1, local = {}) {

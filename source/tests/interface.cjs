@@ -236,7 +236,7 @@ async function tidy(p, name) {
       return canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3] > 0
     })
     await flat.click('#base')
-    await flat.press('Supply routes')
+    await flat.tab('Routes')
     await tidy(flat, '2D map')
     assert.deepEqual(flat.errors, [])
     await flat.context().close()
@@ -339,7 +339,11 @@ async function tidy(p, name) {
     for (let y = 0.3; y < 0.72 && !name; y += 0.02)
       for (let x = 0.35; x < 0.66 && !name; x += 0.012) {
         await c.mouse.move(spot.x + spot.w * x, spot.y + spot.h * y)
-        if (await c.locator('#label').isVisible()) name = await c.locator('#label b').innerText()
+        if (!(await c.locator('#label').isVisible())) continue
+        const over = await c.locator('#label b').innerText()
+        // Buildings have a number. Trees and rocks say what they give instead.
+        if (/\d/.test(over)) name = over
+        else assert.match(await c.locator('#label span').innerText(), /for \d+ \w+|Back in/)
       }
     assert(name, 'roofs say what they are')
     await c.mouse.down()

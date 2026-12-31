@@ -2,6 +2,7 @@
 // so a button never disappears from under a finger or loses keyboard focus.
 import { svgGlyph } from './glyphs.mjs'
 import { press, spans, visible } from './rows.mjs'
+import { explain } from './tips.mjs'
 
 const make = (tag, name, ...children) => {
   const node = document.createElement(tag)
@@ -98,7 +99,6 @@ function patch(node, row, span) {
     row.items.forEach((item, i) => {
       const chip = node.children[i]
       chip.className = 'chip ' + (item.tone || '')
-      chip.title = item.title || ''
       text(chip.lastChild, item.text)
     })
     return
@@ -182,7 +182,7 @@ export function pagePanel(page, { back, close, used }) {
       canBack,
       canClose,
       link,
-      tabs?.map((t) => t.on),
+      tabs?.map((t) => [t.on, t.tone]),
       visible(rows),
     ])
     const fresh = !last
@@ -214,7 +214,14 @@ export function pagePanel(page, { back, close, used }) {
         }),
       )
     shown = tabs || []
-    shown.forEach((tab, i) => attribute(bar.children[i], 'aria-current', tab.on ? 'page' : 'false'))
+    shown.forEach((tab, i) => {
+      const b = bar.children[i]
+      attribute(b, 'aria-current', tab.on ? 'page' : 'false')
+      attribute(b, 'data-tip', explain(tab))
+      const tone = tab.tone === 'bad' || tab.tone === 'warn' ? tab.tone : ''
+      if (b.className !== tone) b.className = tone
+      attribute(b, 'aria-label', tab.label + (tone ? ', needs attention' : ''))
+    })
     const mark = $('mark')
     if (mark.dataset.icon !== (icon || '') + (tint || '')) {
       mark.dataset.icon = (icon || '') + (tint || '')

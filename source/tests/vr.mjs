@@ -28,6 +28,7 @@ import {
   aimAtMenu,
   touch,
   away,
+  printed,
 } from './headset.mjs'
 
 const [left, right] = sources,
@@ -443,6 +444,144 @@ step()
   after(4)
 }
 console.log('The sign shows what matters and its buttons work')
+
+// ------------------------------------------- a list beside what was chosen from it
+{
+  const details = pane('Details'),
+    bar = pane('Resource bar'),
+    tip = pane('Tip'),
+    heard = [],
+    tabs = ['Home', 'Survivors'].map((label, i) => ({
+      kind: 'tab',
+      label,
+      icon: 'people',
+      on: !!i,
+      tone: '',
+      fn: () => heard.push(label),
+    })),
+    list = sheet(),
+    about = sheet()
+  for (let k = 0; k < 20; k++) list.link('Person ' + k, () => heard.push(k), { icon: 'people' })
+  for (let k = 0; k < 20; k++) about.act('Order ' + k, () => heard.push('order ' + k))
+  about.stat('Food', { icon: 'food', tag: '5' })
+  const left = { id: 'list', title: 'Survivors', desc: '', foot: '', rows: list.rows, tabs, canClose: true }
+  show({ ...left, title: 'Survivors' })
+  assert(menu.visible && !details.visible)
+  const alone = world(menu)
+  show({ title: 'Mae', rows: about.rows, list: { ...left, returning: true } })
+  assert(details.visible && bar.visible && !sign.visible, 'the bar stays while a menu is open')
+  assert(world(menu).distanceTo(alone) < 0.01, 'the list has not moved')
+  assert(world(details).x > world(menu).x + 0.3)
+  for (const m of [menu, details])
+    assert(
+      new V(0, 0, 1).transformDirection(m.matrixWorld).dot(world(m).negate().normalize()) > 0.95,
+      'each page faces the player',
+    )
+  for (const [name, on] of [
+    ['Person 1', 'Alderwick hologram'],
+    ['Order 1', 'Details'],
+    ['Home', 'Alderwick hologram'],
+  ]) {
+    aimAtMenu(1, name, null, on)
+    press(right.gamepad.buttons[0])
+  }
+  assert.deepEqual(heard, [1, 'order 1', 'Home'])
+  // Each page turns by itself.
+  const top = (m) => m.userData.rects.find((r) => /^(Person|Order)/.test(r.row.label))?.row.label
+  const was = top(menu)
+  aimAtMenu(1, 'later', null, 'Details')
+  press(right.gamepad.buttons[0])
+  assert.notEqual(top(details), 'Order 0')
+  assert.equal(top(menu), was)
+  // The dot resting on something says what it is, and never covers it.
+  away(1)
+  step(2)
+  aimAtMenu(1, 'Survivors')
+  step(4)
+  assert(!tip.visible, 'not straight away')
+  step(8)
+  assert(tip.visible)
+  assert(printed.some((l) => /Everybody you have/.test(l)))
+  const target = spot('Survivors'),
+    at = tip.worldToLocal(target.clone())
+  assert(Math.abs(at.y) > tip.userData.tall / 2, 'clear of what it is about')
+  const n = heard.length
+  away(1)
+  step(2)
+  assert(!tip.visible)
+  // A reading can be asked about but not pressed.
+  show({ title: 'Reading', rows: about.rows.slice(-1), list: { ...left, returning: true } })
+  aimAtMenu(1, 'Food', null, 'Details')
+  step(10)
+  assert(tip.visible)
+  press(right.gamepad.buttons[0])
+  assert.equal(heard.length, n)
+  // Pressing the bar opens what it counts.
+  away(1)
+  show(null)
+  aimAtMenu(1, 'Survivors', null, 'Resource bar')
+  press(right.gamepad.buttons[0])
+  assert.equal(did.visit.at(-1).page, 'crew')
+  away(1)
+  step(30)
+  // It is redrawn at once when something runs low, and otherwise seldom.
+  const drawn = () => bar.material.map.version
+  let v = drawn()
+  for (let k = 0; k < 20; k++) {
+    const next = info()
+    next.now.goods[4].n = 50 - k
+    vr.status(next)
+    step(1)
+  }
+  assert(drawn() - v <= 1, 'counts wait')
+  step(30)
+  v = drawn()
+  const dry = info()
+  dry.now.goods[4].tone = 'bad'
+  vr.status(dry)
+  step(2)
+  assert.equal(drawn(), v + 1)
+  vr.status(info())
+  step(30)
+}
+console.log('A list stays beside its details, tips explain, and the bar is always there')
+
+// ------------------------------------------------------------------- the wrist
+for (const [side, hand] of [
+  [0, left],
+  [1, right],
+]) {
+  g.watch = { ...g.watch, side }
+  const glance = pane('Wrist glance'),
+    face = pane('Watch face')
+  hand.gripSpace.position.set(side ? 0.1 : -0.1, -0.15, -0.42)
+  hand.gripSpace.orientation.identity()
+  step(8)
+  // Turn the wrist until the watch looks at the player, then away again.
+  const to = world(face).negate().normalize(),
+    from = new V(0, 0, 1).applyQuaternion(face.getWorldQuaternion(new Q()))
+  hand.gripSpace.orientation.copy(new Q().setFromUnitVectors(from, to))
+  step(10)
+  assert(glance.visible && glance.material.opacity === 1, 'opens for wrist ' + side)
+  assert(world(glance).y > world(face).y + 0.03, 'over the watch, not on it')
+  const n = glance.material.map.version
+  step(40)
+  assert.equal(glance.material.map.version, n, 'drawn once while nothing changes')
+  g.mode = 'overview'
+  step(10)
+  assert(!glance.visible, 'not beside a menu')
+  g.mode = ''
+  step(10)
+  assert(glance.visible)
+  hand.gripSpace.orientation.premultiply(new Q().setFromAxisAngle(new V(0, 1, 0), Math.PI))
+  step(10)
+  assert(!glance.visible, 'and closes when the wrist turns away')
+  away(side)
+  step(2)
+}
+g.watch = { ...g.watch, side: 0 }
+step(2)
+console.log('Turning either wrist opens the glance, and turning it back closes it')
 
 // ---------------------------------------------------------------- thumbsticks
 const at = () => ({ x: root.position.x, s: root.scale.x, q: root.quaternion.clone() })

@@ -72,6 +72,9 @@ To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, 
 - **Enter VR** starts an `immersive-vr` session with the hellscape (`habitat.mjs`, three draws). **Enter AR** starts an `immersive-ar` one with the player's own room, and there the two can be swapped at any time. Phones are not offered AR, because they have nothing to point with.
 - `landmarks.mjs` draws the purpose-built place for each kind of work. `landmarks` in `board.mjs` hides the old house and keeps its shape for pointing at.
 - `badge` in `marks.mjs` picks the one badge shown over each person. `paintFeed` in `hologram.mjs` draws the alerts stacked over the map sign, from `warnings` in `advice.mjs`.
+- `tips.mjs` is the one table of what everything is. `showTip` in `xr.mjs` and `hints.mjs` on the page both read it.
+- In a headset `companion` in `main.mjs` finds the list to keep on the left, and `beside` in `management.mjs` draws it. `xr.mjs` paints the two as separate panes, each only when it changes. The resource bar is `paintBar` and the card at the wrist is `paintGlance`, both in `hologram.mjs`.
+- Tones are `good`, `warn` and `bad` everywhere. A tone always comes with a word, an icon or a `!`.
 - `marks.mjs` draws health, food and water, work, wall strength, the number of people in each building, and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.
 - While a session is running, the hidden page is left alone.
 

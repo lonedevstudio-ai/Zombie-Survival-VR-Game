@@ -165,7 +165,7 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
       // As long as the walls are strong.
       const left = q.wall ? q.integrity / wallHP(q) : 1
       rect(
-        left > 0.6 ? '#46ffe3' : left > 0.3 ? '#ffb13d' : '#ff493a',
+        left > 0.6 ? '#74e99a' : left > 0.3 ? '#ffb13d' : '#ff493a',
         -b.w * 0.46,
         -b.h * 0.61,
         b.w * 0.92 * Math.max(left, 0.04),
@@ -179,7 +179,7 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
   }
   for (const [name, color] of [
     ['Left hover', '#26fff1'],
-    ['Selected building', '#ffbc35'],
+    ['Selected building', '#8fe6f5'],
   ]) {
     const marker = root.getObjectByName(name)
     if (!marker.visible) continue

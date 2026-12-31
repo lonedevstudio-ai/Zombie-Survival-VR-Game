@@ -14,10 +14,13 @@ import { setupPages } from './readout.mjs'
 import { soundscape, volumes } from './sound.mjs'
 import { daytime, neighbours, names } from './economy.mjs'
 import { defaults as scenarioDefaults } from './chronicle.mjs'
-import { management } from './management.mjs'
+import { management, lists } from './management.mjs'
+import { explain, placeTip, badgeTip } from './tips.mjs'
+import { hoverTips } from './hints.mjs'
+import { W, H, U } from './layout.mjs'
 import { screens } from './screens.mjs'
 import { pagePanel } from './panel.mjs'
-import { status, warnings, nextStep, profile, plural } from './advice.mjs'
+import { status, warnings, nextStep, profile, plural, words } from './advice.mjs'
 import { svgGlyph, goodIcon } from './glyphs.mjs'
 import { vault } from './saves.mjs'
 
@@ -440,6 +443,12 @@ function adjustments() {
 
 // ---------------------------------------------------------------- drawing a menu
 const mgr = management({
+  tab(pages) {
+    trail.length = 0
+    mode = 'overview'
+    mgr.reset(pages)
+    arrive('overview')
+  },
   refresh: (returning = false) => {
     vr.reset()
     draw(returning)
@@ -610,21 +619,76 @@ function health(i) {
     's'
   )
 }
+// In a headset the list something was chosen from stays on the left, and what was
+// chosen is on the right. Without a list, that is the main menu.
+const nameOf = (m, i, v) => [m, i, v.page, v.depth, m === 'lesson' ? lesson : ''].join('/')
+const deepest = (pages, top) => pages.findLastIndex((v, i) => i < top && lists.has(v.page)) + 1
+function companion(screen, ctx) {
+  const all = mgr.pages(),
+    from = trail.at(-1)
+  let pages = [{ page: 'sites', data: {} }],
+    leave = () => (trail.length = 0)
+  if (mode === 'overview') {
+    if (all.length === 1 && lists.has(all[0].page)) return
+    if (!all.length) {
+      // Beside the main menu, whatever needs attention.
+      const news = [{ page: 'history', data: {} }],
+        view = mgr.beside(ctx, news, () => mgr.reset([...news]))
+      return Object.assign(view, { list: screen, tabs: null, canBack: false, canClose: false })
+    }
+    pages = all.slice(0, deepest(all, all.length - 1))
+    leave = () => {}
+  } else if (from?.mode === 'overview') {
+    const n = deepest(from.pages, from.pages.length)
+    if (n) {
+      pages = from.pages.slice(0, n)
+      leave = () => trail.pop()
+    }
+  }
+  const list = mgr.beside({ ...ctx, mode: 'overview', id: -1 }, pages, () => {
+    leave()
+    mode = 'overview'
+    id = -1
+    board.highlight(-1)
+    mgr.reset([...pages])
+  })
+  const chosen = list.rows.find(
+    (r) =>
+      ['link', 'tile', 'act'].includes(r.kind) &&
+      (r.label === screen.title || r.label.startsWith(screen.title + ',') || (r.tip ?? '') === screen.title),
+  )
+  if (chosen) chosen.chosen = true
+  Object.assign(list, {
+    canBack: false,
+    canClose: !!worker,
+    returning: true,
+    id: nameOf('overview', -1, list),
+  })
+  return Object.assign(screen, { list, tabs: null, canClose: false })
+}
 function draw(returning = false) {
   if (mode && settled(mode) && !s) return
   let screen = null
-  if (settled(mode)) screen = mgr.render({ s, id, mode, tick, near, buildings: B, health, xr: presenting() })
+  const ctx = { s, id, mode, tick, near, buildings: B, health, xr: presenting() }
+  if (settled(mode)) screen = mgr.render(ctx)
   else if (mode) screen = system(mode)
   marks.follow(screen?.who ?? -1)
   if (screen) {
     inspectRoom(!!screen.inside)
     if (screen.inside) interior.show(id, s.sites[id])
     else interior.close()
-    screen.id = [mode, id, screen.page, screen.depth, mode === 'lesson' ? lesson : ''].join('/')
+    screen.id = nameOf(mode, id, screen)
     screen.name = mode
     screen.canBack = trail.length > 0 || !!screen.depth
     screen.canClose = !!worker
     screen.returning = returning
+  }
+  if (screen && presenting() && settled(mode)) {
+    const pair = companion(screen, ctx)
+    if (pair && pair !== screen) {
+      pair.id = nameOf('overview', -1, pair)
+      screen = pair
+    }
   }
   // Nobody can see the page from inside the headset, so leave it alone.
   if (!presenting()) {
@@ -687,14 +751,18 @@ function strip(now, alerts, step, bell) {
     let li = goods.get(g.key)
     if (!li) {
       li = document.createElement('li')
-      li.title = g.key
+      li.dataset.tip = explain({ label: g.key, icon: g.icon })
+      li.dataset.good = g.key
       li.append(svgGlyph(g.icon), document.createElement('span'))
       goods.set(g.key, li)
       $('goods').append(li)
     }
     li.className = g.tone || ''
     write(li.lastChild, String(g.n))
-    li.setAttribute('aria-label', g.n + ' ' + g.key.toLowerCase())
+    li.setAttribute(
+      'aria-label',
+      g.n + ' ' + g.key.toLowerCase() + (words[g.tone] ? ', ' + words[g.tone] : ''),
+    )
   }
   const count = $('count')
   if (!count.firstChild) count.append(document.createElement('b'), document.createElement('span'))
@@ -739,9 +807,26 @@ function target(ray) {
   if (hit?.mesh === board.town) return board.buildingAt(hit.vertex)?.id
   if (hit?.mesh === board.land) return SPOT + board.spotAt(hit.vertex).key
 }
+// People are numbered from here up when they are pointed at.
+const PERSON = 5000
 // A few words on whatever is being pointed at.
 function about(i) {
-  if (i < SPOT) return profile(s, i)
+  if (i >= PERSON) {
+    const who = i - PERSON,
+      need = marks.badge(who),
+      at = marks.place(who)
+    return {
+      title: names[who] + ', ' + s.crew[who].role,
+      line: s.hp[who] + ' HP. ' + (s.crew[who].intent || s.jobs[who]?.label || health(who)),
+      icon: need?.[0] || 'people',
+      tint: need?.[1] || '#40ffde',
+      tone: s.hp[who] > 70 ? '' : s.hp[who] > 35 ? 'warn' : 'bad',
+      rank: '',
+      tip: badgeTip[need?.[0]] || 'Bars: health, then food, then water.',
+      at: at && { x: at[0], y: at[1], tall: 5 },
+    }
+  }
+  if (i < SPOT) return { ...profile(s, i), tip: placeTip(s.sites[i], s.hub === i) }
   const p = survey(s, board.spots[i - SPOT], tick, names)
   return { ...p, icon: p.icon || goodIcon(p.good) }
 }
@@ -758,13 +843,18 @@ function hover(ray, e) {
   label.hidden = e?.pointerType !== 'mouse'
   if (label.hidden) return
   const p = about(b)
-  if (label.dataset.for !== p.title + p.line) {
-    label.dataset.for = p.title + p.line
+  if (label.dataset.for !== p.title + p.line + p.tip) {
+    label.dataset.for = p.title + p.line + p.tip
     const name = document.createElement('b'),
       line = document.createElement('span')
     name.textContent = p.title
     line.textContent = p.line
     label.replaceChildren(name, line)
+    if (p.tip) {
+      const tip = document.createElement('i')
+      tip.textContent = p.tip
+      label.append(tip)
+    }
   }
   const r = view.getBoundingClientRect(),
     x = Math.min(e.clientX - r.left + 16, r.width - label.offsetWidth - 8),
@@ -914,6 +1004,13 @@ const vr = immersive(scene, board, {
     vibration: prefs.vibration,
   }),
   describe: (i) => (s ? about(i) : null),
+  // Who is under the dot, given a place on the map.
+  person(point) {
+    if (!s) return -1
+    const at = root.worldToLocal(hitPoint.copy(point)),
+      who = marks.near(at.x / U + W / 2, H / 2 - at.y / U)
+    return who < 0 ? -1 : PERSON + who
+  },
   cue: audio.cue,
   back,
   close: () => go(worker ? '' : 'home'),
@@ -946,6 +1043,7 @@ const hands = controllers(scene, head, renderer, root, grab, index, bell, {
   frame: vr.frame,
   hidePointers: vr.hidePointers,
 })
+hoverTips()
 $('ring').onclick = bell
 $('toggle').onclick = toggle
 $('pace').onclick = () => {

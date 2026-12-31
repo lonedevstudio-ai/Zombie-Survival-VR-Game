@@ -1,5 +1,6 @@
 // Walk through every menu there is and press everything on it. Words must make
 // sense, every button must do something, and the village must accept each order.
+import { explain } from '../tips.mjs'
 import assert from 'node:assert/strict'
 import { m, step, start, advance, fixture, read, site, msg, buildings } from './harness.mjs'
 import { management } from '../management.mjs'
@@ -33,6 +34,10 @@ function check(screen, where) {
     assert(!strange.test(t), where + ' ' + what + ': ' + t)
   }
   text(screen.title, 'title')
+  if (screen.tabs) {
+    assert(screen.tabs.filter((t) => t.on).length <= 1, where + ' tabs')
+    for (const t of screen.tabs) assert(explain(t), where + ' tab ' + t.label)
+  }
   assert(screen.title, where + ' has a title')
   text(screen.desc, 'desc')
   text(screen.foot, 'foot')
@@ -43,6 +48,9 @@ function check(screen, where) {
     text(r.sub, 'sub')
     if (r.tag !== undefined) text(r.tag, 'tag')
     if (r.icon) assert(glyphs[r.icon], where + ' icon ' + r.icon)
+    // Anything that can be pressed can say what it is.
+    if (screen.tabs && kinds[r.kind].length && r.icon)
+      assert(explain(r), where + ' has nothing to say about ' + r.label)
     for (const k of kinds[r.kind]) assert.equal(typeof r[k], 'function', where + ' ' + r.label)
     if (r.kind !== 'chips') assert(r.label, where + ' row without words')
     if (r.fill !== undefined) assert(r.fill >= 0 && r.fill <= 1.0001, where + ' ' + r.label + ' ' + r.fill)

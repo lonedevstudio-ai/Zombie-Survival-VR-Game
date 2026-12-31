@@ -1,0 +1,186 @@
+// What everything is, in a sentence. The headset and the page both read this one
+// table, so a control is explained the same way wherever it is met.
+import { sectors, names } from './economy.mjs'
+import { goodIcon } from './glyphs.mjs'
+
+// By name, for anything whose name always means the same thing.
+const named = {
+  Home: 'The main menu: what to do next, and everything that is not on another tab.',
+  Survivors: 'Everybody you have, with whoever needs help first.',
+  Stores: 'Everything you own, and where it is kept.',
+  Routes: 'Goods being carried from one building to another.',
+  Buildings: 'Every building you hold, and what it is doing.',
+  Alerts: 'What needs you now, and the latest news. Press one to go there.',
+  Research: 'Studies that open better buildings, workstations and goods.',
+  Families: 'Homes, children, and who is expecting.',
+  Outbreak: 'How many zombies there are, and how strong they have become.',
+  'Main settlement': 'Your home base. Set here how people behave when they are free.',
+  'Settlement research': 'Studied only at home, and good for the whole village.',
+  Groups: 'People in a group go about together and help each other.',
+  Weapons: 'Who is armed, and what is in store.',
+  Crew: 'People posted here speed up all the work done here.',
+  'Building work': 'Walls, upgrades, storage and defences.',
+  'Make things': 'Everything this building can make.',
+  Workstations: 'Each one can be improved. Better ones work faster and make more.',
+  Housing: 'Beds, and room for families.',
+  'Power and water': 'What this building uses, and what it has.',
+  'Supply routes': 'Goods being carried to and from this building.',
+  Efficiency: 'How much faster work goes because of the people posted here.',
+  Food: 'Everybody eats once every two minutes. With none, they slowly die.',
+  Water: 'Everybody drinks once every two minutes. With none, they slowly die.',
+  Rations: 'Food that lasts twice as long as a fresh meal.',
+  Medicine: 'Treats infected bites at a clinic.',
+  Wood: 'Cut from trees. Used for walls and most early building.',
+  Stone: 'Broken from rocks. Used for walls.',
+  Metal: 'Taken from old machines, or made at a Forge.',
+  Planks: 'Sawn from wood at a Construction Workshop.',
+  Ammo: 'Every shot uses one. People with guns pick it up at your bases.',
+  Notes: 'Written at a Research Laboratory. Later studies need them.',
+  Fuel: 'Burnt by generators, vans and trucks.',
+  'Game menu': 'Speed, options, help, saving and leaving.',
+}
+// By icon, for everything else.
+const pictured = {
+  food: 'Something to eat.',
+  water: 'Something to drink.',
+  wood: 'A building material.',
+  stone: 'A building material.',
+  metal: 'Metal, or something made from it.',
+  medical: 'To do with bites, wounds and medicine.',
+  weapon: 'To do with weapons and fighting.',
+  ammo: 'Every shot uses one. People with guns pick it up at your bases.',
+  shield: 'Armour or defences.',
+  wall: 'The strength of the walls. At nothing they are down, and zombies get in.',
+  people: 'People: who is here, or who can do this.',
+  zombie: 'Zombies nearby, inside, or roaming the village.',
+  bed: 'Beds decide how many people can join you.',
+  stores: 'What is on the shelves, and how much room there is.',
+  power: 'Electricity. The best workstations need it.',
+  route: 'Goods on the move.',
+  research: 'A study. Each one opens something new.',
+  clock: 'Time, or work that is under way.',
+  sun: 'Daytime. Zombies are fewer, and weaker.',
+  moon: 'Night. Zombies hit twice as hard and come to your walls.',
+  heart: 'Health. At nothing they die.',
+  school: 'Skill. It grows with work and training.',
+  family: 'Families and children.',
+  star: 'The main settlement.',
+  craft: 'Something made at a workstation.',
+  shelter: 'A building.',
+  danger: 'Something is wrong here.',
+  lock: 'Not open yet. Choose it to see what it needs.',
+  next: 'The most useful thing to do now.',
+  hand: 'Done by hand, out on the map.',
+  scavenge: 'Search the rooms for supplies.',
+  claim: 'Make this building one of yours.',
+  farm: 'Growing food.',
+  anvil: 'Shaping metal.',
+  bell: 'To do with alarms and news.',
+  radio: 'Calls for new people, and news from further off.',
+  map: 'The village, and who knows their way around it.',
+  site: 'What this building is, or could become.',
+  options: 'Settings and improvements.',
+  check: 'Done, or ready.',
+  plus: 'Add something new.',
+  back: 'Go back, or call somebody back.',
+  exit: 'Where goods are collected from.',
+  close: 'Stop this.',
+  trash: 'Remove this for good.',
+  play: 'Start it.',
+  fast: 'How fast, or how often.',
+  menu: 'More choices.',
+}
+// Buttons that are only a picture, or stand alone.
+const buttons = {
+  back: 'Back to the page before.',
+  close: 'Close the menu.',
+  earlier: 'The page before.',
+  later: 'The next page.',
+  menu: 'Open the main menu.',
+  bell: 'Ring the bell. Everybody runs for shelter, and zombies come to the noise.',
+  toggle: 'Stop and start time.',
+  faster: 'How fast time goes.',
+  message: 'What to look at next. Press it to go there.',
+  list: 'Back to the whole list.',
+}
+// The page names its own buttons.
+const onPage = {
+  settings: 'Speed, options, help and saving.',
+  base: 'Survivors, stores, routes and buildings.',
+  enter: 'Play in a headset.',
+  room: 'Play in a headset, with the map in your own room.',
+  back: buttons.back,
+  close: buttons.close,
+  toggle: buttons.toggle,
+  pace: buttons.faster,
+  ring: buttons.bell,
+  less: 'Zoom out.',
+  more: 'Zoom in.',
+  rotate: 'Turn the map.',
+  home: 'Put the map back in the middle.',
+}
+const kinds = {
+  toggle: 'Turns on and off.',
+  pick: 'Choose one.',
+  step: 'Less on the left, more on the right.',
+}
+const parts = {
+  quick: 'Starts straight away, without opening it.',
+  less: 'Less.',
+  more: 'More.',
+}
+// What a place does, for the name tag over its roof.
+const trade = [
+  'Saws planks and builds defences.',
+  'Smelts and shapes metal.',
+  'Treats bites and wounds.',
+  'Grows food.',
+  'Makes weapons and ammo.',
+  'Writes notes for research.',
+  'Sleeps and trains people.',
+  'Holds more, and speeds up deliveries.',
+  'Makes electricity.',
+  'Collects and cleans water.',
+  'Keeps carts and trucks.',
+  'Calls for new survivors.',
+  'Gives orders that speed up work.',
+]
+export const placeTip = (q, home) =>
+  home
+    ? 'Home. Free people wait here.'
+    : q.sector >= 0
+      ? trade[q.sector]
+      : q.owned
+        ? q.wall
+          ? 'Yours. Choose what it becomes.'
+          : 'Yours. It needs walls.'
+        : q.threat
+          ? 'Clear it before you search it.'
+          : q.looted
+            ? 'Take it over to use it.'
+            : 'Search it for supplies.'
+// The badge over somebody's head, by its icon.
+export const badgeTip = {
+  medical: 'Bitten. Get them to a base.',
+  water: 'Thirsty. Needs water soon.',
+  food: 'Hungry. Needs food soon.',
+  clock: 'Free, and waiting for work.',
+}
+export const control = (id) => onPage[id] || ''
+const good = Object.fromEntries(
+  sectors.flatMap((f) => f.recipes.flatMap((r) => Object.keys(r.out).map((k) => [k, f.title]))),
+)
+// One row of a menu, or one part of it. A plain word is a button of its own.
+export function explain(row, part = null) {
+  if (typeof row === 'string') return buttons[row] || ''
+  if (!row) return ''
+  if (row.tip) return row.tip
+  if (part !== null && parts[part]) return parts[part]
+  if (named[row.label]) return named[row.label]
+  // A row of a list: somebody, or somewhere.
+  if (names.includes(row.label?.split(',')[0])) return 'One of your people. The bar is their health.'
+  if (/ \d\d$/.test(row.label || '')) return 'A building. Press it to see what can be done there.'
+  const key = row.label?.replace(/ /g, '')
+  if (good[key]) return 'Made at a ' + good[key] + '. ' + (pictured[goodIcon(key)] || '')
+  return pictured[row.icon] || kinds[row.kind] || ''
+}

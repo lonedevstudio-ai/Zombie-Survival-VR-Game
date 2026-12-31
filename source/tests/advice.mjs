@@ -70,8 +70,12 @@ const dusk = (tick) => warnings(t, tick).some((a) => a.icon === 'moon')
 assert(!dusk(100) && dusk(5800) && !dusk(6500))
 const now = status(t, 100)
 assert.equal(now.people, 5)
-assert.equal(now.goods.length, 5)
-assert(now.goods.every((g) => !g.tone))
+assert.equal(now.goods.length, 6)
+assert(
+  now.goods.every((g) => !g.tone || g.tone === 'good'),
+  'nothing is low',
+)
+assert(now.change > 0 && now.change < 1020 && now.lasts.Food > 1)
 assert.equal(profile(t, 5).rank, 'I')
 assert.match(profile(t, 9).line, /Not searched yet|zombies? inside/)
 assert.deepEqual(Object.keys(summarise({ s: t, tick: 0, time: 1 })), [

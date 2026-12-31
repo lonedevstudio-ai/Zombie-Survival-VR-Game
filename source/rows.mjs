@@ -81,6 +81,7 @@ export const visible = (rows, steps = 200) =>
       more,
       options,
       items,
+      chosen,
     }) => [
       kind,
       label,
@@ -99,6 +100,7 @@ export const visible = (rows, steps = 200) =>
       !more,
       options?.map((o) => [o.text, o.on]),
       items,
+      chosen,
     ],
   )
 // Every control on a row, so a pointer, a finger or a key can press the right part.

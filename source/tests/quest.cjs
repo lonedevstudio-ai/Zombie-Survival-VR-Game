@@ -107,7 +107,12 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
       await p.evaluate((side) => quest.hands[side].updatePinchValue(0), side)
       await wait(260)
     },
-    spot: (label, part = null, on = 'Alderwick hologram') =>
+    // On either page of the open menu, unless told where to look.
+    spot: async (label, part = null, on) =>
+      on
+        ? q.find(label, part, on)
+        : (await q.find(label, part, 'Alderwick hologram')) || (await q.find(label, part, 'Details')),
+    find: (label, part, on) =>
       p.evaluate(
         ([label, part, on]) => {
           const mesh = lab.scene.getObjectByName(on),
@@ -116,7 +121,8 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
               mesh.visible &&
               rects.find(
                 (r) =>
-                  (typeof r.row === 'string' ? r.row === label : r.row.label.includes(label)) &&
+                  !r.still &&
+                  (typeof r.row === 'string' ? r.row === label : r.row.label?.includes(label)) &&
                   (r.part ?? null) === part,
               )
           if (!r) return null
@@ -142,7 +148,7 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
           await wait(150)
           return q.pull(side)
         }
-        const next = !on && (await q.spot('later'))
+        const next = !on && ((await q.find('later', null, 'Details')) || (await q.spot('later')))
         if (!next) break
         await q.aim(side, next, from)
         await wait(120)
@@ -275,7 +281,30 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     const tree = await q.p.evaluate(() => lab.s.wanted[0])
     assert.equal(await q.p.evaluate((k) => lab.board.spots[k].kind, tree), 'tree')
     await q.p.waitForFunction((k) => lab.s.cut[k] !== undefined, tree, { timeout: 60000 })
-    console.log('Controllers: tabs, and a tree chopped down on the map')
+    // The list stays on the left, and what is chosen opens on the right.
+    await q.tap('right', 'b-button')
+    const list = await q.find('Survivors', null, 'Alderwick hologram')
+    await q.p.waitForFunction(() => lab.scene.getObjectByName('Resource bar').visible)
+    const who = await q.p.evaluate(
+      () =>
+        lab.scene
+          .getObjectByName('Alderwick hologram')
+          .userData.rects.find((r) => r.row.kind === 'link' && r.row.tag?.includes('HP')).row.label,
+    )
+    await q.press(who, { on: 'Alderwick hologram' })
+    await wait(300)
+    assert(await q.find('Post to a building', null, 'Details'), 'their page is on the right')
+    const after = await q.find('Survivors', null, 'Alderwick hologram')
+    assert(
+      list.every((v, k) => Math.abs(v - after[k]) < 0.01),
+      'and the list has not moved',
+    )
+    await q.press('Stores', { on: 'Alderwick hologram' })
+    await wait(300)
+    assert.equal(await q.find('Post to a building', null, 'Details'), null)
+    await q.press('close')
+    assert.equal((await q.look()).mode, '')
+    console.log('Controllers: tabs, a list beside its details, and a tree chopped down on the map')
     await q.rest()
     await q.aim('right', await q.roof(chapel), hand)
     await wait(200)

@@ -179,7 +179,12 @@ const board = buildBoard(),
     )
     assert.equal(v.depth, i ? 1 : 0, 'one press back to the start')
   }
-  assert.equal(show('building').tabs, null)
+  assert.deepEqual(
+    show('building')
+      .tabs.filter((t) => t.on)
+      .map((t) => t.label),
+    ['Buildings'],
+  )
   assert.equal(drawn, names.length)
   console.log('Tabs:', names.join(', '))
 }

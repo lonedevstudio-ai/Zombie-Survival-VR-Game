@@ -8,6 +8,9 @@
   --ink: #f2f2e8;
   --dim: #b4c7bf;
   --amber: #f5bf70;
+  /* Chosen, or best to press. Amber and red are kept for trouble. */
+  --go: #8fdff0;
+  --good: #74e99a;
   --mint: #61edce;
   --bad: #ff8a70;
   --warn: #ffc56e;
@@ -214,6 +217,7 @@ canvas {
   list-style: none;
 }
 #goods li {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -222,6 +226,10 @@ canvas {
   width: 17px;
   height: 17px;
   color: #8fb0a8;
+}
+#goods .good,
+#goods .good svg {
+  color: var(--good);
 }
 #goods .warn,
 #goods .warn svg {
@@ -278,6 +286,25 @@ canvas {
 }
 #label span {
   color: var(--dim);
+}
+#label i {
+  display: block;
+  max-width: 300px;
+  white-space: normal;
+  color: #cfe9ea;
+}
+#tip {
+  position: fixed;
+  z-index: 9;
+  max-width: 270px;
+  padding: 7px 11px;
+  border-radius: 7px;
+  background: #e4f7f8;
+  color: #08252d;
+  font-size: 14px;
+  line-height: 1.35;
+  box-shadow: 0 4px 18px #050d0e99;
+  pointer-events: none;
 }
 nav {
   position: absolute;
@@ -397,9 +424,30 @@ nav output {
   font-size: 12.5px;
 }
 #tabs button[aria-current='page'] {
-  background: #ffc572;
-  border-color: #ffc572;
-  color: #2a1c08;
+  background: var(--go);
+  border-color: var(--go);
+  color: #05262f;
+}
+#tabs button {
+  position: relative;
+}
+#tabs :is(.warn, .bad)::after {
+  content: '!';
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  font:
+    800 12px/17px system-ui,
+    sans-serif;
+  text-align: center;
+  background: var(--warn);
+  color: #1b0f08;
+}
+#tabs .bad::after {
+  background: var(--bad);
 }
 #scroll {
   overflow: auto;
@@ -501,25 +549,25 @@ button.row {
   padding: 8px 11px;
   gap: 10px;
 }
-/* One amber button at a time marks the best next move. */
+/* One bright button at a time marks the best next move. */
 .row.primary,
 .split.primary .main {
-  background: var(--amber);
-  color: #251b0c;
+  background: var(--go);
+  color: #05262f;
 }
 .row.primary > svg,
 .split.primary .main > svg,
 .row.primary small,
 .split.primary .main small {
-  color: #4a3414;
+  color: #1c4a56;
 }
 .row.primary:after {
-  border-color: #6d4f22 !important;
+  border-color: #1d5c6b !important;
 }
 @media (hover: hover) {
   button.row.primary:hover,
   .split.primary .main:hover {
-    background: #ffd391;
+    background: #b5ecf8;
   }
 }
 .row.danger b,
@@ -549,7 +597,7 @@ button.row {
 }
 .row.good em,
 .row.good > svg {
-  color: #7fe6bd;
+  color: var(--good);
 }
 .row.warn em {
   color: var(--warn);
@@ -568,13 +616,13 @@ button.row {
   background: #7fb3a9;
 }
 .good > .fill {
-  background: #4bd6a4;
+  background: var(--good);
 }
 .warn > .fill {
-  background: #ffb454;
+  background: var(--warn);
 }
 .bad > .fill {
-  background: #ff6a52;
+  background: var(--bad);
 }
 .filled {
   overflow: hidden;
@@ -641,7 +689,13 @@ div.chips {
   color: #86b9b0;
 }
 .chip.good svg {
-  color: #7fe6bd;
+  color: var(--good);
+}
+/* Never by colour alone. */
+.chip:is(.warn, .bad)::after,
+#goods :is(.warn, .bad)::after {
+  content: '!';
+  font-weight: 800;
 }
 .chip.warn,
 .chip.warn svg {
@@ -866,7 +920,7 @@ div.chips {
     border-radius: 16px 16px 0 0;
     border-width: 1px 0 0;
   }
-  .panel:not(.opening) :is(nav, #hint, #goods) {
+  .panel:not(.opening) :is(nav, #hint, [data-good='Stone'], [data-good='Metal']) {
     display: none;
   }
   .panel:not(.opening) #status {

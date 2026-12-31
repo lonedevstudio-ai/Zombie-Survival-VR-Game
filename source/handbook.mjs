@@ -18,7 +18,7 @@ import {
 import { branches, studies, installations, professions, thresholds, ranks, roman, slug } from './catalog.mjs'
 import { nextCosts, benchCosts, result, field } from './rules.mjs'
 import { hands, guns, armour, word, POUCH } from './kit.mjs'
-import { range, SWING, FISTS, SHOT_HEARD } from './combat.mjs'
+import { range, SWING, FISTS, SHOT_HEARD, WITNESS } from './combat.mjs'
 import { STEPS_HEARD } from './behaviour.mjs'
 import { WIN, FLOOR, LAST_STAND } from './mindset.mjs'
 import { TABLE } from './town.mjs'
@@ -230,7 +230,9 @@ section(
     ),
     card(
       'Hidden bites',
-      'Somebody infected who comes in among others may own up to it or hide it. It is an even chance. Whoever owns up is treated. Whoever hides it carries on as usual while their health runs down. The others may notice as it gets worse. To be sure, open whoever it is and choose Tell the others. Anyone who dies indoors gets up in there, with whoever else is inside. If the bite was known they are ready for it. If not, it strikes first.',
+      'Somebody infected who comes in among others may own up to it or hide it. It is an even chance, unless their group was within ' +
+        WITNESS +
+        ' metres and saw it happen, in which case everyone knows. Whoever owns up is treated. Whoever hides it carries on as usual while their health runs down. The others may notice as it gets worse. To be sure, open whoever it is and choose Tell the others. Anyone who dies indoors gets up in there, with whoever else is inside. If the bite was known they are ready for it. If not, it strikes first.',
     ),
     card('Treatment', 'The bitten go to the nearest base they know, and to a clinic if there is one.', [
       ['Nothing in store', 'About a minute and a half'],

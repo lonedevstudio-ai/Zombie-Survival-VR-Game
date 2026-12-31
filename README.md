@@ -50,7 +50,7 @@ Zombies run at anyone they can see, across open ground as well as roads. When th
 - The bell draws them to the chapel for 18 seconds, then needs a minute's rest.
 - Noise carries. A gunshot brings zombies from 35 metres, and running from 9. Survivors know it: they slip away at a walk when nothing is close, and use a melee weapon instead of a gun when that gives them the better chance.
 - Everyone has a food bar and a water bar. Once one is empty they slowly lose health until they eat or drink. Anyone free walks to a base that has some.
-- Somebody bitten who goes in among others may show the bite or hide it. If they die indoors they get up in there, and a hidden bite takes the others by surprise. The others may notice as it gets worse. To be sure, open whoever is hiding one and choose **Tell the others**.
+- Somebody bitten who goes in among others may show the bite or hide it, but nobody can hide one from a group that was with them when it happened. If they die indoors they get up in there, and a hidden bite takes the others by surprise. The others may notice as it gets worse. To be sure, open whoever is hiding one and choose **Tell the others**.
 
 ## Groups and buildings
 

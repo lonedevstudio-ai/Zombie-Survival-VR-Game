@@ -1,7 +1,7 @@
 // Bites, blows, shots, and the walls in between. Called once a tick.
 import { names, title, daytime, refill, levels } from './economy.mjs'
 import { nodes } from './layout.mjs'
-import { protectedSite } from './rules.mjs'
+import { protectedSite, groupOf } from './rules.mjs'
 import { armed, fires, blow, shot, stops, wear, word, guns, hands } from './kit.mjs'
 import { win } from './mindset.mjs'
 export const REACH = 2.4,
@@ -15,7 +15,9 @@ export const SWING = 14,
   // How far off a gunshot brings them.
   SHOT_HEARD = 35,
   // What a cornered person can do with bare hands.
-  FISTS = 18
+  FISTS = 18,
+  // How close the rest of a group must be to see one of them bitten.
+  WITNESS = 15
 export function combat(s, B, sim, near, { note, lost, town, leave }) {
   const d = sim.data
   const away = (a, z) => {
@@ -112,6 +114,10 @@ export function combat(s, B, sim, near, { note, lost, town, leave }) {
     if (blow(kit)) worn(i, kit.hand ? 'hand' : 'gun')
     return true
   }
+  const witnessed = (i) =>
+    groupOf(s, i)?.members.some(
+      (k) => k !== i && s.hp[k] && Math.hypot(d[k * 9] - d[i * 9], d[k * 9 + 1] - d[i * 9 + 1]) < WITNESS,
+    )
   function hurt(i, amount) {
     const care = (s.care[i] ??= { infected: false }),
       kit = s.crew[i].kit,
@@ -128,6 +134,11 @@ export function combat(s, B, sim, near, { note, lost, town, leave }) {
     if (sim.rand() < (s.learned.infection2 ? 0.54 : 0.65) && !care.infected) {
       care.infected = true
       care.since = sim.tick
+    }
+    // A bite cannot be hidden from a group that saw it happen.
+    if (care.infected && !care.shown && s.hp[i] && witnessed(i)) {
+      care.shown = true
+      note('The group saw ' + names[i] + ' get bitten')
     }
     if (!s.hp[i]) lost(i)
   }

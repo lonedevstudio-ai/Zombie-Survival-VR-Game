@@ -65,7 +65,10 @@ const lessons = {
       ['Working together', 'Give one of them a job, and whoever is free goes along and helps.'],
       ['Going inside', 'People indoors leave the map. The number over the roof is how many are in there.'],
       ['How the walls are doing', 'The bar under the number. Blue is sound, then amber, then red.'],
-      ['Hidden bites', 'Somebody bitten may keep it quiet. Open them and tell the others, before they turn.'],
+      [
+        'Hidden bites',
+        'Somebody bitten may keep it quiet, unless their group saw. Open them to tell the others.',
+      ],
     ],
   ],
   weapons: [

@@ -269,3 +269,31 @@ function bitten() {
   assert(m.s.hp[1] || m.s.hp[2], 'two armed people can deal with one')
   console.log('Bites are shown or hidden, and whoever turns does so indoors', seen)
 }
+// A group that was there when it happened always knows. A stranger may not be told.
+function attack(grouped, seed) {
+  const v = calm(fixture()),
+    n = v.s.hp.length
+  site(v, 5, 0, 1, { Food: 80, Water: 80 })
+  v.seed = seed
+  for (const c of v.s.crew) c.kit = {}
+  v.agents.forEach((a, i) => i < n && (a.cool = i ? 1e8 : 0))
+  const z = v.agents[n]
+  Object.assign(z, { dead: false, safe: false, busy: false, free: true, hp: 1e6 })
+  v.data.splice(n * 9, 2, v.data[0] - 1, v.data[1])
+  if (grouped) v.s.groups = [{ key: 1, members: [0, 1, 2] }]
+  start(v)
+  for (let k = 0; k < 600 && m.s.hp[0] && !m.s.care[0]?.infected; k++) advance(1)
+  const care = m.s.care[0]
+  return m.s.hp[0] && care?.infected ? care.shown : null
+}
+{
+  const seen = [0, 0]
+  for (let n = 1; n <= 20; n++) {
+    const known = attack(true, n * 7919),
+      alone = attack(false, n * 7919)
+    if (known !== null) assert.equal(known, true, 'the group knows') || seen[0]++
+    if (alone !== null) assert.equal(alone, undefined, 'nobody else has been told yet') || seen[1]++
+  }
+  assert(seen[0] > 3 && seen[1] > 3, String(seen))
+  console.log('A group sees its own bitten', seen)
+}

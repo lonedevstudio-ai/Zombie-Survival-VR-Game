@@ -114,6 +114,7 @@ export function warnings(s, tick) {
       })
     else if (j?.stalled) add('warn', 'power', title(j.id, s.sites[j.id]) + ' has no power', { id: j.id })
   })
+  if (s.trader) add('good', 'route', 'Traders from ' + s.trader.from + ' are at the gate', { page: 'trader' })
   const time = daytime(tick, s.clockOffset)
   if (!time.night && time.hour >= 19)
     add('warn', 'moon', 'Night is close. The streets fill up, and zombies hit twice as hard')

@@ -29,9 +29,12 @@ import {
   HABITS,
   LEARNED,
   studied,
+  totals,
 } from './rules.mjs'
 import { capacity, reservedPeople, atTime } from './chronicle.mjs'
 import { armed, equip, wants, word } from './kit.mjs'
+import { worth, danger, along, spoils, bargain, camps, burden, SHORT, STAY } from './trade.mjs'
+import { yardAt, beside } from './yards.mjs'
 import { kinds, grown, worker, kindOf } from './harvest.mjs'
 const plain = (good) => slug(good).toLowerCase()
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -45,17 +48,31 @@ const award = (c, k, n) => {
   if (k) c.xp[k] = Math.min(100, (c.xp[k] || 0) + n)
 }
 const byPriority = (a, b) => b.priority - a.priority || a.key - b.key
+// Routes the player set come before anything automatic. After that, whatever is
+// scarcest goes first.
+const byNeed = (a, b) =>
+  b.priority - a.priority || !!a.auto - !!b.auto || (b.worth || 0) - (a.worth || 0) || a.key - b.key
 const reservedOutput = (s, id) => {
   const j = busy(s, id)
   return Math.max(count(j?.out || {}), count(j?.cost || {}))
 }
 // How far people will go for a meal, in metres, and what one pair of hands carries.
 export const TABLE = 45
+// The least a stock rule sends at once.
+const FAIR = 4
 // The most spots that can be marked at once.
 export const WANTED = 40
-export const load = (c) => 4 + skill(c, 'Supply runner')
-export function settlement(s, B, sim, near, { note, release, path, road, scuffle, lost, spots, reach }) {
+export const load = (c) => 5 + skill(c, 'Supply runner')
+export function settlement(
+  s,
+  B,
+  sim,
+  near,
+  { note, release, path, road, scuffle, lost, spots, reach, ambush },
+) {
   const sites = s.sites
+  s.nextTrader ??= sim.tick + 4000
+  s.nextAmbush ??= sim.tick + 2400
   const buff = (key, id) =>
     s.buffs[key]?.until > sim.tick && (s.radio || dist(B[id], B[s.buffs[key].id]) <= 48)
   const at = (i, id) => s.jobs[i]?.arrived && s.jobs[i].id === id && !unwell(s, i) && s.hp[i]
@@ -72,14 +89,19 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
   function onSite(i, id, op = 'standby') {
     walk(i, { id, op, label: op === 'guard' ? 'Guard duty' : 'On station', total: 0, done: 0 })
   }
+  // Walking beside a courier whose route they have been given to look after.
+  const guarding = (i) => {
+    const key = groupOf(s, i)?.key
+    return key !== undefined && s.jobs.some((j) => j?.op === 'trade' && j.escort === key)
+  }
   function choose(id, r, haul = false) {
     // Everybody is to stay in, so only what can be done at home is started.
-    if (s.habits.lock && homeOf(s) >= 0 && id !== s.hub) return -1
+    if (s.habits.lock && homeOf(s) >= 0 && (haul || id !== s.hub)) return -1
     let best = -Infinity,
       who = -1
     for (let i = 0; i < s.crew.length; i++) {
       const c = s.crew[i]
-      if (!free(s.jobs[i]) || !s.hp[i] || s.care[i]?.route) continue
+      if (!free(s.jobs[i]) || !s.hp[i] || s.care[i]?.route || guarding(i)) continue
       if (haul) {
         if (c.home !== -1 && c.role !== 'Supply runner' && c.home !== id) continue
       } else if (!qualified(s, id, i, r)) continue
@@ -135,6 +157,28 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       return
     }
     if (op === 'gather') return want(c.spot)
+    if (op === 'escort') {
+      const r = s.routes.find((r) => r.key === c.key)
+      if (!r || (c.group != null && !s.groups.some((g) => g.key === c.group))) return
+      if (c.group == null) delete r.escort
+      else r.escort = c.group
+      return note(
+        c.group == null
+          ? 'No escort for ' + plain(r.good) + ' any more'
+          : 'Group ' + c.group + ' will walk with the ' + plain(r.good),
+      )
+    }
+    if (op === 'rule') {
+      if (!resources.includes(good)) return
+      if (c.keep == null) delete s.rules[good]
+      else s.rules[good] = Math.max(0, Math.min(500, c.keep | 0))
+      return note(
+        c.keep == null
+          ? 'No stock rule for ' + plain(good)
+          : 'Keeping ' + s.rules[good] + ' ' + plain(good) + ' at home, and sharing out the rest',
+      )
+    }
+    if (op === 'swap') return swap(c.key)
     if (op === 'hub') {
       if (!q?.owned || !protectedSite(q)) return note('The main settlement needs walls around it')
       return settle(id)
@@ -288,6 +332,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       if (n > 0) a[k] = { target: Math.max(n, a[k]?.target || 0), priority: Math.max(p, a[k]?.priority || 0) }
     }
     for (const k in q.min) ask(k, q.min[k], q.priority[k] || 2)
+    if (id === homeOf(s)) for (const k in s.rules) ask(k, Math.min(s.rules[k], cap(q)), 1)
     for (const o of q.queue) {
       const r = spec(s, id, o.op)
       if (!r || lock(s, id, o.op, r) || met(q, o, r)) continue
@@ -311,6 +356,36 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
   }
   function met(q, o, r) {
     return o.target > 0 && (q.local[Object.keys(r.out)[0]] || 0) >= o.target
+  }
+  // A stock rule keeps so many of something at home and sends the rest on, always
+  // to whichever outpost has least. Home only sends what is a fair load over, and
+  // only asks for some back when it has fallen below, so nothing goes in circles.
+  function shareOut(requests, surplus) {
+    const home = homeOf(s)
+    if (home < 0 || sites[home].manual) return
+    for (const good of Object.keys(s.rules)) {
+      const spare = surplus(home, good)
+      if (spare < FAIR) continue
+      const have = (id) => (sites[id].local[good] || 0) + incoming(s, id, good),
+        posts = sites
+          .flatMap((q, id) =>
+            id !== home && q.owned && protectedSite(q) && !q.manual && room(s, id) >= FAIR ? [id] : [],
+          )
+          .sort((a, b) => have(a) - have(b) || a - b)
+      if (!posts.length) continue
+      const share = Math.ceil((spare + posts.reduce((n, id) => n + have(id), 0)) / posts.length),
+        to = posts[0]
+      requests.push({
+        id: home,
+        to,
+        good,
+        target: Math.max(have(to) + 1, share),
+        priority: 0,
+        key: 3e6 + to,
+        auto: true,
+        home: true,
+      })
+    }
   }
   // Nobody has any, so somebody makes some, or goes out and gathers it. What that
   // needs is looked for in the same way a moment later.
@@ -430,6 +505,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
         else provide(to, good, n)
       }
     }
+    shareOut(requests, surplus)
     // Whatever was found in a building nobody lives in is carried home, by a few
     // people at a time and after everything else. It stays put for a while first,
     // in case the building is wanted, because its walls will need the wood.
@@ -462,7 +538,9 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
             home: true,
           })
     }
-    for (const r of requests.sort(byPriority)) {
+    const have = totals(s)
+    for (const r of requests) if (r.auto) r.worth = worth(s, r.good, have[r.good] || 0)
+    for (const r of requests.sort(byNeed)) {
       const { id, to, good } = r,
         q = sites[id]
       if (s.jobs.some((j) => j?.op === 'trade' && j.good === good && j.to === to && j.id === id)) continue
@@ -510,6 +588,8 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
         routeKey: r.auto ? undefined : r.key,
         collectVehicle: garage >= 0,
         home: r.home,
+        ...(r.escort != null && s.groups.some((g) => g.key === r.escort) ? { escort: r.escort } : {}),
+        ...(garage >= 0 ? { vehicle: g.vehicle } : {}),
       }
       if (r.home) porters++
       walk(i, j, garage >= 0 ? garage : id)
@@ -592,7 +672,7 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       let who = -1,
         best = Infinity
       for (const [i, c] of s.crew.entries()) {
-        if (!s.hp[i] || !free(s.jobs[i]) || s.care[i]?.route || fleeing(i)) continue
+        if (!s.hp[i] || !free(s.jobs[i]) || s.care[i]?.route || fleeing(i) || guarding(i)) continue
         // The field crew go first, then whoever is waiting about at a base.
         const r = away({ x: sim.data[i * 9], y: sim.data[i * 9 + 1] }) + (c.home < 0 ? 0 : 60)
         if (r < best) {
@@ -645,12 +725,24 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     s.cut[j.spot] = sim.tick
     s.wanted = s.wanted.filter((k) => k !== j.spot)
     award(c, 'Supply runner', 1)
+    // Whatever they and their helpers cannot carry waits there for another trip.
+    const n = Math.min(j.n, load(c) * (1 + helpers(i, j)))
+    if (n < j.n)
+      s.drops.push({
+        key: s.nextDrop++,
+        pos: j.at.slice(),
+        id: j.id,
+        to: j.id,
+        good: j.good,
+        cargo: j.n - n,
+        auto: sim.tick + 50,
+      })
     walk(i, {
       op: 'trade',
       id: j.id,
       to: j.id,
       good: j.good,
-      cargo: j.n,
+      cargo: n,
       planned: 0,
       label: 'Deliver ' + j.good,
     })
@@ -709,9 +801,13 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
       dest = sites[to],
       r = s.routes.find((a) => a.key === j.routeKey)
     if (j.pickup) {
-      const n = s.drops.findIndex((d) => d.key === j.pickup)
-      if (n < 0) return release(i)
-      j.cargo = s.drops.splice(n, 1)[0].cargo
+      const drop = s.drops.find((d) => d.key === j.pickup)
+      if (!drop) return release(i)
+      j.cargo = Math.min(drop.cargo, load(s.crew[i]))
+      drop.cargo -= j.cargo
+      // Too much for one, so the rest waits for somebody else.
+      if (drop.cargo) Object.assign(drop, { assigned: null, auto: sim.tick + 20 })
+      else s.drops.splice(s.drops.indexOf(drop), 1)
       delete j.pickup
     } else if (j.collectVehicle) {
       const g = sites[j.garage]
@@ -754,6 +850,100 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
     }
     j.label = 'Deliver ' + good
     walk(i, j, to)
+  }
+  // Once a minute, fresh food that is not kept cool goes off. Only what is over a
+  // sensible amount, so a small store is always safe.
+  function rot() {
+    for (const q of sites) {
+      const n = spoils(q)
+      if (!n) continue
+      q.rot = (q.rot || 0) + n
+      const gone = Math.floor(q.rot)
+      if (!gone) continue
+      q.rot -= gone
+      use(q, 'Food', gone)
+    }
+  }
+  // Another camp comes to the gate by day, waits a while, and goes home.
+  function traders() {
+    const t = sim.tick,
+      home = homeOf(s),
+      { hour, night } = daytime(t, s.clockOffset)
+    if (s.trader) {
+      if (t < s.trader.until && home === s.trader.id && !night) return
+      note('The traders from ' + s.trader.from + ' have moved on')
+      s.trader = null
+      s.nextTrader = t + 6000 + Math.floor(sim.rand() * 5000)
+      return
+    }
+    if (t < s.nextTrader || home < 0 || night || hour > 16) return
+    const offers = bargain(s, home, totals(s), sim.rand)
+    if (!offers.length) {
+      s.nextTrader = t + 600
+      return
+    }
+    s.trader = { id: home, from: camps[Math.floor(sim.rand() * camps.length)], until: t + STAY, offers }
+    note('Traders from ' + s.trader.from + ' are at the gate of ' + title(home, sites[home]))
+  }
+  function swap(key) {
+    const o = s.trader?.offers.find((o) => o.key === key),
+      id = s.trader?.id,
+      q = sites[id]
+    if (!o || !o.left) return
+    const [give, n] = o.give,
+      [want, m] = o.want
+    if ((q.local[want] || 0) - reserved(s, id, want) < m)
+      return note('There is not enough ' + plain(want) + ' at ' + title(id, q))
+    if (room(s, id) + m < n) return note('There is no room for it at ' + title(id, q))
+    use(q, want, m)
+    credit(q.local, { [give]: n })
+    o.left--
+    note('Traded ' + m + ' ' + plain(want) + ' for ' + n + ' ' + plain(give))
+  }
+  // How dangerous each route is just now, and whether anybody is set upon.
+  function roads() {
+    const { night } = daytime(sim.tick, s.clockOffset),
+      out = []
+    for (let z = sim.people; z < sim.count; z++)
+      if (!sim.agents[z].dead) out.push([sim.data[z * 9], sim.data[z * 9 + 1]])
+    const peril = (id, to) => danger(dist(B[id], B[to]), night, along(B[id], B[to], out))
+    for (const r of s.routes) r.risk = Math.round(peril(r.id, r.to) * 100) / 100
+    if (sim.tick < s.nextAmbush) return
+    for (const [i, j] of s.jobs.entries()) {
+      if (j?.op !== 'trade' || !j.cargo || j.arrived || !s.hp[i] || j.id === j.to) continue
+      if (dist(B[j.id], B[j.to]) < SHORT) continue
+      const x = sim.data[i * 9],
+        y = sim.data[i * 9 + 1],
+        far = (id) => Math.hypot(B[id].x - x, B[id].y - y) > 14
+      if (!far(j.id) || !far(j.to)) continue
+      if (yardAt(s.yards, x, y) >= 0 || (s.yards || []).some((v) => beside(v.line, x, y).r < 12)) continue
+      const chance = 0.02 * peril(j.id, j.to) * (escorts(i, j).length ? 0.4 : 1)
+      if (sim.rand() >= chance) continue
+      const n = ambush(i, 2 + Math.floor(sim.rand() * 2))
+      if (!n) continue
+      s.nextAmbush = sim.tick + (night ? 1500 : 2600)
+      note(names[i] + ' has been ambushed on the way to ' + title(j.to, sites[j.to]))
+      return
+    }
+  }
+  // Those of the escort who are with the courier now.
+  const escorts = (i, j, within = 12) =>
+    j.escort == null
+      ? []
+      : (s.groups.find((g) => g.key === j.escort)?.members || []).filter(
+          (k) =>
+            k !== i &&
+            s.hp[k] &&
+            !unwell(s, k) &&
+            !s.jobs[k] &&
+            Math.hypot(sim.data[k * 9] - sim.data[i * 9], sim.data[k * 9 + 1] - sim.data[i * 9 + 1]) < within,
+        )
+  // How fast a load can go: slower by hand when it is heavy, and in step with
+  // an escort that has fallen a little behind.
+  function pace(i) {
+    const j = s.jobs[i]
+    if (j?.op !== 'trade') return 1
+    return burden(j) * (!escorts(i, j, 5).length && escorts(i, j, 30).length ? 0.55 : 1)
   }
   function utilities(burn) {
     const generators = []
@@ -1114,8 +1304,11 @@ export function settlement(s, B, sim, near, { note, release, path, road, scuffle
         }
     }
     if (sim.tick % 10 === 1) schedule()
+    if (sim.tick % 10 === 5) roads()
+    if (sim.tick % 100 === 7) traders()
+    if (sim.tick % 600 === 9) rot()
   }
-  return { command, tick, utilities, advance, buff, choose, schedule, recruit }
+  return { command, tick, utilities, advance, buff, pace, choose, schedule, recruit }
 }
 export function leaveGroup(s, who) {
   s.groups ??= []

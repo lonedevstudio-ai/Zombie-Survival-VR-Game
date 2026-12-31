@@ -418,6 +418,13 @@ export function behaviour(sim, s, B, trees, road) {
   // otherwise the lowest numbered, so that two never chase each other.
   function leader(i) {
     const m = mates(i)
+    // Looking after a loaded courier comes before anything else.
+    const key = groupOf(s, i)?.key,
+      ward =
+        key === undefined
+          ? -1
+          : s.jobs.findIndex((j, k) => k !== i && j?.op === 'trade' && j.escort === key && s.hp[k])
+    if (ward >= 0) return ward
     const working = m.find((k) => s.jobs[k] && !['standby', 'equip'].includes(s.jobs[k].op))
     if (working !== undefined) return working
     const first = Math.min(i, ...m.filter((k) => !s.jobs[k]))
@@ -550,7 +557,9 @@ export function behaviour(sim, s, B, trees, road) {
       }
     }
     // After dark, people with nothing to do go indoors.
-    if (a.escape?.rest && (j || !(night() || homing()))) a.escape = a.travel = null
+    // Somebody in their group has a job, so they go too. At night, only an escort.
+    if (a.escape?.rest && (j || (job && (job.escort != null || !night())) || !(night() || homing())))
+      a.escape = a.travel = null
     else if (a.escape?.rest && alarm) delete a.escape.rest
     if (!a.escape && !j && !job && !alarm && homing()) {
       const id = homeOf(s)
@@ -593,7 +602,12 @@ export function behaviour(sim, s, B, trees, road) {
           a.helping = job.id
           a.safe = true
         }
-        c.intent = job ? 'Helping ' + names[lead] : 'With ' + names[lead]
+        c.intent =
+          job?.escort != null
+            ? 'Escorting ' + names[lead]
+            : job
+              ? 'Helping ' + names[lead]
+              : 'With ' + names[lead]
         return true
       }
       // Only look for a new way once they have moved a fair distance.

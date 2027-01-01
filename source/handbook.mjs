@@ -22,6 +22,9 @@ import { hands, guns, armour, word, POUCH } from './kit.mjs'
 import { range, SWING, FISTS, SHOT_HEARD, WITNESS } from './combat.mjs'
 import { STEPS_HEARD } from './behaviour.mjs'
 import { WIN, FLOOR, LAST_STAND } from './mindset.mjs'
+import { breeds } from './horde.mjs'
+import { goals, gift, HOPE } from './goals.mjs'
+import { says, THUNDER } from './weather.mjs'
 import { TABLE, WANTED, load } from './town.mjs'
 import { LIGHT, SHORT, KEEPS, ROT, STAY } from './trade.mjs'
 import { PLOT, PLOTS, zones, places } from './zones.mjs'
@@ -101,6 +104,15 @@ section(
   'Controls',
   'The game plays the same on a Meta Quest, a phone and a computer, and a saved copy opens on any of them.',
   [
+    card('Comfort and access', 'In Options. It works the same on a page and in a headset.', [
+      ['Text size', 'Normal, large or largest, in every menu, sign and message'],
+      ['Stronger contrast', 'Black behind brighter words, and a line round every button'],
+      ['Colours', 'A set that people with red and green blindness can tell apart'],
+      ['Less movement', 'No lightning flashes, sliding, swaying or pulsing'],
+      ['Captions', 'What there is to hear in the village, and where, in a few words'],
+      ['Pause in menus', 'Time stops while a menu is open. You can still give orders'],
+      ['Messages', 'Stay for longer, or much longer'],
+    ]),
     card('Quest controllers', 'Point with either hand. A dot shows where you are aiming.', [
       ['Trigger', 'Choose what the dot is on. You can also touch it with a fingertip'],
       ['Hold the trigger', 'With a wall in hand, draws a row of them in the open field'],
@@ -192,6 +204,20 @@ section(
         ],
         'Armour',
       ),
+    ),
+    card(
+      'Kinds of zombie',
+      'The first days bring only Shamblers. The others join them one at a time, and there are a few more of each every day. All of them stay away if you switch off Stronger every dawn.',
+      Object.values(breeds).map((b) => [b.many, (b.from ? 'From day ' + (b.from + 1) + '. ' : '') + b.says]),
+    ),
+    card(
+      'Weather',
+      'The sky changes every three hours or so, and an icon beside the clock shows when it matters. Every village has weather of its own. You can switch it off in Options.',
+      [
+        ['Rain', says.rain],
+        ['Storm', says.storm + ' They come from up to ' + THUNDER + ' metres.'],
+        ['Fog', 'In the small hours and the early morning. ' + says.fog],
+      ],
     ),
     card(
       'Holding ground',
@@ -350,6 +376,14 @@ section(
         ' of its strength is mended without being asked, and one that has been knocked down is built again. Take away forgets a plan, or takes a finished piece down and gives back half of what it cost. Cabins stay where they are.',
     ),
   ],
+)
+section(
+  'milestones',
+  'Milestones',
+  'Things worth reaching, from a first roof to a village that is safe again. Each one gives people hope, and all work goes ' +
+    percent(HOPE) +
+    ' faster for good. Some bring something useful as well, or newcomers who have heard of you. They come by day, once there are beds for them. Choose Settlement, then Milestones, to see how far along each one is.',
+  goals.map((g) => card(g.title, g.how, [['Brings', gift(g)]])),
 )
 section(
   'stores',
@@ -724,7 +758,7 @@ section(
 section(
   'outbreak',
   'How zombies get stronger',
-  'Each dawn adds a share of the strength they started with. With the usual settings that is ×1.00 on day 1, ×1.05 on day 2, ×1.50 on day 11 and ×2.00 from day 21.',
+  'Each dawn adds a share of the strength they started with. With the usual settings that is 5% more health and damage and 3% more speed for every day, up to twice the health and damage and 60% more speed.',
   [
     ...Object.entries(levels).map(([k, a]) =>
       card(k, '', [

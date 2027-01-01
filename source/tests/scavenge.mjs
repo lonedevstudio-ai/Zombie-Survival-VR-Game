@@ -86,6 +86,9 @@ Date.now = () => seed
   const v = fixture()
   v.s.visit = 1e9
   v.s.sites[0].local = {}
+  // Rain would fill their barrels, and nobody else is to come and eat with them.
+  v.s.settings.weather = false
+  v.s.guests = -1e9
   const near = B.findIndex((b) => b.id && Math.hypot(b.x - B[5].x, b.y - B[5].y) < TABLE - 12)
   site(v, 5, -1, 1, { Food: 40, Water: 60 }).manual = true
   site(v, near, -1, 1, {}).manual = true
@@ -123,6 +126,7 @@ Date.now = () => seed
   // Somebody asks to stay about once a day, if there is a bed, food and water.
   const v = fixture()
   delete v.s.visit
+  v.s.guests = -1e9
   site(v, 5, 0, 1, { Food: 200, Water: 200, Wood: 5 })
   for (const a of v.agents.slice(5)) Object.assign(a, { dead: true, safe: true, busy: true })
   v.s.nextSpawn = 1e9

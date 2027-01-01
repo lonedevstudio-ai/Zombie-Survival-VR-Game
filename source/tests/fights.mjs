@@ -1,6 +1,6 @@
 // Weapons people carry, fights in the street and at the walls, bites and what
 // follows them, and the bell.
-import { within } from '../yards.mjs'
+import { within, along } from '../yards.mjs'
 import assert from 'node:assert/strict'
 import { nodes, edges } from '../layout.mjs'
 import { equip, wants, wear, armed, fires, carrying, hands, guns } from '../kit.mjs'
@@ -266,6 +266,102 @@ function clearing(kit) {
   assert(freed.agents[5].wounded && !freed.agents[5].dead, 'hit, not killed')
   assert(!(freed.agents[0].held > freed.tick), 'let go')
   console.log('A blow from a friend breaks the grip')
+}
+// Zombies where they are wanted, and the first two people with nothing in their hands.
+function grapple(people, zombies, kits = []) {
+  const v = fixture()
+  bare(v)
+  quiet(v)
+  v.s.sites[0].local.Melee = 0
+  v.s.settings.weather = false
+  people.forEach((p, i) => {
+    v.data.splice(i * 9, 2, ...p)
+    v.s.crew[i].kit = structuredClone(kits[i] || {})
+  })
+  for (let i = people.length; i < 5; i++) {
+    v.s.hp[i] = 0
+    Object.assign(v.agents[i], { dead: true, safe: true, busy: true })
+  }
+  zombies.forEach((p, z) => {
+    v.data.splice(45 + z * 9, 4, ...p, 0, 0)
+    Object.assign(v.agents[5 + z], { dead: false, safe: false, busy: false, free: true, riseUntil: 0 })
+  })
+  return v
+}
+const holding = (z) => Math.round(m.frame.zombies[z * 4 + 2] / (2 * Math.PI)) === 2
+{
+  // One that has lost its grip is not drawn with its arms round somebody for ever.
+  const v = grapple([[60, 62]], [[60.8, 62.6]])
+  v.agents[0].cool = 0
+  start(v)
+  until(() => m.s.hp[0] < 100, 10)
+  assert(holding(0))
+  const w = read()
+  w.data.splice(0, 2, 170, 100)
+  start(w)
+  advance(30)
+  assert.equal(read().agents[5].grip, -1)
+  assert(!holding(0), 'still holding on to nobody')
+  console.log('A grip ends when they get away')
+}
+{
+  // Knocking back one that bit them long ago does not free them from another.
+  const v = grapple(
+    [
+      [60, 62],
+      [66, 62],
+    ],
+    [
+      [60.8, 62.4],
+      [67.2, 62.4],
+    ],
+    [{}, { hand: ['Melee', 24] }],
+  )
+  v.agents[0].cool = 0
+  v.agents[1].ready = 1e9
+  Object.assign(v.agents[6], { grip: 0, bite: v.tick - 90 })
+  start(v)
+  until(() => read().agents[0].held > m.tick, 10)
+  const w = read()
+  w.agents[1].ready = 0
+  start(w)
+  step()
+  const now = read()
+  assert(now.agents[6].wounded, 'the other one was hit')
+  assert(now.agents[0].held > now.tick, 'and the first still has hold of them')
+  // Two at once: one blow frees them from one of the two.
+  const two = read()
+  Object.assign(two.agents[5], { grip: 0, bite: two.tick + 22 })
+  Object.assign(two.agents[6], { grip: 0, bite: two.tick + 20, hp: 100, stun: 0 })
+  two.agents[1].ready = 0
+  two.agents[0].held = two.tick + 10
+  start(two)
+  step()
+  assert(read().agents[0].held > m.tick, 'one of the two still holds on')
+  console.log('Only the one that lets go lets go')
+}
+{
+  // With somebody at its elbow it leaves the fence alone.
+  const v = grapple([[60, 62]], [[170, 100]])
+  site(v, 5).manual = true
+  start(v)
+  step()
+  const { line } = m.s.yards.find((y) => y.ids.includes(5)),
+    mid = [(line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2],
+    w = read()
+  w.data.splice(0, 2, ...along(line, ...mid, 0, 2.3))
+  Object.assign(w.agents[0], { cool: 0, held: 1e9, yard: -1 })
+  w.data.splice(45, 4, ...along(line, ...mid, 0, 0.9), 1, 0)
+  w.agents[5].last_ = null
+  start(w)
+  let wall = 0
+  for (let t = 0; t < 6; t++) {
+    step()
+    wall += (last.events || []).filter((e) => e === 'wall').length
+  }
+  assert.equal(wall, 0, 'beat on the fence first')
+  assert(m.s.hp[0] < 100)
+  console.log('Somebody within reach comes before the fence')
 }
 {
   // An empty gun is still a club at arm's length.

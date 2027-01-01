@@ -35,24 +35,51 @@ export function within(line, x, y) {
 }
 // The closest part of the fence: how far off, which side of it, and where.
 export function beside(line, x, y) {
-  let r = Infinity,
+  let best = Infinity,
     side = 0,
-    at
+    u = 0,
+    v = 0
   for (let i = 0; i < line.length; i++) {
     const a = line[i],
-      b = line[(i + 1) % line.length],
+      b = line[i + 1 < line.length ? i + 1 : 0],
       dx = b[0] - a[0],
       dy = b[1] - a[1],
       t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1))),
-      p = [a[0] + dx * t, a[1] + dy * t],
-      d = Math.hypot(p[0] - x, p[1] - y)
-    if (d < r) {
-      r = d
+      px = a[0] + dx * t,
+      py = a[1] + dy * t,
+      d = (px - x) * (px - x) + (py - y) * (py - y)
+    if (d < best) {
+      best = d
       side = i
-      at = p
+      u = px
+      v = py
     }
   }
-  return { r, side, at }
+  return { r: Math.sqrt(best), side, at: [u, v] }
+}
+// A place `off` metres outside the fence, and `far` metres further round it than the
+// part of it that is closest to here.
+export function along(line, x, y, far, off) {
+  let { side, at } = beside(line, x, y)
+  for (;;) {
+    const a = line[side],
+      b = line[(side + 1) % line.length],
+      len = span(a, b) || 1,
+      u = span(a, at) + far
+    if (u > len) {
+      far = u - len
+      side = (side + 1) % line.length
+      at = line[side]
+    } else if (u < 0) {
+      far = u
+      side = (side + line.length - 1) % line.length
+      at = a
+    } else {
+      const dx = (b[0] - a[0]) / len,
+        dy = (b[1] - a[1]) / len
+      return [a[0] + dx * u + dy * off, a[1] + dy * u - dx * off]
+    }
+  }
 }
 const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 function hull(points) {

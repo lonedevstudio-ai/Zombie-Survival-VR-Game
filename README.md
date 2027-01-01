@@ -14,6 +14,8 @@ A few of your people set out with a weapon, but those wear out within minutes. M
 
 The game saves itself into one of five slots in that browser. **Continue** on the title carries on with the latest. **Load game** can also save a copy as a file and bring one in, for moving a village between a phone, a computer and a headset. Clearing the site's data in the browser erases the slots, so keep a copy of any village you care about.
 
+Milestones, from a first roof to a village that is safe again, make all work go a little faster for good. Some bring newcomers or useful goods. **Settlement**, then **Milestones**, shows how far along you are. When everybody is lost you can go back to the last dawn.
+
 ## On a Quest
 
 Open the first link in the Quest Browser. Choose **Enter VR** to play in the hellscape, or **Enter AR** to have the map in your own room. Point with either hand. The dot shows where you are aiming.
@@ -38,6 +40,10 @@ Put the controllers down to use bare hands: pinch to choose, tap with a fingerti
 
 Choose any roof. Drag to move the map, and scroll or pinch to zoom. On a keyboard, Space pauses, 1 to 4 set the speed, M opens Settlement, B rings the bell and Escape goes back.
 
+## Comfort and access
+
+**Options**, then **Comfort and access**, has larger text, stronger contrast, colours for red and green blindness, less movement, captions for sounds, a pause while a menu is open, and messages that stay for longer. They all work on a page and in a headset. **Options**, then **Sound**, has a volume for everything, music included.
+
 ## Zombies and survivors
 
 Zombies run at anyone they can see, across open ground as well as roads. When they lose sight they shamble on to where they last saw someone. Survivors with no weapon go the other way, to a base they know, into the nearest house or out of sight. Armed survivors stand and fight while the odds are fair, as far as their mindset allows.
@@ -47,6 +53,8 @@ Zombies run at anyone they can see, across open ground as well as roads. When th
 - Everyone carries their own weapon and armour. Free people pick up the best your bases have, and it wears out with use.
 - A bite grabs hold for a second. One zombie is easy to shake off, but several are not unless a friend knocks one back.
 - Infections do harm until they are treated, and medicine cures them far faster. Anyone who dies gets up as a zombie.
+- Worse kinds join the ordinary Shamblers as the days go by. Runners are quick, but one good blow stops them. Brutes break walls and hardly feel a club, so shoot them. Screamers are weak, but their screams call the others.
+- The weather matters. Zombies see and hear less in the rain, and your bases collect some of it as water. Nobody sees far in fog. Thunder draws zombies to wherever it strikes. You can switch the weather off in **Options**.
 - By day, zombies that fall are slow to come back. After dark the streets fill up, they come to your walls, and they hit twice as hard.
 - The bell draws them to the chapel for 18 seconds, then needs a minute's rest.
 - Noise carries. A gunshot brings zombies from 35 metres, and running from 9. Survivors know it: they slip away at a walk when nothing is close, and use a melee weapon instead of a gun when that gives them the better chance.

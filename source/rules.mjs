@@ -18,12 +18,13 @@ import {
   professions,
   slug,
   effects,
+  perks,
   folded,
 } from './catalog.mjs'
 import { fresh } from './mindset.mjs'
 import { SURVIVORS } from './layout.mjs'
-import { isPlot } from './zones.mjs'
-import { blank, number } from './field.mjs'
+import { isPlot, PLOTS } from './zones.mjs'
+import { blank } from './field.mjs'
 export const count = (bag) => Object.values(bag).reduce((a, b) => a + b, 0)
 export function credit(bag, goods, sign = 1) {
   for (const [k, n] of Object.entries(goods)) bag[k] = (bag[k] || 0) + n * sign
@@ -32,6 +33,17 @@ export function totals(s) {
   const a = Object.fromEntries(resources.map((k) => [k, 0]))
   for (const q of s.sites) credit(a, q.local)
   return a
+}
+// How many are held back at a building: what the player has asked to keep there, and
+// at home what the stock rule for it says. Couriers, workshops, builders in the open
+// field and traders leave that many alone. Building work and repairs may use them.
+export const kept = (s, id, good) =>
+  Math.max(s.sites[id].min[good] || 0, id === homeOf(s) ? s.rules[good] || 0 : 0)
+// What a job there may use.
+export const usable = (s, id, op) => {
+  const { local } = s.sites[id]
+  if (!op.startsWith('recipe')) return local
+  return Object.fromEntries(Object.entries(local).map(([k, n]) => [k, Math.max(0, n - kept(s, id, k))]))
 }
 export function skill(c, role) {
   if (!role) return 1
@@ -83,7 +95,15 @@ export const protectedSite = (q) => q.wall && q.integrity > 0
 // The main settlement, while its walls are up. Everything else is an outpost.
 export const homeOf = (s) => (s.hub >= 0 && protectedSite(s.sites[s.hub]) ? s.hub : -1)
 // What the player can ask of the people who live there.
-export const HABITS = { stay: true, hide: true, haul: true, provide: true, lock: false }
+export const HABITS = {
+  stay: true,
+  hide: true,
+  haul: true,
+  provide: true,
+  spare: false,
+  late: false,
+  lock: false,
+}
 export const seats = (q) => (q.sector === 6 ? 3 + q.rank + q.bench[0] : 2 + q.rank)
 // Studied only at the main settlement, and good for the whole village.
 export const charter = {
@@ -116,24 +136,46 @@ export const charter = {
     extra: 'Scrap',
   },
 }
-// Why there cannot be another cabin in the open field, or nothing if there can.
-export const crowded = (s) => {
-  const planned = Object.values(s.field.pieces).filter((p) => p.kind === 'cabin' && !p.done).length
-  return holding(s) + planned >= mostBuildings(s) || number(s.field) < 0
-    ? 'You can hold ' + mostBuildings(s) + ' buildings. Study Expansion at the main settlement for more'
-    : ''
+// What each stage of it costs.
+export const charge = (key, n) => {
+  const { extra } = charter[key]
+  return [
+    { Wood: 10, [extra]: 5 },
+    { Planks: 8, [extra]: 8 },
+    { Planks: 10, [extra]: 10, Metal: 5, Tools: 1 },
+    { Planks: 14, [extra]: 12, Metal: 10, Tools: 3 },
+  ][n]
 }
 // The most buildings that can be held at each stage of Expansion.
 export const limits = [5, 7, 9, 11, 13]
 export const mostBuildings = (s) => limits[s.charter?.expand || 0]
-// Those already held, and those somebody is on the way to take.
+const cabins = (s, done) =>
+  Object.values(s.field?.pieces || {}).filter((p) => p.kind === 'cabin' && !!p.done === done).length
+// Those already held, those somebody is on the way to take, and cabins that are
+// marked out but not up yet.
 export const holding = (s) =>
   s.sites.filter(
     (q, id) =>
       q.owned ||
       q.queue.some((o) => o.op === 'claim') ||
       s.jobs.some((j) => j?.op === 'claim' && j.id === id),
-  ).length
+  ).length + cabins(s, false)
+// Why no more can be taken over, or nothing if there can.
+const atLimit = (s) =>
+  holding(s) < mostBuildings(s)
+    ? ''
+    : 'You have ' +
+      holding(s) +
+      ' of ' +
+      mostBuildings(s) +
+      ' buildings. ' +
+      (mostBuildings(s) < limits.at(-1)
+        ? 'Study Expansion at the main settlement for more'
+        : 'That is the most there can be')
+// The same for another cabin in the open field.
+export const crowded = (s) =>
+  atLimit(s) ||
+  (cabins(s, true) + cabins(s, false) < PLOTS ? '' : 'The open field has room for ' + PLOTS + ' cabins')
 // How many of a tree's four studies are done.
 export const studied = (s, branch) => [2, 3, 4, 5].filter((n) => s.learned[branch + n]).length
 // How much faster a kind of building works for what has been studied there.
@@ -161,21 +203,16 @@ export const beds = (s) =>
 // How many answer the radio, or come back with a rescue party. A better mast
 // reaches further.
 export const arriving = (a, q) => (a === 'recruit' ? Math.max(1, q.rank) : 2 * Math.max(1, q.rank - 2))
-// Waiting about, or only fetching a weapon: ready for a real job.
-export const idle = (j) => !j || j.op === 'standby' || j.op === 'equip'
+// Waiting about, or only fetching a weapon: ready for a real job. Not if the player
+// told them to fetch it.
+export const idle = (j) => !j || j.op === 'standby' || (j.op === 'equip' && !j.told)
 export const population = (s) => s.hp.filter(Boolean).length
-export const busy = (s, id) =>
-  s.jobs.find(
-    (j) => j?.id === id && !['trade', 'post', 'guard', 'standby', 'equip', 'gather', 'raise'].includes(j.op),
-  )
-export const field = [
-  ['Collect timber', { Wood: 5 }],
-  ['Gather stone', { Stone: 4 }],
-  ['Forage', { Food: 5, Herbs: 1 }],
-  ['Draw drinking water', { Water: 5 }],
-  ['Salvage materials', { Scrap: 3, Metal: 1, Cloth: 1 }],
-  ['Salvage planks', { Planks: 2, Tools: 1 }],
-]
+// One job at a time is done in a building. These do not count, because they only
+// start or end there, or because anybody can stay in while others work.
+const aside = ['trade', 'guard', 'standby', 'hide', 'equip', 'gather', 'raise']
+export const busy = (s, id) => s.jobs.find((j) => j?.id === id && !aside.includes(j.op))
+// Those who have been told to stay in there.
+export const staying = (s, id) => s.jobs.flatMap((j, i) => (j?.op === 'hide' && j.id === id ? [i] : []))
 export function operational(q) {
   if (!q.owned) return q.threat ? 'Infested' : 'Unclaimed'
   if (!q.wall) return 'Claimed'
@@ -258,21 +295,9 @@ export function spec(s, id, op) {
     const c = charter[op.slice(5)],
       n = s.charter?.[op.slice(5)] || 0
     if (!c || id !== s.hub || n >= 4) return
-    return job(
-      c.names[n],
-      [
-        { Wood: 10, [c.extra]: 5 },
-        { Planks: 8, [c.extra]: 8 },
-        { Planks: 10, [c.extra]: 10, Metal: 5, Tools: 1 },
-        { Planks: 14, [c.extra]: 12, Metal: 10, Tools: 3 },
-      ][n],
-      {},
-      [20, 35, 55, 80][n],
-      'Builder',
-      1,
-      [],
-      { info: c.gives(n + 1) },
-    )
+    return job(c.names[n], charge(op.slice(5), n), {}, [20, 35, 55, 80][n], 'Builder', 1, [], {
+      info: c.gives(n + 1),
+    })
   }
   if (op === 'wall' && defences[q.wall]) {
     const [label, cost, out, sec] = defences[q.wall]
@@ -288,10 +313,6 @@ export function spec(s, id, op) {
         info: 'Strength ' + [150, 350, 700, 1250][q.wall],
       },
     )
-  }
-  if (/^field[0-5]$/.test(op)) {
-    const [name, out] = field[+op.slice(5)]
-    return job(name, {}, out, 14, 'Supply runner')
   }
   if (op === 'repair' && q.wall && q.integrity < wallHP(q))
     return job(
@@ -324,8 +345,9 @@ export function spec(s, id, op) {
   if (op === 'crate' && (q.extra || 0) < 200) return job('Add storage for 40 more', { Crates: 1 }, {}, 6)
   if (op.startsWith('fit:')) {
     const key = op.slice(4),
-      m = installations[key]
-    if (m && !q.mods[key])
+      m = installations[key],
+      apart = isPlot(id)
+    if (m && !q.mods[key] && !(apart && !m[3]))
       return job(
         'Fit ' + m[0].toLowerCase(),
         { [key]: 1 },
@@ -334,7 +356,7 @@ export function spec(s, id, op) {
         'Builder',
         Math.max(1, m[1] - 1),
         m[1] > 1 ? ['construction' + m[1]] : [],
-        { info: 'Adds ' + m[2] + ' strength' },
+        { info: [!apart && 'Adds ' + m[2] + ' strength', m[3]].filter(Boolean).join('. ') },
       )
   }
   if (op === 'guard')
@@ -355,7 +377,16 @@ export function spec(s, id, op) {
       'Builder',
       n - 1,
       [f.branch + n],
-      { info: f.tiers[n - 1] },
+      {
+        info:
+          f.tiers[n - 1] +
+          '. Room for ' +
+          (f.id === 7 ? 280 : 60) +
+          ' more, ' +
+          (f.id === 6 ? 'five more beds, ' : '') +
+          'and one more place for crew' +
+          (n > 2 && f.id !== 8 ? '. Needs ' + (n - 2) + ' kW' : ''),
+      },
     )
   if (/^bench\d+$/.test(op)) {
     const station = +op.slice(5),
@@ -369,10 +400,25 @@ export function spec(s, id, op) {
         f.role,
         k - 1,
         [f.branch + k],
-        { rank: k, info: 'Upgrade only this station' },
+        {
+          rank: k,
+          info: [
+            perks[f.id]?.[station],
+            ...f.recipes.filter((r) => r.station === station && r.rank === k).map((r) => r.label),
+            'Work on it 8% faster',
+          ]
+            .filter(Boolean)
+            .join(', '),
+        },
       )
   }
-  if (/^recipe\d+$/.test(op)) return f.recipes[+op.slice(6)]
+  if (/^recipe\d+$/.test(op)) {
+    const r = f.recipes[+op.slice(6)]
+    if (!r?.open || !s.wet) return r
+    // The rain sees to the watering.
+    const { Water, ...cost } = r.cost
+    return { ...r, cost, rained: true }
+  }
   if (op.startsWith('study:')) {
     const r = studies[op.slice(6)]
     return r && r.sector === f.id && !s.learned[r.key] ? r : undefined
@@ -407,18 +453,9 @@ export function lock(s, id, op, r = spec(s, id, op)) {
     op === 'claim' &&
     !q.queue.some((o) => o.op === 'claim') &&
     !s.jobs.some((j) => j?.op === 'claim' && j.id === id) &&
-    holding(s) >= mostBuildings(s)
+    atLimit(s)
   )
-    return (
-      'You have ' +
-      holding(s) +
-      ' of ' +
-      mostBuildings(s) +
-      ' buildings. ' +
-      (mostBuildings(s) < limits.at(-1)
-        ? 'Study Expansion at the main settlement for more'
-        : 'That is the most there can be')
-    )
+    return atLimit(s)
   if (r.rank > q.rank) return 'Building must be rank ' + roman[r.rank]
   if (r.station != null && q.bench[r.station] < r.rank)
     return 'Improve the ' + f.stations[r.station].toLowerCase() + ' to rank ' + roman[r.rank]
@@ -441,16 +478,17 @@ export function lock(s, id, op, r = spec(s, id, op)) {
       return 'Population limit reached. See Family settings'
     if (population(s) + need + reserved > beds(s)) return 'Not enough beds. Install some or build a Barracks'
   }
-  if (['rack', 'service', 'trailer'].includes(a) && !q.vehicle) return 'Build transport here first'
+  if (['rack', 'service', 'overhaul', 'trailer'].includes(a) && !q.vehicle)
+    return 'Build transport here first'
   if (a === 'service' && q.condition >= 100) return 'Already serviced'
+  if (a === 'overhaul' && q.tuned && q.condition >= 100) return 'Already overhauled'
   if (['cart', 'van', 'truck'].includes(a) && q.vehicle >= { cart: 1, van: 2, truck: 3 }[a])
     return 'You already have one at least as good'
   if (['rack', 'trailer', 'grid', 'battery', 'turbine', 'dispatch', 'relay'].includes(a) && q[a])
     return 'Already installed'
   if (['expand', 'shelves'].includes(a) && q.extra >= 1500)
     return 'This building cannot take any more shelves'
-  if (q.wall && !q.integrity && !['repair', 'hide'].includes(op) && !op.startsWith('field'))
-    return 'Repair the walls first'
+  if (q.wall && !q.integrity && !['repair', 'hide'].includes(op)) return 'Repair the walls first'
   if (r.station != null) {
     if (q.off) return 'Switch the power on here'
     if (r.rank >= 3 && !q.powered && q.sector !== 8) return 'Needs electricity'
@@ -468,11 +506,11 @@ export function needs(s, id, op, r = spec(s, id, op)) {
   const l = lock(s, id, op, r)
   if (l) return l
   const q = s.sites[id],
-    m = describe(shortage(q.local, r.cost))
-  if (m) return 'Short of ' + m
+    m = describe(shortage(usable(s, id, op), r.cost))
+  if (m) return 'Short of ' + m + (describe(shortage(q.local, r.cost)) ? '' : ', with the reserve left alone')
   if (count(r.out) && count(q.local) - count(r.cost) + count(r.out) > cap(q))
     return 'No room here. Send something away first'
-  if (!s.crew.some((_, i) => qualified(s, id, i, r) && idle(s.jobs[i])))
+  if (!s.crew.some((c, i) => !c.forage && qualified(s, id, i, r) && idle(s.jobs[i])))
     return 'Waiting for a free ' + r.role + ' ' + roman[r.level]
   return ''
 }
@@ -484,10 +522,18 @@ export const incoming = (s, id, k) =>
   )
 export const reserved = (s, id, k) =>
   s.jobs.reduce((n, j) => n + (j?.id === id && j.good === k ? j.planned || 0 : 0), 0)
+// What gatherers are on their way to fetch for a place, or bringing back.
+const gathered = (s, id) => s.jobs.reduce((n, j) => n + (j?.op === 'gather' && j.id === id ? j.n : 0), 0)
 export function room(s, id) {
   const q = s.sites[id],
     j = busy(s, id)
-  return cap(q) - count(q.local) - incoming(s, id) - Math.max(count(j?.out || {}), count(j?.cost || {}))
+  return (
+    cap(q) -
+    count(q.local) -
+    incoming(s, id) -
+    gathered(s, id) -
+    Math.max(count(j?.out || {}), count(j?.cost || {}))
+  )
 }
 const fits = (s, o) => studies[o.op.slice(6)]?.sector === s.sites[o.id]?.sector
 export function migrate(s) {
@@ -530,6 +576,9 @@ export function migrate(s) {
   s.hub ??= -1
   s.rules ??= {}
   s.trader ??= null
+  // Goods to leave where they are found, and how much there was of everything.
+  s.junk ??= []
+  s.past ??= []
   // The open field, and how many people are to keep gathering in each place.
   s.field ??= blank()
   s.crews ??= {}

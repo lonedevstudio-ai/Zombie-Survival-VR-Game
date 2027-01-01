@@ -4,7 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="theme-color" content="#101a1c" />
-    <meta name="description" content="Alderwick, a village survival game for phones, computers and Meta Quest headsets." />
+    <meta
+      name="description"
+      content="Alderwick, a village survival game for phones, computers and Meta Quest headsets."
+    />
     <title>Alderwick</title>
     <link
       rel="icon"
@@ -24,31 +27,37 @@
       <div id="readings">
         <div id="status">
           <div id="info"></div>
-          <ul id="goods" aria-label="Stores"></ul>
+          <button id="goods" type="button"></button>
         </div>
-        <div id="alerts" aria-live="polite"></div>
+        <div id="alerts" role="log" aria-label="Alerts"></div>
       </div>
       <div id="label" hidden></div>
-      <nav aria-label="Map">
-        <button id="less" type="button" data-icon="minus" aria-label="Zoom out"></button>
-        <output id="scale">100%</output>
-        <button id="more" type="button" data-icon="plus" aria-label="Zoom in"></button>
-        <button id="rotate" type="button" data-icon="turn" aria-label="Turn the map"></button>
-        <button id="home" type="button" data-icon="locate" aria-label="Centre the map"></button>
-      </nav>
-      <div id="hint"></div>
+      <div id="below">
+        <div id="notice" role="status"></div>
+        <div id="captions" role="log" aria-label="Captions"></div>
+        <nav aria-label="Map">
+          <button id="less" type="button" data-icon="minus" aria-label="Zoom out"></button>
+          <output id="scale">100%</output>
+          <button id="more" type="button" data-icon="plus" aria-label="Zoom in"></button>
+          <button id="rotate" type="button" data-icon="turn" aria-label="Turn the map"></button>
+          <button id="home" type="button" data-icon="locate" aria-label="Centre the map"></button>
+        </nav>
+        <button id="hint" type="button" hidden></button>
+      </div>
       <section id="page" class="home" role="dialog" aria-labelledby="heading">
         <div id="bar">
           <button id="back" type="button" data-icon="back" aria-label="Back"></button>
           <span id="mark"></span>
-          <h1 id="heading">Alderwick</h1>
+          <h1 id="heading" tabindex="-1">Alderwick</h1>
           <button id="close" type="button" data-icon="close" aria-label="Close"></button>
         </div>
         <div id="tabs" role="navigation" aria-label="Settlement" hidden></div>
         <div id="scroll" tabindex="-1">
-          <div id="details"></div>
+          <div id="details"><p>Getting the village ready</p></div>
           <div id="rows"></div>
-          <a id="manual" hidden href="./handbook.html" target="_blank" rel="noopener">Open the full settlement handbook</a>
+          <a id="manual" hidden href="./handbook.html" target="_blank" rel="noopener"
+            >Open the full settlement handbook</a
+          >
           <div id="foot"></div>
         </div>
       </section>
@@ -61,7 +70,6 @@
         <button id="ring" type="button" data-icon="bell">Ring bell</button>
       </div>
     </footer>
-    <div id="notice" role="status" hidden></div>
     <input id="file" type="file" accept="application/json,.json" hidden />
     <script type="module" src="./main.mjs"></script>
   </body>

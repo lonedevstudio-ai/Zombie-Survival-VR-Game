@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict'
 import { sectors, resources, defences, levels, populationLimit, refill } from '../economy.mjs'
 import { studies } from '../catalog.mjs'
-import { field, nextCosts, benchCosts } from '../rules.mjs'
+import { nextCosts, benchCosts } from '../rules.mjs'
+import { field } from './byhand.mjs'
 
 const all = sectors.flatMap((f) => f.recipes)
 const byHand = field.map(([label, out]) => ({ label, cost: {}, out, sec: 14, rank: 0 }))
@@ -81,8 +82,9 @@ const ranks = [1, 2, 3, 4, 5].map(worth),
 {
   // Harder means more of them, seeing further and growing faster.
   const [easy, normal, hard] = Object.values(levels)
-  for (const k of ['people', 'zombies', 'sight', 'growth', 'armed'])
+  for (const k of ['people', 'zombies', 'sight', 'armed'])
     assert(easy[k] < normal[k] && normal[k] < hard[k], k)
+  assert(easy.growth < normal.growth && normal.growth <= hard.growth)
   for (const name in levels)
     for (const day of [0, 5, 20]) {
       const cap = populationLimit(name, day * 10200)

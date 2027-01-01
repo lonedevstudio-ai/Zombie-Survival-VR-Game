@@ -374,6 +374,7 @@ const info = (more) => ({
     zombies: 5,
     claimed: 1,
     most: 5,
+    sky: { key: 'clear', matters: false },
     goods: ['wood', 'stone', 'metal', 'food', 'water'].map((icon) => ({ key: icon, icon, n: 9 })),
   },
   alerts: [],

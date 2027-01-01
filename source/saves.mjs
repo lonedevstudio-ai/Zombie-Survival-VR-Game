@@ -3,13 +3,17 @@
 import { summarise } from './advice.mjs'
 import { SURVIVORS, ZOMBIES } from './layout.mjs'
 import { FIRST, SITES } from './zones.mjs'
+import { expand, MARK } from './pack.mjs'
 
 const INDEX = 'alderwick-v4-index',
-  PREFS = 'alderwick-prefs'
+  PREFS = 'alderwick-prefs',
+  // One copy of the game being played, from the last dawn, and a line about it.
+  DAWN = 'alderwick-dawn',
+  OF = 'alderwick-dawn-of'
 export const keys = [1, 2, 3, 4, 5].map((n) => 'alderwick-v4-' + n)
 const parse = (text) => {
   try {
-    return JSON.parse(text)
+    return JSON.parse(expand(text))
   } catch {
     return null
   }
@@ -49,15 +53,34 @@ export function vault(store, trouble) {
       store().setItem(k, text)
       failed = false
     } catch {
+      // That copy gives up its place to the game itself.
+      if (forget()) return put(k, text)
       failed = true
       trouble?.()
     }
     return !failed
   }
+  function forget() {
+    if (get(DAWN) === null) return false
+    try {
+      store().removeItem(DAWN)
+      store().removeItem(OF)
+    } catch {
+      return false
+    }
+    return get(DAWN) === null
+  }
+  const dawn = (k) => {
+    const v = parse(get(OF))
+    return v?.k === k && get(DAWN) !== null ? v : null
+  }
   let index = parse(get(INDEX)) || {}
   // Older versions never wrote the index. Trust an entry only if the save it
   // describes still ends with the same time stamp.
-  const stamp = (text) => Number(/"time":(\d+)\}$/.exec(text.slice(-40))?.[1]) || 0
+  const stamp = (text) =>
+    text.startsWith(MARK)
+      ? parseInt(text.slice(MARK.length, MARK.length + 16))
+      : Number(/"time":(\d+)\}$/.exec(text.slice(-40))?.[1]) || 0
   function summary(k) {
     const text = get(k)
     if (!text) return null
@@ -74,8 +97,17 @@ export function vault(store, trouble) {
     },
     keys,
     summary,
+    // Something is there, and it cannot be opened any more.
+    damaged: (k) => !!get(k) && !summary(k),
     load: (k) => parse(get(k)),
-    text: (k) => get(k),
+    // As plain text, which any version can open.
+    text(k) {
+      try {
+        return expand(get(k))
+      } catch {
+        return null
+      }
+    },
     free: () => keys.find((k) => !get(k)),
     latest: () =>
       keys
@@ -91,10 +123,25 @@ export function vault(store, trouble) {
       try {
         store().removeItem(k)
         delete index[k]
+        if (dawn(k)) forget()
         put(INDEX, JSON.stringify(index))
         return true
       } catch {
         return false
+      }
+    },
+    // Something to go back to when everybody has been lost. A new copy is made each
+    // dawn, but not once half of them are gone, unless it is getting old.
+    dawn,
+    atDawn: () => parse(get(DAWN)),
+    keepDawn(k, day, text, meta) {
+      const old = dawn(k)
+      if (old && !(day > old.day && (meta.people * 2 >= old.people || day > old.day + 2))) return
+      try {
+        store().setItem(DAWN, text)
+        store().setItem(OF, JSON.stringify({ ...meta, k, day }))
+      } catch {
+        forget()
       }
     },
     // Bring in a save made on another device. It never overwrites a game.

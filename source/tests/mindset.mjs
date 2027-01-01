@@ -86,6 +86,8 @@ function scene(people, zombies, mind, seed = 1) {
   const v = fixture()
   v.seed = seed * 104729
   v.s.nextSpawn = 1e9
+  // Rain would hide them from each other.
+  v.s.settings.weather = false
   Object.assign(v.s.mind, mind)
   for (const q of v.s.sites) q.local = {}
   v.s.hp.forEach((_, i) => {

@@ -4,7 +4,7 @@ import { beds, population, protectedSite, skill, sleeping } from './rules.mjs'
 import { professions } from './catalog.mjs'
 
 export const defaults = () => ({
-  evolution: { enabled: true, speed: [5, 100], health: [5, 100], damage: [5, 100] },
+  evolution: { enabled: true, speed: [3, 60], health: [5, 100], damage: [5, 100] },
   family: {
     growth: true,
     chance: 40,
@@ -16,6 +16,8 @@ export const defaults = () => ({
   },
   // How many set out, or 0 for as many as the level says.
   start: { people: 0 },
+  // Rain, fog and storms.
+  weather: true,
 })
 // There used to be room for 36. Whoever left that as it was wants the most there
 // can be, not 36.
@@ -70,6 +72,7 @@ export function initialise(s, sim, settings) {
     evolution: { ...d.evolution, ...o.evolution },
     family: { ...d.family, ...o.family },
     start: { ...d.start, ...o.start },
+    weather: o.weather ?? d.weather,
   })
   s.young ??= []
   s.pregnancies ??= []
@@ -84,7 +87,6 @@ export function initialise(s, sim, settings) {
   evolve(s, sim, true)
 }
 export const residential = (q) => !!q.residence || q.sector === 6
-export const space = (q) => sleeping(q)
 function clinicFor(s) {
   return s.sites.findIndex(
     (q, id) =>
@@ -112,7 +114,7 @@ export function suitability(s, id) {
   if (!q.nursery) return 'Needs a nursery'
   if (reservedPeople(s) >= capacity(s)) return 'Not enough beds or population capacity'
   const occupied = [...s.young, ...s.pregnancies].filter((p) => p.id === id).length
-  if (space(q) < 2 + cfg.comfort + occupied) return 'Needs ' + (2 + cfg.comfort + occupied) + ' beds here'
+  if (sleeping(q) < 2 + cfg.comfort + occupied) return 'Needs ' + (2 + cfg.comfort + occupied) + ' beds here'
   if (!(q.local.Food >= 4 && q.local.Water >= 4)) return 'Needs 4 food and 4 water here'
   if (clinicFor(s) < 0)
     return 'Needs a clinic with a nurse or doctor, medicine and a rank ' + cfg.medical + ' bed'
@@ -132,11 +134,13 @@ export function populationTick(s, sim, town, note) {
     if (now + 1e-8 < p.due) continue
     s.pregnancies.splice(i, 1)
     s.young.push({ uid: s.uid++, id: p.id, parents: p.parents, born: p.due, age: 0, last: p.due, lessons: 0 })
+    s.tale.born++
     note('A baby has been born at ' + title(p.id, s.sites[p.id]))
   }
   for (let k = s.young.length - 1; k >= 0; k--) {
     const child = s.young[k]
-    child.age += Math.max(0, now - child.last) * cfg.maturation
+    // Whoever went without yesterday hardly grows today.
+    child.age += Math.max(0, now - child.last) * cfg.maturation * (child.cared === false ? 0.25 : 1)
     child.last = now
     if (child.age + 1e-6 >= 7200) {
       const role = professions[child.uid % professions.length]
@@ -148,7 +152,8 @@ export function populationTick(s, sim, town, note) {
   }
   if (now < s.nextCheck) return
   s.nextCheck = (Math.floor(now / 360) + 1) * 360
-  const first = s.sites.findIndex((q) => residential(q) && protectedSite(q))
+  const first = s.sites.findIndex((q) => residential(q) && protectedSite(q)),
+    neglected = new Set(s.young.flatMap((y) => (y.cared === false ? y.parents : [])))
   for (const [i, c] of s.crew.entries()) {
     if (!s.hp[i]) continue
     const q = s.sites[c.home] || s.sites[first]
@@ -163,14 +168,18 @@ export function populationTick(s, sim, town, note) {
           (s.hp[i] === 100 ? 10 : -10) +
           (first >= 0 ? 10 : 0) +
           (q?.school ? 5 : 0) -
+          (neglected.has(c.uid) ? 25 : 0) -
           (s.care[i] ? 12 : 0),
       ),
     )
   }
   if (sim.tick >= 1 && Math.floor(now / 360) % 4 === 0) {
     for (const child of s.young) {
-      const q = s.sites[child.id]
+      const q = s.sites[child.id],
+        was = child.cared
       child.cared = !!(q.nursery && q.local.Food > 0 && q.local.Water > 0)
+      if (!child.cared && was !== false)
+        note('A child at ' + title(child.id, q) + ' has had nothing to eat or drink today')
       if (child.cared) {
         q.local.Food--
         q.local.Water--

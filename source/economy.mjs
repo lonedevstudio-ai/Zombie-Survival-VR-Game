@@ -12,18 +12,18 @@ export const levels = {
     speed: 1,
     damage: 1,
     sight: 18,
-    growth: 7,
+    growth: 5,
     gap: 800,
     dusk: 1800,
     armed: 3,
   },
   Hard: {
     people: 12,
-    zombies: 50,
-    speed: 1.25,
+    zombies: 40,
+    speed: 1.2,
     damage: 1.25,
     sight: 21,
-    growth: 9,
+    growth: 5,
     gap: 400,
     dusk: 3000,
     armed: 5,
@@ -341,7 +341,7 @@ export function forts(sites, near) {
   return result
 }
 import { TICK, ZOMBIES } from './layout.mjs'
-const lightTicks = (10 * 60000) / TICK,
+export const lightTicks = (10 * 60000) / TICK,
   darkTicks = (7 * 60000) / TICK,
   cycle = lightTicks + darkTicks
 // Preserve the old 08:00-based clock without changing any job or combat deadlines.

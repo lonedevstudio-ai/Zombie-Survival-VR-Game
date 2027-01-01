@@ -34,6 +34,7 @@ const looks = {
   torch: [0xffffff, 1, FLAME, 1, 1, 0, 0, 0],
   ember: [0xff9a3c, 0.9, SPARK, 1, 0.4, -0.2, 0.2, 0.8],
   mist: [0xdfe6e4, 0.16, PUFF, 0, 1.5, 0, 0, 0.35],
+  bolt: [0xdce6ff, 1, SPARK, 1, 0.8, 0, 0, 0],
 }
 const names = Object.keys(looks),
   number = Object.fromEntries(names.map((k, i) => [k, i])),
@@ -124,6 +125,68 @@ void main(){
   gl_FragColor.a*=1.-form.y;
 }`
 
+// Rain is thin streaks over the whole map, all in one draw. Each falls again and
+// again, somewhere else every time.
+const DROPS = 1700,
+  HIGH = 24
+function rainfall(root) {
+  const g = new T.InstancedBufferGeometry(),
+    seeds = new Float32Array(DROPS * 4)
+  for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random()
+  g.setAttribute('position', new T.Float32BufferAttribute([0, -1, 0, 0, 1, 0, 1, 1, 0, 1, -1, 0], 3))
+  g.setIndex([0, 1, 2, 0, 2, 3])
+  g.setAttribute('seed', new T.InstancedBufferAttribute(seeds, 4))
+  g.instanceCount = DROPS
+  const mesh = new T.Mesh(
+    g,
+    rig.join(
+      new T.ShaderMaterial({
+        uniforms: { ...rig.uniforms },
+        transparent: true,
+        depthWrite: false,
+        side: T.DoubleSide,
+        vertexShader: `
+${rig.common}
+attribute vec4 seed;
+uniform float wind;
+varying vec3 at;
+vec4 seen(vec3 p){return modelViewMatrix*vec4(vec3(p.x-${W / 2}.,${H / 2}.-p.y,p.z)*${U},1.);}
+void main(){
+  // The first drops are few, and the last ones too.
+  if(seed.w>rain){gl_Position=vec4(2.,2.,2.,1.);return;}
+  float t=seed.z*7.+clock*(1.3+.4*seed.w),fall=fract(t);
+  vec2 xy=fract(seed.xy+floor(t)*vec2(.618,.414))*vec2(${W}.,${H}.);
+  vec3 up=vec3(vec2(-.95,.36)*(.06+.13*wind),1.);
+  vec3 p=vec3(xy,.1)+up*${HIGH}.*(1.-fall);
+  vec4 a=seen(p),b=seen(p+up*2.6);
+  bool deep=projectionMatrix[2][3]<0.;
+  // Never thinner than a dot of the picture, or it would flicker.
+  float dot_=deep?-a.z*.0008:1.4/(projectionMatrix[0][0]*1000.),
+    wide=max(.035*length(modelMatrix[0].xyz)*${U},dot_*.8);
+  vec3 side=normalize(cross(b.xyz-a.xyz,deep?a.xyz:vec3(0.,0.,1.)));
+  vec4 v=mix(a,b,position.x);
+  v.xyz+=side*position.y*wide;
+  at=vec3(position.y,position.x,smoothstep(0.,.3,fall));
+  gl_Position=projectionMatrix*v;
+}`,
+        fragmentShader: `
+${rig.common}
+varying vec3 at;
+void main(){
+  gl_FragColor=vec4(skyCol*1.6+sunCol*.4+.12,.5*at.z*(.25+.75*at.y)*(1.-at.x*at.x*.5));
+  #include <colorspace_fragment>
+}`,
+      }),
+    ),
+  )
+  mesh.name = 'Rain'
+  mesh.frustumCulled = false
+  mesh.renderOrder = 41
+  mesh.visible = false
+  root.add(mesh)
+  return mesh
+}
+
 // Room for what burns all the time, and for what is over in a moment.
 const KEPT = 420,
   LOOSE = 680
@@ -167,6 +230,7 @@ export function effects(root) {
   mesh.frustumCulled = false
   mesh.renderOrder = 40
   root.add(mesh)
+  const drops = rainfall(root)
 
   let next = 0,
     clock = 0,
@@ -217,6 +281,30 @@ export function effects(root) {
     }
   }
   const step = (x, y, angle, far) => [x + Math.cos(angle) * far, y - Math.sin(angle) * far]
+  // Lightning: a jagged line of light from the cloud down to where it strikes, and
+  // a branch or two that lead nowhere.
+  function bolt(x, y) {
+    const life = rand(0.24, 0.34),
+      line = (u, v, from, to, wide, off) => {
+        for (let z = from; z > to;) {
+          // One straight piece, and then it turns.
+          const down = Math.min(rand(2.5, 6), z - to),
+            left = down / z,
+            p = u + rand(-2.4, 2.4) + (off || (x - u) * left),
+            q = v + rand(-2, 2) + (off ? 0 : (y - v) * left),
+            [a, b] = z - down > 0.1 || off ? [p, q] : [x, y]
+          for (let n = 0; n < down; n += 0.5) {
+            const k = n / down
+            one('bolt', u + (a - u) * k, v + (b - v) * k, z - n, 0, 0, 0, life, wide)
+          }
+          ;[u, v, z] = [a, b, z - down]
+          if (!off && z > 12 && Math.random() < 0.28) line(u, v, z, z - rand(5, 11), wide * 0.6, rand(-3, 3))
+        }
+      }
+    line(x + rand(-14, 14), y + rand(-9, 9), 52, 0, 1.15)
+    burst('spark', x, y, 0.4, 14, { out: 6, up: 5, life: 0.6, size: 0.24 })
+    burst('smoke', x, y, 0.6, 5, { out: 0.7, up: 1.2, life: 3, size: 0.9 })
+  }
   // Only the page knows how much of the map can be seen, and small things far
   // away are not worth sending.
   let close = true
@@ -227,6 +315,7 @@ export function effects(root) {
     draw(now, visible, scale) {
       clock = now
       mesh.visible = visible
+      drops.visible = visible && rig.uniforms.rain.value > 0.01
       close = scale > 0.55
       if (!sent.length) return
       // What was sent since the last picture is always one run, or two.
@@ -254,7 +343,7 @@ export function effects(root) {
       before = n
     },
     // What has just happened, as the village tells it.
-    show(events, crowd) {
+    show(events, crowd, steady = false) {
       for (let i = 0; i < events.length; i += 6) {
         const [kind, x, y, angle, who, far] = events.slice(i, i + 6)
         if (kind === 'fell' || kind === 'lost') {
@@ -262,6 +351,7 @@ export function effects(root) {
           if (close)
             burst('dust', ...step(x, y, angle, -1.2), 0.2, 4, { out: 1.4, up: 0.3, size: 0.7, life: 1 })
         }
+        if (kind === 'thunder' && !steady) bolt(x, y)
         if (!close) continue
         if (kind === 'shot') {
           const [u, v] = step(x, y, angle, 1.55)

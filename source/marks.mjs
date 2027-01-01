@@ -4,7 +4,7 @@ import * as T from './three.mjs'
 import { W, H, U, SURVIVORS } from './layout.mjs'
 import { wallHP } from './rules.mjs'
 import { fed } from './economy.mjs'
-import { drawGlyph } from './glyphs.mjs'
+import { drawGlyph, goodIcon } from './glyphs.mjs'
 import { middle } from './field.mjs'
 
 const local = (x, y) => [(x - W / 2) * U, (H / 2 - y) * U]
@@ -17,10 +17,11 @@ const MAX = SURVIVORS,
   // Flags, tags over trees, and rings on the ground, at the very most.
   MARKED = 420,
   RINGS = SURVIVORS + 12,
-  // Up to this many people all have their bars showing. So does everybody once
-  // the map is this big.
+  // Up to this many people all have their bars showing.
   CROWD = 24,
-  CLOSE = 1.6
+  // So does everybody once the map is brought up close. The more there are, the
+  // closer that has to be, and with a whole town it never is.
+  nearby = (n) => 1.2 + n / 60
 // Little bars that always face the player, whichever way the map is turned.
 // The ones over people read the same two poses as the bodies on the graphics
 // card, so they move as smoothly as the crowd and cost nothing per frame.
@@ -264,7 +265,179 @@ void main(){
   mesh.renderOrder = 89
   return { mesh, kind }
 }
+// ------------------------------------------------------- what has just come in
+// A small picture of something and how many of it, floating up from where it came
+// in. The pictures and figures are painted once and the graphics card moves them,
+// so all of them together are one draw, and nothing at all when none is rising.
+const LIFE = 2.4,
+  // The most at once, how soon one may follow another from the same place, in
+  // seconds, how many can wait for that, and how close counts as the same place.
+  MOVING = 6,
+  AFTER = 0.45,
+  QUEUE = 10,
+  SAME = 5
+const tints = {
+  wood: '#eebf7c',
+  stone: '#d9d8cf',
+  metal: '#bcd3e4',
+  food: '#ffb44f',
+  water: '#62bbff',
+  medical: '#ff9a8a',
+  ammo: '#ffe08a',
+  weapon: '#e6eef0',
+  shield: '#b9d2ff',
+  power: '#ffe35c',
+  craft: '#e9cda0',
+  research: '#cbc2ff',
+  bed: '#ecdcc0',
+  bell: '#ffe08a',
+  stores: '#eee0bf',
+  people: '#40ffde',
+}
+const pictures = Object.keys(tints),
+  // After the pictures come ten figures, a plus and a minus, eight to a row.
+  FIGURES = pictures.length,
+  WIDE = 8,
+  ROWS = Math.ceil((FIGURES + 12) / WIDE),
+  // A figure takes up this much of the width of a picture.
+  SLIM = 0.56
+const pictureOf = (good) => (good === 'People' ? 'people' : goodIcon(good))
+function risers() {
+  const canvas = document.createElement('canvas'),
+    size = 64
+  canvas.width = WIDE * size
+  canvas.height = ROWS * size
+  const c = canvas.getContext('2d'),
+    atlas = new T.CanvasTexture(canvas)
+  atlas.colorSpace = T.SRGBColorSpace
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  c.font = 'bold 54px sans-serif'
+  c.lineJoin = 'round'
+  c.lineWidth = 12
+  // Everything has a dark edge, so that it can be read over snow or tarmac.
+  ;[...pictures, ...'0123456789+−'].forEach((k, i) => {
+    const x = (i % WIDE) * size + size / 2,
+      y = Math.floor(i / WIDE) * size + size / 2
+    if (tints[k]) {
+      drawGlyph(c, k, x, y, 1, '#0b1a1d', 12)
+      drawGlyph(c, k, x, y, 1, tints[k], 5)
+      return
+    }
+    c.strokeStyle = '#0b1a1d'
+    c.strokeText(k, x, y + 3)
+    c.fillStyle = '#ffffff'
+    c.fillText(k, x, y + 3)
+  })
+  const g = new T.InstancedBufferGeometry(),
+    spot = new T.InstancedBufferAttribute(new Float32Array(MOVING * 4).fill(-99), 4),
+    what = new T.InstancedBufferAttribute(new Float32Array(MOVING * 3), 3)
+  g.setAttribute(
+    'position',
+    new T.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3),
+  )
+  g.setIndex([0, 1, 2, 0, 2, 3])
+  g.setAttribute('spot', spot.setUsage(T.DynamicDrawUsage))
+  g.setAttribute('what', what.setUsage(T.DynamicDrawUsage))
+  g.instanceCount = MOVING
+  const clock = { value: 0 }
+  const mesh = new T.Mesh(
+    g,
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { atlas: { value: atlas }, clock },
+      vertexShader: `
+attribute vec4 spot;
+attribute vec3 what;
+uniform float clock;
+varying vec2 at;
+varying vec4 tells;
+varying float gone;
+void main(){
+  // Where it is, when it set off, which picture, how many, and whether it is lost.
+  float age=(clock-spot.w)/${LIFE},figures=what.y<9.5?1.:what.y<99.5?2.:3.,wide=1.+(1.+figures)*${SLIM};
+  if(age<0.||age>=1.){gl_Position=vec4(2.,2.,2.,1.);return;}
+  at=vec2((position.x+.5)*wide,position.y+.5);
+  tells=vec4(what.xy,figures,smoothstep(0.,.06,age)*(1.-smoothstep(.6,1.,age)));
+  gone=what.z;
+  vec4 v=modelViewMatrix*vec4(vec3(spot.x-${W / 2}.0,${H / 2}.0-spot.y,spot.z)*${U},1.);
+  ${sized}
+  float up=1.-(1.-age)*(1.-age);
+  v.xy+=(vec2(position.x*wide,position.y)*.0118*(.7+.3*smoothstep(0.,.08,age))+vec2(0.,.02+.026*up))*size;
+  if(projectionMatrix[2][3]<0.)v.xyz*=1.-.034*size/length(v.xyz);
+  else v.z+=.034*size;
+  gl_Position=projectionMatrix*v;
+}`,
+      fragmentShader: `
+uniform sampler2D atlas;
+varying vec2 at;
+varying vec4 tells;
+varying float gone;
+void main(){
+  float cell=floor(tells.x+.5),x=at.x,k=floor((at.x-1.)/${SLIM});
+  if(at.x>=1.){
+    x=${(1 - SLIM) / 2}+at.x-1.-k*${SLIM};
+    cell=k<.5?${FIGURES + 10}.+floor(gone+.5):${FIGURES}.+mod(floor((floor(tells.y+.5)+.01)/pow(10.,floor(tells.z+.5)-k)),10.);
+  }
+  vec2 many=vec2(${WIDE}.,${ROWS}.);
+  vec4 col=textureGrad(atlas,(vec2(mod(cell,${WIDE}.),${ROWS - 1}.-floor(cell/${WIDE}.))+vec2(x,at.y))/many,dFdx(at)/many,dFdy(at)/many);
+  if(gone>.5&&at.x>=1.)col.rgb*=vec3(1.,.4,.32);
+  col.a*=tells.w;
+  if(col.a<.02)discard;
+  gl_FragColor=col;
+  #include <colorspace_fragment>
+}`,
+    }),
+  )
+  mesh.name = 'Coming in'
+  mesh.frustumCulled = false
+  mesh.renderOrder = 92
+  mesh.visible = false
+  return { mesh, spot, what, clock }
+}
 export function movingMarks({ root, buildings, spots }) {
+  const rise = risers()
+  root.add(rise.mesh)
+  // What is waiting to set off, and what is on its way up. Times are in seconds.
+  let queue = [],
+    aloft = []
+  const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < SAME,
+    seconds = (clock) => (clock / 1000) % 3600,
+    // Far off, or with a crowd about, numbers everywhere would only be in the way.
+    quiet = () => {
+      const n = news?.[0].hp.filter(Boolean).length || 0
+      return root.scale.x < (n > CROWD ? nearby(n) : 0.5)
+    }
+  function launch(p, slot, now) {
+    Object.assign(p, { slot, start: now })
+    aloft.push(p)
+    rise.spot.setXYZW(slot, p.x, p.y, p.z, now)
+    tell(p)
+    rise.spot.needsUpdate = true
+  }
+  function tell(p) {
+    rise.what.setXYZ(p.slot, pictures.indexOf(p.icon), Math.min(999, Math.abs(p.n)), p.n < 0 ? 1 : 0)
+    rise.what.needsUpdate = true
+  }
+  function float(clock, shown) {
+    const now = seconds(clock)
+    aloft = aloft.filter((p) => now >= p.start && now - p.start < LIFE)
+    for (const p of [...queue]) {
+      if (aloft.length >= MOVING) break
+      // One after another, so that they make a column and not a heap.
+      if (aloft.some((o) => near(o, p) && now - o.start < AFTER)) continue
+      queue.splice(queue.indexOf(p), 1)
+      const taken = aloft.map((o) => o.slot)
+      launch(
+        p,
+        [0, 1, 2, 3, 4, 5].find((k) => !taken.includes(k)),
+        now,
+      )
+    }
+    rise.clock.value = now
+    rise.mesh.visible = shown && aloft.length > 0
+  }
   const heads = counters(buildings.length)
   root.add(heads.mesh)
   const walls = bars('Walls', buildings.length, null, '.0084')
@@ -344,7 +517,8 @@ export function movingMarks({ root, buildings, spots }) {
     until = Infinity,
     before,
     pulses = [],
-    now = 0
+    now = 0,
+    steady = false
   function detach() {
     if (!lives) return
     root.remove(lives.mesh)
@@ -472,7 +646,7 @@ export function movingMarks({ root, buildings, spots }) {
       const age = (clock - p.start) / PULSE,
         at = place(p)
       if (age >= 1 || !at) continue
-      const beat = (age * 2) % 1
+      const beat = steady ? 0.5 : (age * 2) % 1
       out.push({
         x: at[0],
         y: at[1],
@@ -488,7 +662,7 @@ export function movingMarks({ root, buildings, spots }) {
           out.push({
             x: at[0],
             y: at[1],
-            r: 3 + 0.35 * Math.sin(clock * 0.005),
+            r: 3 + (steady ? 0 : 0.35 * Math.sin(clock * 0.005)),
             light: 0.95,
             color: 0x4dffd9,
             who,
@@ -497,6 +671,42 @@ export function movingMarks({ root, buildings, spots }) {
     return out
   }
   return {
+    // So many of something came in here, or went if there are fewer than none. The
+    // same thing at the same place is added to what is already on its way.
+    gain(x, y, good, n) {
+      if (quiet()) return
+      const p = { x, y, icon: pictureOf(good), good, n },
+        now = seconds(performance.now()),
+        same = (o) => o.good === good && near(o, p) && o.n > 0 === n > 0,
+        old = queue.find(same) || aloft.find((o) => same(o) && now - o.start < 0.8)
+      if (old) {
+        old.n += n
+        if (old.slot !== undefined) tell(old)
+        return
+      }
+      const b = buildings.find((b) => !b.absent && Math.hypot(b.x - x, b.y - y) < 1)
+      p.z = b ? b.height + 3 : 3
+      queue.push(p)
+      if (queue.length > QUEUE) queue.shift()
+    },
+    // The same for the flat map: where each one is by now, and how solid.
+    rising(clock) {
+      const now = seconds(clock)
+      return aloft.map(({ x, y, icon, n, start }) => {
+        const age = Math.max(0, Math.min(1, (now - start) / LIFE))
+        return {
+          x,
+          y: y - 4 - 6 * (1 - (1 - age) ** 2),
+          icon,
+          tint: tints[icon],
+          text: (n < 0 ? '−' : '+') + Math.min(999, Math.abs(n)),
+          color: n < 0 ? '#ff9a86' : '#ffffff',
+          light: Math.min(1, age / 0.06, (1 - age) / 0.4),
+        }
+      })
+    },
+    // Rings that stay as they are, for anybody who wants less movement.
+    steady: (on) => (steady = on),
     // A ring spreading out from somewhere, for a scream or a bell.
     pulse: (x, y, color) => pulse({ x, y }, color),
     attach(crowd) {
@@ -514,6 +724,9 @@ export function movingMarks({ root, buildings, spots }) {
       heads.mesh.geometry.instanceCount = walls.mesh.geometry.instanceCount = 0
       indoors = []
       picked = []
+      queue = []
+      aloft = []
+      rise.mesh.visible = false
       beams.count = 0
       people = before = news = null
       pulses = []
@@ -576,11 +789,12 @@ export function movingMarks({ root, buildings, spots }) {
     badge: (i) => badges[wants[i] - 1],
     draw(clock, shown) {
       if (lives) lives.mesh.visible = over.mesh.visible = shown
-      if (root.scale.x > CLOSE !== close) {
+      if (root.scale.x > nearby(news?.[0].hp.length || 0) !== close) {
         close = !close
         if (news) health(...news)
       }
       flags.visible = work.mesh.visible = heads.mesh.visible = walls.mesh.visible = shown
+      if (queue.length || aloft.length || rise.mesh.visible) float(clock, shown)
       const list = shown ? visible(clock) : []
       rings.count = Math.min(RINGS, list.length)
       beams.count = 0

@@ -156,7 +156,7 @@ for (const f of sectors) {
     const x = structuredClone(v),
       site = x.s.sites[5]
     Object.assign(site.local, r.cost)
-    if (['rack', 'service', 'trailer'].includes(r.action)) site.vehicle = 1
+    if (['rack', 'service', 'overhaul', 'trailer'].includes(r.action)) site.vehicle = 1
     if (r.action === 'rescue') x.s.signals = 1
     if (f.id === 8) site.until = 100000
     start(x)

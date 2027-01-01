@@ -153,7 +153,29 @@ const roads = edges.map(([a, b]) => [nodes[a], nodes[b]]),
   // Those in the old village, and those that came with the country round it.
   lanes = roads.slice(0, old.edges),
   fresh = roads.slice(old.edges)
-function clearance(x, y, list = lanes) {
+// The few roads that can be the closest to anywhere in one square of the map,
+// worked out the first time somebody asks. Thousands of things find their place
+// by this, so asking every road each time took most of the time to open a map.
+const SQUARE = 8,
+  squares = new Map()
+function nearby(x, y, list) {
+  if (!squares.has(list)) squares.set(list, new Map())
+  const known = squares.get(list),
+    u = Math.floor(x / SQUARE),
+    v = Math.floor(y / SQUARE),
+    k = u + v * 1000
+  if (!known.has(k)) {
+    const far = list.map((road) => distance((u + 0.5) * SQUARE, (v + 0.5) * SQUARE, [road])),
+      reach = Math.min(...far) + SQUARE * 1.4143
+    known.set(
+      k,
+      list.filter((_, i) => far[i] <= reach),
+    )
+  }
+  return known.get(k)
+}
+const clearance = (x, y, list = lanes) => distance(x, y, nearby(x, y, list))
+function distance(x, y, list) {
   let min = Infinity
   for (const [[ax, ay], [bx, by]] of list) {
     // Most roads are plainly further off than the best so far.
@@ -577,15 +599,26 @@ export function buildBoard({ painted = false } = {}) {
   root.add(surface, town, scenery, land.finish())
   const boards = signposts(root)
   // Grass wherever nothing else is, and a few birds. The 2D map does without.
+  const taken = new Map(),
+    square = (n) => Math.floor(n / SQUARE)
+  for (const p of land.spots)
+    for (let u = square(p.x - p.r - 0.35); u <= square(p.x + p.r + 0.35); u++)
+      for (let v = square(p.y - p.r - 0.35); v <= square(p.y + p.r + 0.35); v++) {
+        const k = u + v * 1000
+        if (!taken.has(k)) taken.set(k, [])
+        taken.get(k).push(p)
+      }
   const grass =
     !painted &&
     meadow(
       root,
       canvas,
       (x, y) =>
+        !taken
+          .get(square(x) + square(y) * 1000)
+          ?.some((p) => (p.x - x) ** 2 + (p.y - y) ** 2 <= (p.r + 0.35) ** 2) &&
         clearance(x, y, roads) > 3.2 &&
-        clear(x, y, 1.1) &&
-        land.spots.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 > (p.r + 0.35) ** 2),
+        clear(x, y, 1.1),
     )
   if (!painted) crows(root)
   function buildingAt(vertex) {
@@ -1035,7 +1068,7 @@ void main(){
   vec3 light=mix(landCol,skyCol,tone.y*.5+.5);
   if(tone.y<.6)light*=mix(.78,1.,smoothstep(0.,1.6,tone.z));
   light+=sunCol*max(tone.x,0.)*sunny(lands)*overcast(xy)+lamps(xy,tone.z);
-  gl_FragColor=vec4(col*light,1.);
+  gl_FragColor=vec4(misty(col*light*(1.-.14*rain),xy,tone.z),1.);
   #include <colorspace_fragment>
 }`,
       }),

@@ -472,7 +472,8 @@ varying vec2 place;
 void main(){
   vec3 light=mix(landCol,skyCol,tone.y*.5+.5)+sunCol*max(tone.x,0.)*sunny(lands)*overcast(place)+lamps(place,tone.z);
   // Never so dark that they cannot be found.
-  gl_FragColor=vec4(colour*mix(max(light,vec3(.12,.14,.18)),vec3(1.),tone.w),1.);
+  vec3 col=colour*mix(max(light,vec3(.12,.14,.18)),vec3(1.),tone.w);
+  gl_FragColor=vec4(misty(col,place,tone.z+3.),1.);
   #include <colorspace_fragment>
 }`
 // The shade each of them throws: a soft patch, stretched away from the sun.

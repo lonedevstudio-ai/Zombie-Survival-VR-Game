@@ -47,6 +47,14 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
       d.position.set(0, 1.5, 0)
       if (hands) d.primaryInputMode = 'hand'
       if (prefs && !localStorage['alderwick-prefs']) localStorage['alderwick-prefs'] = JSON.stringify(prefs)
+      // What a save holds, opened by the browser itself and not by the game.
+      window.openSave = async (k) => {
+        const text = localStorage.getItem(k)
+        if (!text?.startsWith('z1:')) return JSON.parse(text)
+        const bytes = Uint8Array.from(atob(text.slice(text.indexOf(':', 3) + 1)), (c) => c.charCodeAt(0)),
+          stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+        return JSON.parse(await new Response(stream).text())
+      }
     },
     { hands, prefs, stereo },
   )
@@ -142,7 +150,13 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     // Press a control by its words, turning pages to find it as a player would.
     async press(label, { part, on, side = 'right', from } = {}) {
       for (let page = 0; page < 8; page++) {
-        const at = await q.spot(label, part, on)
+        let at = await q.spot(label, part, on)
+        // On a slow machine a new sign or page can take a moment to appear.
+        for (let n = 0; !at && !page && n < 8; n++) {
+          await wait(250)
+          at = await q.spot(label, part, on)
+          if (!on && !at && (await q.spot('later'))) break
+        }
         if (at) {
           await q.aim(side, at, from, hands ? 'default' : undefined)
           await wait(150)
@@ -562,18 +576,18 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await wait(500)
     assert.equal((await q.look()).tick, still)
     await q.p.evaluate(() => quest.updateVisibilityState('visible'))
-    const saved = () => q.p.evaluate(() => JSON.parse(localStorage['alderwick-v4-1']).tick)
+    const saved = () => q.p.evaluate(() => openSave('alderwick-v4-1').then((v) => v.tick))
     // Taking the headset off saves at once, because no more frames will come.
     await wait(2200)
     const earlier = await saved()
     await q.p.evaluate(() => quest.updateVisibilityState('hidden'))
-    await q.p.waitForFunction((t) => JSON.parse(localStorage['alderwick-v4-1']).tick > t, earlier, {
+    await q.p.waitForFunction(async (t) => (await openSave('alderwick-v4-1')).tick > t, earlier, {
       timeout: 4000,
     })
     await q.p.evaluate(() => quest.updateVisibilityState('visible'))
     await wait(300)
     const old = await saved()
-    await q.p.waitForFunction((t) => JSON.parse(localStorage['alderwick-v4-1']).tick > t, old, {
+    await q.p.waitForFunction(async (t) => (await openSave('alderwick-v4-1')).tick > t, old, {
       timeout: 25000,
     })
     // B opens on the survivors, and once more is the rest of Settlement.

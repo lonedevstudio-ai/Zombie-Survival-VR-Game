@@ -159,7 +159,7 @@ export function problem(field, kind, key, tier = 1) {
 // What somebody still has to do to a piece: build it, change it, mend it or take
 // it down. Nothing means that it is as it should be.
 export function due(p) {
-  if (p.drop) return 'drop'
+  if (p.drop) return p.done ? 'drop' : ''
   if (!p.done) return 'build'
   if (p.want) return 'change'
   return strong(p.kind) && p.hp < WORN * toughness(p.kind, p.tier) ? 'mend' : ''
@@ -317,6 +317,27 @@ export function pens(field) {
     }
     return { ids: [], held: [], line, gates, box: bounds(line), field: true, keys, squares: squares.length }
   })
+}
+// Rings that nobody can get out of. A gate counts if it leads out, or into another
+// ring that does.
+export function shutIn(list) {
+  const beyond = (v, key) => list.filter((o) => o !== v && o.gates.some((g) => g.key === key)),
+    free = new Set()
+  for (let more = true; more;) {
+    more = false
+    for (const v of list) {
+      if (free.has(v)) continue
+      const out = v.gates.some(({ key }) => {
+        const next = beyond(v, key)
+        return !next.length || next.some((o) => free.has(o))
+      })
+      if (out) {
+        free.add(v)
+        more = true
+      }
+    }
+  }
+  return list.filter((v) => !free.has(v))
 }
 // The way through a gate, between its posts.
 export const GAP = 3

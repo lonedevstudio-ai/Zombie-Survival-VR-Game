@@ -69,7 +69,7 @@ void main(){
   vec3 foot=vec3(spot.x-${W / 2}.,${H / 2}.-spot.y,0.);
   vec3 light=skyCol+sunCol*max(sunDir.z,0.)*sunny((shadowMat*vec4((foot+vec3(0.,0.,.3))*${U},1.)).xyz)*overcast(spot.xy)
     +lamps(spot.xy,0.);
-  col=tint*mix(.75,1.5,position.z)*light;
+  col=misty(tint*mix(.75,1.5,position.z)*light*(1.-.2*rain),spot.xy,position.z);
   gl_Position=projectionMatrix*modelViewMatrix*vec4((foot+p)*${U},1.);
 }`,
         fragmentShader: `
@@ -138,14 +138,19 @@ export function crows(root) {
     g,
     new T.ShaderMaterial({
       side: T.DoubleSide,
-      uniforms: { clock: rig.uniforms.clock, dusk: rig.uniforms.dusk, skyCol: rig.uniforms.skyCol },
+      uniforms: {
+        clock: rig.uniforms.clock,
+        dusk: rig.uniforms.dusk,
+        rain: rig.uniforms.rain,
+        skyCol: rig.uniforms.skyCol,
+      },
       vertexShader: `
 attribute vec4 ring,bird;
-uniform float clock,dusk;
+uniform float clock,dusk,rain;
 varying float up;
 void main(){
-  // They roost once it gets dark.
-  float out_=1.-smoothstep(.25,.7,dusk);
+  // They roost once it gets dark, and while it rains.
+  float out_=1.-smoothstep(.25,.7,max(dusk,rain));
   float a=clock*ring.w+bird.x,far=ring.z+bird.y+5.*sin(clock*.11+bird.x*3.);
   vec2 at=ring.xy+far*vec2(cos(a),sin(a))+9.*vec2(sin(clock*.047+ring.x),cos(clock*.039+ring.y));
   // A few beats of the wings, and then a glide.

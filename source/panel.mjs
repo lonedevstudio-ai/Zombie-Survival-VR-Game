@@ -1,5 +1,6 @@
 // Draw a menu on the page. Rows are patched in place while the simulation runs,
-// so a button never disappears from under a finger or loses keyboard focus.
+// so a button never disappears from under a finger or loses keyboard focus, and
+// one that moves down the page takes its own button along.
 import { svgGlyph } from './glyphs.mjs'
 import { press, spans, visible } from './rows.mjs'
 import { explain } from './tips.mjs'
@@ -29,6 +30,17 @@ const shape = (r) =>
     r.options?.length,
     r.items?.map((i) => i.icon).join(),
   ].join('|')
+
+// What makes it the same row as before, whatever its numbers say by now.
+const same = (r) => r.kind + '/' + (r.kind === 'note' ? '' : r.label)
+// Whether the player is finding their way about with keys. Then the focus is theirs
+// to see, and a new page has to put it somewhere useful.
+let keys = false
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', () => (keys = true), true)
+  document.addEventListener('pointerdown', () => (keys = false), true)
+}
+export const byKeys = () => keys
 
 function build(row, used) {
   const words = make('span', 'words', make('b'), row.sub && make('small'))
@@ -78,6 +90,7 @@ function build(row, used) {
   }
   if (row.fill !== undefined) node.prepend(make('i', 'fill'))
   node.dataset.shape = shape(row)
+  node.dataset.same = same(row)
   return node
 }
 function patch(node, row, span) {
@@ -137,21 +150,79 @@ export function pagePanel(page, { back, close, used }) {
   const $ = (id) => page.querySelector('#' + id)
   const list = $('rows'),
     scroll = $('scroll'),
-    places = new Map()
+    spoken = make('div', 'unseen'),
+    places = new Map(),
+    chosen = new Map()
   let shown = [],
     last = '',
-    current = ''
+    current = '',
+    // Where the focus was before the menu came up.
+    from = null
+  spoken.setAttribute('role', 'status')
+  page.append(spoken)
   $('back').onclick = back
   $('close').onclick = close
   const click = (node, part) => {
+    chosen.set(current, same(node.row))
     if (press(node.row, part)) used?.(node.row, part)
   }
+  const ready = (node) =>
+    node?.matches('button:not(:disabled)') ? node : node?.querySelector('button:not(:disabled)')
+  // A new page. With keys, the focus goes to whatever was chosen here last time, or
+  // to the first thing to press. Otherwise it waits on the title, out of sight.
+  function settle(opening, returning, title) {
+    if (!keys) return $('heading').focus({ preventScroll: true })
+    const rows = [...list.children],
+      again = returning && rows.find((n) => n.dataset.same === chosen.get(current) && ready(n))
+    ;(ready(again || rows.find(ready)) || [$('back'), $('close')].find((b) => !b.hidden))?.focus()
+    if (!opening) text(spoken, title)
+  }
+  // The arrow keys go to whatever is nearest that way.
+  function move(key) {
+    if (page.hidden) return false
+    const now = document.activeElement,
+      here = page.contains(now) && now.matches('button, a') ? now.getBoundingClientRect() : null,
+      all = [...page.querySelectorAll('button:not(:disabled), a[href]')].filter((b) => b.offsetParent)
+    if (!here) {
+      ;(ready([...list.children].find(ready)) || all[0])?.focus()
+      return true
+    }
+    const down = key === 'ArrowDown' || key === 'ArrowUp',
+      on = key === 'ArrowDown' || key === 'ArrowRight'
+    let best = Infinity,
+      next = null
+    for (const b of all) {
+      const r = b.getBoundingClientRect(),
+        gap = down
+          ? on
+            ? r.top - here.bottom
+            : here.top - r.bottom
+          : on
+            ? r.left - here.right
+            : here.left - r.right,
+        // Across the way it is going. Left and right stay on the same line.
+        off = down
+          ? Math.max(0, r.left - here.right, here.left - r.right) + Math.abs(r.left - here.left) * 0.2
+          : Math.max(0, r.top - here.bottom + 4, here.top + 4 - r.bottom) * 1e3
+      if (b === now || gap < -6 || off > 9e2) continue
+      if (gap + off < best) {
+        best = gap + off
+        next = b
+      }
+    }
+    next?.focus()
+    return true
+  }
   function draw(screen) {
+    const opening = page.hidden && !!screen,
+      inside = page.contains(document.activeElement)
     page.hidden = !screen
     if (!screen) {
       last = current = ''
+      if (inside && keys && from?.isConnected && from.offsetParent) from.focus()
       return
     }
+    if (opening) from = document.activeElement
     const {
       id,
       name = '',
@@ -173,6 +244,7 @@ export function pagePanel(page, { back, close, used }) {
       last = ''
       page.className = name
     }
+    const turned = !last
     const key = JSON.stringify([
       title,
       desc,
@@ -227,19 +299,31 @@ export function pagePanel(page, { back, close, used }) {
       mark.dataset.icon = (icon || '') + (tint || '')
       mark.replaceChildren(...(icon ? [svgGlyph(icon, tint)] : []))
     }
-    const wide = spans(rows)
-    rows.forEach((row, i) => {
-      let node = list.children[i]
-      if (!node || node.dataset.shape !== shape(row)) {
-        const next = build(row, click)
-        if (node) node.replaceWith(next)
-        else list.append(next)
-        node = next
-      }
-      patch(node, row, wide[i])
-    })
-    while (list.children.length > rows.length) list.lastChild.remove()
+    const wide = spans(rows),
+      focus = list.contains(document.activeElement) ? document.activeElement : null,
+      line = focus ? [...list.children].findIndex((n) => n.contains(focus)) : -1,
+      old = turned ? [] : [...list.children],
+      next = rows.map((row, i) => {
+        // The button that was this row before, wherever it was. Failing that, the one
+        // in its place, if nothing else wants it.
+        const fits = (n) => n && n.dataset.shape === shape(row),
+          k = old.findIndex((n) => fits(n) && n.dataset.same === same(row)),
+          at = k >= 0 ? k : fits(old[i]) && !rows.some((r) => same(r) === old[i].dataset.same) ? i : -1,
+          node = at >= 0 ? old[at] : build(row, click)
+        if (at >= 0) old[at] = null
+        node.dataset.same = same(row)
+        patch(node, row, wide[i])
+        return node
+      })
+    for (const n of [...list.children]) if (!next.includes(n)) n.remove()
+    next.forEach((n, i) => list.children[i] !== n && list.insertBefore(n, list.children[i] || null))
     if (fresh) scroll.scrollTop = screen.returning ? places.get(id) || 0 : 0
+    if (turned) settle(opening, screen.returning, title)
+    else if (focus && document.activeElement !== focus)
+      (focus.isConnected && !focus.disabled
+        ? focus
+        : ready(next.slice(0, line + 1).findLast(ready) || next.find(ready)) || $('heading')
+      ).focus({ preventScroll: true })
   }
-  return { draw }
+  return { draw, move }
 }

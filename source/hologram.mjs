@@ -6,18 +6,73 @@ import { spans } from './rows.mjs'
 const ice = '#74f9f0',
   white = '#f3fffb',
   amber = '#ffcf82',
-  muted = '#b4d8dc',
   // Whatever is chosen, or best to press. Amber and red are kept for trouble.
   chosen = '#8fe6f5',
   dark = '#05262f'
-const tones = { good: '#74e99a', warn: '#ffc56e', bad: '#ff8f78' }
+// Good, a warning and trouble. They differ in lightness and not only in colour,
+// most of all in the second set, which is for anybody who mixes up red and green.
+const sets = [
+    { good: '#9df5bd', warn: '#ffbf4a', bad: '#ff8368' },
+    { good: '#6cbcff', warn: '#fff07a', bad: '#ff7d49' },
+  ],
+  // What goes behind an alert of each kind.
+  grounds = [
+    { good: '#143d33', warn: '#3f2e17', bad: '#52241c' },
+    { good: '#12324f', warn: '#39360f', bad: '#4d230f' },
+  ],
+  // The glass, and the rows on it: to press, to read, and locked. Then their edges,
+  // the keys of a dial, and a choice that is not taken.
+  papers = [
+    {
+      glass: 'rgba(5,24,33,.965)',
+      row: '#103c4c',
+      still: '#0a2833',
+      off: '#0a222c',
+      edge: '#2f7484',
+      dull: '#1c3f4b',
+      key: '#1c5a63',
+      stop: '#0b2933',
+      well: '#092730',
+      chip: '#0d3340',
+    },
+    {
+      glass: '#00090d',
+      row: '#001d27',
+      still: '#00090d',
+      off: '#00090d',
+      edge: '#a9eef8',
+      dull: '#6d98a1',
+      key: '#00475a',
+      stop: '#00090d',
+      well: '#00090d',
+      chip: '#001d27',
+    },
+  ]
+const tones = { ...sets[0] },
+  paper = { ...papers[0] }
+let back = grounds[0],
+  muted = '#b4d8dc'
 export const WIDE = 1024
 const EDGE = 38,
-  FULL = WIDE - EDGE * 2,
   GAP = 9,
-  HALF = (FULL - GAP) / 2,
   HEAD = 122,
   TABS = 88
+// Bigger text lays a menu out afresh on a narrower sheet, which then fills the same
+// glass. Signs and tags are simply made bigger, by whoever hangs them up.
+export let big = 1
+let SPAN = WIDE,
+  FULL = SPAN - EDGE * 2,
+  HALF = (FULL - GAP) / 2
+export function wear({ text = 1, contrast = false, colours = false } = {}) {
+  big = text
+  SPAN = WIDE / big
+  FULL = SPAN - EDGE * 2
+  HALF = (FULL - GAP) / 2
+  Object.assign(tones, sets[+!!colours])
+  Object.assign(paper, papers[+!!contrast])
+  back = grounds[+!!colours]
+  muted = contrast ? '#f3fffb' : '#b4d8dc'
+}
 const font = (size, bold) => (bold ? '600 ' : '') + size + 'px system-ui, sans-serif'
 function width(c, text) {
   // Canvases without text metrics still lay out sensibly.
@@ -73,16 +128,18 @@ function plate(c, x, y, w, h, cut) {
   c.lineTo(x, y + cut)
   c.closePath()
 }
-// A small disc with a ! in it, so that trouble is never told by colour alone.
+// A small mark, so that it is never told by colour alone: a round one with a ! for
+// a warning, and a square one with two for trouble.
 function mark(c, x, y, tone) {
   c.fillStyle = tones[tone]
   c.beginPath()
-  c.arc(x, y, 14, 0, Math.PI * 2)
+  if (tone === 'bad') c.rect(x - 15, y - 14, 30, 28)
+  else c.arc(x, y, 14, 0, Math.PI * 2)
   c.fill()
-  write(c, '!', x, y + 9, 26, '#1b0f08', 30, true, 'center')
+  write(c, tone === 'bad' ? '!!' : '!', x, y + 9, 26, '#1b0f08', 30, true, 'center')
 }
 // Behind an alert: red for danger, green for good news, amber for the rest.
-const ground = (tone) => (tone === 'bad' ? '#52241c' : tone === 'good' ? '#143d33' : '#3f2e17')
+const ground = (tone) => back[tone] || back.warn
 const uneasy = (tone) => tone === 'warn' || tone === 'bad'
 function stroke(c, points, color, size) {
   c.beginPath()
@@ -94,7 +151,7 @@ function stroke(c, points, color, size) {
 function glass(c, w, h, cut) {
   c.clearRect(0, 0, w, h + 4)
   plate(c, 5, 5, w - 10, h - 10, cut)
-  c.fillStyle = 'rgba(5,24,33,.965)'
+  c.fillStyle = paper.glass
   c.fill()
   c.strokeStyle = '#4fb9bf'
   c.lineWidth = 3
@@ -124,8 +181,11 @@ function glass(c, w, h, cut) {
   )
 }
 // ------------------------------------------------------------------- menus
+// How high a row is, and how its words fall. A name that is too long for its line
+// takes another, and the controls of a narrow row go beneath its words.
 function depth(c, row, wide) {
-  const text = (wide === 2 ? FULL : HALF) - (row.icon ? 104 : 40) - (row.tag ? 90 : 20)
+  const w = wide === 2 ? FULL : HALF,
+    size = w < FULL ? 33 : 35
   if (row.kind === 'head') return 50
   if (row.kind === 'note') {
     row.lines = wrap(c, row.label, 30, FULL - (row.icon ? 70 : 12))
@@ -147,29 +207,47 @@ function depth(c, row, wide) {
     })
     return lines * 60 + 2
   }
-  // Long explanations take a second line rather than being cut short.
-  const room =
-    row.kind === 'pick'
-      ? FULL - 40
-      : row.kind === 'step'
-        ? text - 330
-        : row.kind === 'toggle'
-          ? text - 110
-          : row.quick
-            ? text - 175
-            : text
-  row.words = row.sub ? wrap(c, row.sub, 27, room, wide === 2 ? 2 : 1) : []
-  const base = row.kind === 'pick' ? 94 : 82
+  c.font = font(30, true)
+  const tag = row.tag ? Math.min(200, width(c, row.tag)) + 16 : 0
+  let room = w - (row.icon ? 88 : 24) - 22 - tag
+  const named = (space) => {
+    c.font = font(Math.floor(size * 0.88), true)
+    return width(c, row.label) <= space ? [row.label] : wrap(c, row.label, size, space, 4, true)
+  }
+  row.low = false
+  if (row.kind === 'pick') {
+    const all = row.options.length
+    c.font = font(all > 3 ? 27 : 28, true)
+    row.cell = Math.max(84, 34 + Math.max(...row.options.map((o) => width(c, o.text))))
+    c.font = font(30, true)
+    row.low = all * row.cell + Math.min(300, width(c, row.label)) > room
+    row.per = row.low ? Math.max(1, Math.min(all, Math.floor((w - 16) / row.cell))) : all
+    if (row.low) row.cell = (w - 16) / row.per
+    row.name = named(row.low ? room : room - all * row.cell)
+    row.words = row.sub ? wrap(c, row.sub, 27, w - 40, 4) : []
+    return (
+      (row.low ? 24 + row.name.length * 38 : 0) +
+      Math.ceil(all / row.per) * 84 +
+      10 +
+      (row.words.length ? 6 + row.words.length * 33 : 0)
+    )
+  }
+  if (row.kind === 'step') {
+    row.low = room - 323 < 250
+    if (!row.low) room -= 323
+  } else if (row.kind === 'toggle') room -= 114
+  else if (row.quick) room -= row.quick.label.length > 2 ? 152 : 96
+  else if (row.kind === 'link') room -= 24
+  row.name = named(room)
+  row.words = row.sub ? wrap(c, row.sub, 27, room, 5) : []
   return (
-    base +
-    (row.words.length ? 6 + row.words.length * 33 - (row.kind === 'pick' ? 0 : 6) : 0) +
-    (row.fill === undefined ? 0 : 8)
+    44 + row.name.length * 38 + row.words.length * 33 + (row.low ? 72 : 0) + (row.fill === undefined ? 0 : 8)
   )
 }
 // Split a long menu into pages, the same way on every device. A section title
 // always stays with the first thing beneath it.
 export function pages(c, rows, budget) {
-  const wide = spans(rows),
+  const wide = big > 1.3 ? rows.map(() => 2) : spans(rows),
     lines = []
   for (let i = 0; i < rows.length; i++) {
     const cells = [{ row: rows[i], wide: wide[i] }]
@@ -204,7 +282,7 @@ function paintRow(c, row, x, y, w, h, hit, tell) {
     return row.items.forEach((item, i) => {
       const s = row.spots[i],
         color = tones[item.tone] || white
-      c.fillStyle = '#0d3340'
+      c.fillStyle = paper.chip
       c.fillRect(x + s.x, y + s.y, s.w, 52)
       drawGlyph(c, item.icon, x + s.x + 29, y + s.y + 26, 0.68, item.tone ? color : '#8fd3d3')
       write(c, item.text, x + s.x + 54, y + s.y + 36, 29, color, s.w)
@@ -222,13 +300,13 @@ function paintRow(c, row, x, y, w, h, hit, tell) {
     : alert
       ? ground(row.tone)
       : still
-        ? '#0a2833'
+        ? paper.still
         : row.off
-          ? '#0a222c'
-          : '#103c4c'
+          ? paper.off
+          : paper.row
   c.fill()
   if (row.chosen || (!still && !primary)) {
-    c.strokeStyle = row.chosen ? chosen : row.off ? '#1c3f4b' : '#2f7484'
+    c.strokeStyle = row.chosen ? chosen : row.off ? paper.dull : paper.edge
     c.lineWidth = row.chosen ? 5 : 2
     c.stroke()
   }
@@ -239,7 +317,7 @@ function paintRow(c, row, x, y, w, h, hit, tell) {
     c.fillStyle = tones[row.tone] || '#79c7c4'
     c.fillRect(x + 8, y + h - 14, Math.max(6, full * Math.min(1, Math.max(0, row.fill))), 7)
   }
-  const body = h - (row.fill === undefined ? 0 : 10),
+  const body = h - (row.fill === undefined ? 0 : 10) - (row.low && kind === 'step' ? 72 : 0),
     left = x + (row.icon ? 88 : 24)
   let end = x + w - 22
   if (row.icon) {
@@ -253,37 +331,40 @@ function paintRow(c, row, x, y, w, h, hit, tell) {
     drawGlyph(c, row.icon, x + 46, y + (kind === 'pick' ? 46 : body / 2), 1.02, tint)
   }
   if (kind === 'pick') {
-    const all = row.options.length,
-      size = all > 3 ? 27 : 28
-    c.font = font(size, true)
-    const need = Math.max(...row.options.map((o) => width(c, o.text))) + 34,
-      cell = Math.min((w - 330) / all, Math.max(84, need)),
-      x0 = x + w - 8 - cell * all
-    write(c, row.label, left, y + 56, 34, ink, x0 - left - 14, true)
+    const { cell, per, low, name } = row,
+      size = row.options.length > 3 ? 27 : 28,
+      x0 = x + w - 8 - cell * per,
+      over = low ? 24 + name.length * 38 : 0,
+      lines = Math.ceil(row.options.length / per)
+    name.forEach((l, i) => write(c, l, left, y + 56 + i * 38, 34, ink, (low ? x + w : x0) - left - 14, true))
     row.options.forEach((o, i) => {
-      const u = x0 + i * cell
-      c.fillStyle = o.on ? chosen : '#092730'
-      c.fillRect(u + 2, y + 9, cell - 4, 74)
-      write(c, o.text, u + cell / 2, y + 56, size, o.on ? dark : '#cbe9e8', cell - 12, true, 'center')
-      hit(row, i, u, y + 4, cell, 84)
+      const u = x0 + (i % per) * cell,
+        v = y + over + Math.floor(i / per) * 84
+      c.fillStyle = o.on ? chosen : paper.well
+      c.fillRect(u + 2, v + 9, cell - 4, 74)
+      write(c, o.text, u + cell / 2, v + 56, size, o.on ? dark : '#cbe9e8', cell - 12, true, 'center')
+      hit(row, i, u, v + 4, cell, 84)
     })
-    row.words.forEach((l, i) => write(c, l, x + 24, y + 116 + i * 33, 27, soft, w - 40))
+    row.words.forEach((l, i) => write(c, l, x + 24, y + over + lines * 84 + 32 + i * 33, 27, soft, w - 40))
     return
   }
   if (kind === 'step') {
-    const pad = 92
+    const pad = 92,
+      // Beside the words, or on a line of its own beneath them.
+      v = row.low ? y + h - 82 : y,
+      tall = row.low ? 82 : h
     for (const [part, sign, u] of [
       ['less', 'minus', x + w - 330],
       ['more', 'plus', x + w - pad - 8],
     ]) {
       const on = !!row[part]
-      c.fillStyle = on ? '#1c5a63' : '#0b2933'
-      c.fillRect(u, y + 8, pad, h - 16)
-      drawGlyph(c, sign, u + pad / 2, y + h / 2, 0.95, on ? white : '#3f6670', 4.4)
-      if (on) hit(row, part, u, y + 2, pad, h - 4)
+      c.fillStyle = on ? paper.key : paper.stop
+      c.fillRect(u, v + 8, pad, tall - 16)
+      drawGlyph(c, sign, u + pad / 2, v + tall / 2, 0.95, on ? white : '#3f6670', 4.4)
+      if (on) hit(row, part, u, v + 2, pad, tall - 4)
     }
-    write(c, row.value, x + w - 169, y + h / 2 + 12, 34, white, 138, true, 'center')
-    end = x + w - 345
+    write(c, row.value, x + w - 169, v + tall / 2 + 12, 34, white, 138, true, 'center')
+    if (!row.low) end = x + w - 345
   } else if (kind === 'toggle') {
     const u = x + w - 122,
       v = y + h / 2 - 24
@@ -321,51 +402,73 @@ function paintRow(c, row, x, y, w, h, hit, tell) {
     write(c, row.tag, end, y + body / 2 + 11, 30, tones[row.tone] || '#d9f3f1', 200, true, 'right')
     end -= t + 16
   }
-  const lines = row.words.length,
-    top = y + body / 2 + 12 - lines * 16.5
-  write(c, row.label, left, top, w < FULL ? 33 : 35, ink, end - left, true)
-  row.words.forEach((l, i) => write(c, l, left, top + 34 + i * 33, 27, soft, end - left))
+  const { name, words } = row,
+    top = y + (body - name.length * 38 - words.length * 33) / 2 + 31,
+    under = top + (name.length - 1) * 38 + 34
+  name.forEach((l, i) => write(c, l, left, top + i * 38, w < FULL ? 33 : 35, ink, end - left, true))
+  words.forEach((l, i) => write(c, l, left, under + i * 33, 27, soft, end - left))
   if (still || kind === 'step') tell(row, x, y, w, h)
   else hit(row, null, x, y, row.quick ? end + 10 - x : w, h)
 }
 // The same few pages, always in the same order, with the open one filled in.
-function paintTabs(c, tabs, hit) {
+function paintTabs(c, tabs, head, hit) {
   const gap = 8,
     w = (FULL - gap * (tabs.length - 1)) / tabs.length
+  let size = 27
+  const fits = () => {
+    c.font = font(size, true)
+    return tabs.every((tab) => width(c, tab.label) <= w - 6)
+  }
+  while (size > 18 && !fits()) size--
   tabs.forEach((tab, i) => {
     const x = EDGE + i * (w + gap)
-    plate(c, x, HEAD, w, TABS, 11)
+    plate(c, x, head, w, TABS, 11)
     c.fillStyle = tab.on ? chosen : '#0a2a35'
     c.fill()
-    c.strokeStyle = tab.on ? '#d6f8ff' : '#2f7484'
+    c.strokeStyle = tab.on ? '#d6f8ff' : paper.edge
     c.lineWidth = 2
     c.stroke()
-    drawGlyph(c, tab.icon, x + w / 2, HEAD + 30, 0.86, tab.on ? dark : '#88dfe6')
-    if (tab.tone === 'bad' || tab.tone === 'warn') mark(c, x + w - 26, HEAD + 25, tab.tone)
-    write(c, tab.label, x + w / 2, HEAD + 75, 27, tab.on ? dark : white, w - 12, true, 'center')
-    hit(tab, null, x - gap / 2, HEAD - 6, w + gap, TABS + 12)
+    drawGlyph(c, tab.icon, x + w / 2, head + 30, 0.86, tab.on ? dark : '#88dfe6')
+    if (tab.tone === 'bad' || tab.tone === 'warn') mark(c, x + w - 24, head + 25, tab.tone)
+    // All five side by side, so these only grow as far as there is room.
+    write(c, tab.label, x + w / 2, head + 75, size, tab.on ? dark : white, w - 6, true, 'center')
+    hit(tab, null, x - gap / 2, head - 6, w + gap, TABS + 12)
   })
 }
 export function paintMenu(c, view, page, clock) {
   const { title, desc, icon, tint, foot, rows, canBack, canClose, tabs } = view,
-    head = HEAD + (tabs ? TABS + 22 : 0)
-  const notes = desc ? wrap(c, desc, 29, FULL - 8, 4) : [],
+    note = (label) => (label ? [{ kind: 'note', label }] : []),
+    room = FULL - 6 - (canBack ? 72 : 0) - (icon ? 76 : 0) - (canClose ? 84 : 0)
+  c.font = font(50, true)
+  const type = width(c, title) <= room ? 50 : 42,
+    names = type > 42 ? [title] : wrap(c, title, type, room, 3, true),
+    bar = HEAD + (names.length - 1) * 44,
+    head = bar + (tabs ? TABS + 22 : 0)
+  // With big text the words at the top turn with the first page, to leave room.
+  const lead = big > 1 || wrap(c, desc || '', 29, FULL - 8, 9).length > 4 ? note(desc) : [],
+    notes = desc && !lead.length ? wrap(c, desc, 29, FULL - 8, 4) : [],
     top = head + notes.length * 37 + (notes.length ? 12 : 0)
+  // The words at the foot have the last line, if they fit on it and there is only
+  // one page. Otherwise they follow the last row.
+  c.font = font(27)
+  const short = !!foot && width(c, foot) <= FULL - 12
   // Room for the page buttons is only set aside when there is a second page.
-  let all = pages(c, rows, WIDE - top - (foot ? 74 : 26))
-  if (all.length > 1) all = pages(c, rows, WIDE - top - 74)
+  let all = pages(c, [...lead, ...rows, ...(short ? [] : note(foot))], SPAN - top - (short ? 74 : 26))
+  if (all.length > 1) all = pages(c, [...lead, ...rows, ...note(foot)], SPAN - top - 74)
   const many = all.length > 1,
     now = Math.min(page, all.length - 1),
     lines = all[now]
   // Every page of one menu is the same size, so the controls never jump about.
   const tallest = Math.max(...all.map((p) => (p.length ? p.at(-1).y + p.at(-1).h : 0))),
-    height = Math.min(WIDE, Math.ceil(top + tallest + (many || foot ? 76 : 28))),
-    rects = []
-  const hit = (row, part, x, y, w, h) => rects.push({ row, part, x, y, w, h })
+    height = Math.min(SPAN, Math.ceil(top + tallest + (many || short ? 76 : 28))),
+    rects = [],
+    full = (x, y, w, h) => ({ x: x * big, y: y * big, w: w * big, h: h * big })
+  const hit = (row, part, ...at) => rects.push({ row, part, ...full(...at) })
   // Nothing to press, but it can still be asked about.
-  const tell = (row, x, y, w, h) => rects.push({ row, part: null, x, y, w, h, still: true })
+  const tell = (row, ...at) => rects.push({ row, part: null, ...full(...at), still: true })
   c.save()
-  glass(c, WIDE, height, 34)
+  c.scale(big, big)
+  glass(c, SPAN, height, 34)
   let left = EDGE + 6
   if (canBack) {
     drawGlyph(c, 'back', left + 22, 66, 1.15, ice, 4.6)
@@ -376,36 +479,40 @@ export function paintMenu(c, view, page, clock) {
     drawGlyph(c, icon, left + 30, 66, 1.22, tint || ice)
     left += 76
   }
-  let right = WIDE - EDGE
+  let right = SPAN - EDGE
   if (canClose) {
     drawGlyph(c, 'close', right - 22, 66, 1.05, ice, 4.6)
     hit('close', null, right - 74, 14, 102, 100)
     right -= 84
   }
-  if (clock && right - left > 520) write(c, clock, right - 6, 78, 28, muted, 230, true, 'right')
-  write(c, title, left, 84, 50, white, right - left - (clock && right - left > 520 ? 250 : 0), true)
+  // The time is there only if the name of the page leaves room for it.
+  c.font = font(type, true)
+  const timed = clock && right - left - 250 >= Math.max(270, ...names.map((l) => width(c, l)))
+  if (timed) write(c, clock, right - 6, 78, 28, muted, 230, true, 'right')
+  const space = right - left - (timed ? 250 : 0)
+  names.forEach((l, i) => write(c, l, left, 84 + i * 44, type, white, space, true))
   notes.forEach((l, i) => write(c, l, EDGE + 4, head + 20 + i * 37, 29, muted))
-  if (tabs) paintTabs(c, tabs, hit)
+  if (tabs) paintTabs(c, tabs, bar, hit)
   for (const line of lines)
     line.cells.forEach(({ row, wide }, i) =>
       paintRow(c, row, EDGE + i * (HALF + GAP), top + line.y, wide === 2 ? FULL : HALF, line.h, hit, tell),
     )
   if (many) {
     const y = height - 68,
-      mid = WIDE / 2
+      mid = SPAN / 2
     for (const [part, sign, u, on] of [
       ['earlier', 'back', mid - 250, now > 0],
       ['later', 'next', mid + 110, now < all.length - 1],
     ]) {
-      c.fillStyle = on ? '#1c5a63' : '#0b2933'
+      c.fillStyle = on ? paper.key : paper.stop
       c.fillRect(u, y, 140, 56)
       drawGlyph(c, sign, u + 70, y + 28, 0.85, on ? white : '#3f6670', 4.4)
       if (on) hit(part, null, u - 6, y - 8, 152, 72)
     }
     write(c, now + 1 + ' of ' + all.length, mid, y + 38, 29, white, 200, true, 'center')
-  } else if (foot) write(c, foot, EDGE + 6, height - 30, 27, muted, FULL - 12)
+  } else if (short) write(c, foot, EDGE + 6, height - 30, 27, muted, FULL - 12)
   c.restore()
-  return { height, rects, page: now, pages: all.length }
+  return { height: Math.floor(height * big), rects, page: now, pages: all.length }
 }
 // ----------------------------------------------------- the sign above the map
 export const SIGN = { width: WIDE, height: 250 }
@@ -423,6 +530,10 @@ export function paintSign(c, { now, message, paused, speed, sleeping, bell, rest
     x += 48 + width(c, text) + 30
   }
   chip(now.night ? 'moon' : 'sun', now.label.replace(' · ', ', '), '', true)
+  if (now.sky.matters) {
+    drawGlyph(c, now.sky.icon, x + 10, 56, 0.95, '#a9d4ff')
+    x += 56
+  }
   chip('zombie', now.zombies + (now.zombies === 1 ? ' zombie' : ' zombies'))
   // Buildings held, out of the most there can be, in the right-hand corner.
   const held = now.claimed + '/' + now.most
@@ -498,7 +609,14 @@ export function paintFeed(c, alerts) {
       c.lineWidth = 2.5
       c.stroke()
       drawGlyph(c, a.icon, 56, y + 42, 0.95, tones[a.tone] || amber)
-      write(c, a.text, 104, y + 54, 33, white, a.go ? 850 : 890, true)
+      // Two smaller lines sooner than half a sentence.
+      const room = a.go ? 850 : 890
+      c.font = font(29, true)
+      const one = width(c, a.text) <= room,
+        lines = one ? [a.text] : wrap(c, a.text, 27, room, 2, true)
+      lines.forEach((l, i) =>
+        write(c, l, 104, y + (one ? 54 : 37 + i * 31), one ? 33 : 27, white, room, true),
+      )
       if (a.go) {
         drawGlyph(c, 'next', 982, y + 42, 0.7, white)
         return { row: a, x: 0, y, w: FEED.width, h: FEED.row }
@@ -508,19 +626,36 @@ export function paintFeed(c, alerts) {
     .filter(Boolean)
 }
 // ------------------------------------------------ the name of what you point at
-export const TAG = { width: 512, height: 172 }
+export const TAG = { width: 512, height: 348 }
 export function paintTag(c, p) {
-  // Without a tip it is shorter, and hangs from the same bottom edge.
-  const h = p.tip ? TAG.height : 128
+  // It is as high as its words, and always stands on the same bottom edge.
+  const names = wrap(c, p.title, 34, 388, 2, true),
+    lines = wrap(c, p.line + (p.rank ? ', rank ' + p.rank : ''), 28, 388, 4),
+    tips = p.tip ? wrap(c, p.tip, 27, 456, 2) : [],
+    under = 58 + names.length * 38,
+    below = under + lines.length * 34 + 9,
+    h = tips.length ? below + tips.length * 33 - 3 : below - 11
   c.save()
   c.clearRect(0, 0, TAG.width, TAG.height)
   c.translate(0, TAG.height - h)
   glass(c, TAG.width, h, 18)
   drawGlyph(c, p.icon, 58, 64, 1.05, tones[p.tone] || p.tint)
-  write(c, p.title, 104, 58, 34, white, 388, true)
-  write(c, p.line + (p.rank ? ', rank ' + p.rank : ''), 104, 99, 28, tones[p.tone] || muted, 388)
-  if (p.tip) write(c, p.tip, 30, 145, 27, '#cfe9ea', 456)
+  names.forEach((l, i) => write(c, l, 104, 58 + i * 38, 34, white, 388, true))
+  lines.forEach((l, i) => write(c, l, 104, under + i * 34, 28, tones[p.tone] || muted, 388))
+  tips.forEach((l, i) => write(c, l, 30, below + i * 33, 27, '#cfe9ea', 456))
   c.restore()
+}
+// ------------------------------------------------------- what there is to hear
+export const CAPTION = { width: WIDE, line: 70, most: 2 }
+export function paintCaptions(c, lines) {
+  c.clearRect(0, 0, CAPTION.width, CAPTION.line * CAPTION.most)
+  lines.forEach((text, i) => {
+    c.font = font(36, true)
+    const w = Math.min(CAPTION.width, width(c, text) + 60)
+    c.fillStyle = 'rgba(2,10,14,.94)'
+    c.fillRect((CAPTION.width - w) / 2, i * CAPTION.line + 3, w, CAPTION.line - 8)
+    write(c, text, CAPTION.width / 2, i * CAPTION.line + 46, 36, white, w - 30, true, 'center')
+  })
 }
 // ----------------------------------------------------------- always in view
 const low = { bad: 'very low', warn: 'low' }

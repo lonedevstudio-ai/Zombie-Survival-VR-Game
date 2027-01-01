@@ -32,9 +32,9 @@ export const breeds = {
   Brute: {
     many: 'Brutes',
     from: 2,
-    share: 3,
-    more: 1.5,
-    most: 9,
+    share: 2.5,
+    more: 1,
+    most: 7,
     speed: 0.78,
     health: 300,
     damage: 1.5,

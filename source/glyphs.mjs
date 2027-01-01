@@ -23,6 +23,10 @@ export const glyphs = {
   sun:
     ring(0, 0, 8) + 'M0-20V-14M0 14V20M-20 0H-14M14 0H20M-14-14L-10-10M10 10L14 14M-14 14L-10 10M10-10L14-14',
   moon: 'M5-18A18 18 0 1 0 18 7A14 14 0 0 1 5-18Z',
+  cloud: 'M-12 13H12A9 9 0 0 0 13-5A12 12 0 0 0-10-7A10 10 0 0 0-12 13Z',
+  rain: 'M-12 4H12A8 8 0 0 0 13-11A11 11 0 0 0-9-13A9 9 0 0 0-12 4ZM-9 10L-13 19M2 10L-2 19M13 10L9 19',
+  storm: 'M-12 4H12A8 8 0 0 0 13-11A11 11 0 0 0-9-13A9 9 0 0 0-12 4ZM3 7L-5 15H4L-3 22',
+  fog: 'M-14-13H9M-20-4H14M-11 5H20M-18 14H8',
   people: 'M-18 18V13Q-18 2 0 2T18 13V18' + ring(0, -11, 7.5),
   zombie:
     'M-14-3A14 14 0 1 1 14-3C14 4 9 5 9 9V17H-9V9C-9 5-14 4-14-3ZM-3 17V11M3 17V11' +
@@ -55,6 +59,8 @@ export const glyphs = {
   shield: 'M0-20L17-13V0C17 11 9 17 0 21C-9 17-17 11-17 0V-13Z',
   family: ring(-9, -10, 6) + ring(10, -3, 4.5) + 'M-20 18V13Q-20 2-9 2T1 13V18M5 18V14Q5 7 11 7T19 14V18',
   school: 'M-22-5L0-15L22-5L0 5ZM-13 0V11Q0 18 13 11V0',
+  // The sun coming up: a milestone, and what it does for everybody.
+  hope: 'M-22 13H22M-12 13A12 12 0 0 1 12 13M0-17V-8M-19-6L-13-1M19-6L13-1',
   // Controls
   bell: 'M-18 11H18C10 5 14-17 0-17C-14-17-10 5-18 11ZM-5 17Q0 21 5 17M0-17V-21',
   pause: 'M-7-14V14M7-14V14',

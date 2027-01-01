@@ -197,6 +197,12 @@ export function makeHand(side) {
     },
     // Just ahead of the knuckles, which stays put as the fingers close.
     grasp: (out) => out.lerpVectors(joints[WRIST], joints[KNUCKLE], 1.4),
+    // How squarely the palm is turned to somewhere. A pinch with the palm to the
+    // face is the headset's own, for its menu.
+    palmTo(at) {
+      Y.set(0, -1, 0).applyQuaternion(turns[WRIST])
+      return Z.subVectors(at, joints[WRIST]).normalize().dot(Y)
+    },
     // Where a watch sits on a bare wrist: on the back, just behind the joint.
     wrist(position, rotation) {
       along(joints[WRIST], joints[KNUCKLE], turns[WRIST])

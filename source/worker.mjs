@@ -1,10 +1,20 @@
-import { yards, yardAt, beside, within, closeTo, crossing, gate } from './yards.mjs'
-import { pens, cabins, standing as runsOf, closest, middle, toughness, inField, SLEEPS } from './field.mjs'
+import { yards, yardAt, beside, within, closeTo, crossing, gate, along } from './yards.mjs'
+import {
+  pens,
+  shutIn,
+  cabins,
+  standing as runsOf,
+  closest,
+  middle,
+  toughness,
+  inField,
+  SLEEPS,
+} from './field.mjs'
 import { initialise, evolve, populationTick } from './chronicle.mjs'
 import { behaviour } from './behaviour.mjs'
 import { combat } from './combat.mjs'
 import { VillageSim } from './sim.mjs'
-import { nodes, edges, spans, SURVIVORS, ZOMBIES, W, randomSeed } from './layout.mjs'
+import { nodes, edges, spans, SURVIVORS, ZOMBIES, W, H, randomSeed } from './layout.mjs'
 import {
   daytime,
   legacyOffset,
@@ -18,17 +28,21 @@ import {
   names,
   title,
 } from './economy.mjs'
-import { migrate, totals, credit, skill, protectedSite, unwell, reveal, afield, wallHP } from './rules.mjs'
+import { migrate, totals, skill, protectedSite, unwell, reveal, afield, wallHP, room } from './rules.mjs'
 import { settlement, workPoint, indoors, leaveGroup } from './town.mjs'
-import { slug } from './catalog.mjs'
+import { slug, remedies } from './catalog.mjs'
 import { breeds, kinds as sorts, choose, born } from './horde.mjs'
 import { kindOf } from './harvest.mjs'
+import { weather, sight, hearing, lookout, news, skies, THUNDER } from './weather.mjs'
+import { squeeze, canPack } from './pack.mjs'
 import { equip, hands, armed, fires } from './kit.mjs'
 import { summarise } from './advice.mjs'
 import { mourn, BESIDE } from './mindset.mjs'
+import { begin, milestones, buried } from './goals.mjs'
 let town,
   ai,
   fights,
+  deeds,
   sim,
   s,
   B,
@@ -87,6 +101,7 @@ function road([px, py]) {
   return { a: out.a, b: out.b, q: [out.x + t * out.dx, out.y + t * out.dy], t }
 }
 function start(d) {
+  packs = !!d.pack && canPack()
   B = d.buildings
   footing = null
   near = neighbours(B)
@@ -203,12 +218,15 @@ function start(d) {
   })
   town.utilities(false)
   beckon()
+  overhead = overcast().key
   s.drawn ??= drawn(s.hp.filter(Boolean).length)
   s.limit = populationLimit(s.level, sim.tick, s.clockOffset, s.drawn)
   s.nextSpawn ??= sim.tick
   fenced = undefined
   enclose()
   headcount()
+  begin(s, B, d.spots || [], !d.save)
+  deeds = milestones(s, sim, B, { note, town, door: (id) => ai.map.doors[id][0].slice(0, 2) })
   dirty = true
 }
 function note(m) {
@@ -266,12 +284,7 @@ let footing
 function reach(spot) {
   footing ??= new Map()
   if (footing.has(spot.key)) return footing.get(spot.key)
-  const { blocked, idx, nearest, links } = ai.map
-  if (!footing.open) {
-    const from = nearest(nodes[0]),
-      open = (footing.open = new Set([from]))
-    for (const k of open) for (const n of links[k]) open.add(n)
-  }
+  const { blocked, idx, reached } = ai.map
   let at = null
   for (const far of [0.45, 0.9, 1.5])
     for (let n = 0; n < 12 && !at; n++) {
@@ -279,7 +292,7 @@ function reach(spot) {
         // Trees are walked up to. Everything else is low enough to stand by.
         r = (spot.kind === 'tree' ? 0.7 : spot.r * 0.8) + far,
         p = [spot.x + r * Math.cos(a), spot.y + r * Math.sin(a)]
-      if (!blocked[idx(...p)] && footing.open.has(nearest(p))) at = p
+      if (!blocked[idx(...p)] && reached(p)) at = p
     }
   footing.set(spot.key, at)
   return at
@@ -325,6 +338,8 @@ function rise(x, y, delay, onRoad, type) {
     busy: true,
     safe: true,
     riseUntil: sim.tick + delay,
+    // Any way round, and not all of them the same.
+    facing: Math.round((((slot * 2.4 + sim.tick) % 6.28) - 3.14) * 100) / 100,
     ...born(type || choose(s.level, s.evolution?.days || 0, s.settings.evolution.enabled, sim.rand())),
   }
   // The first of each kind is news.
@@ -367,7 +382,8 @@ function lost(i, fever = false, cause = '') {
   const j = s.jobs[i],
     k = i * 9,
     a = sim.agents[i]
-  if (!(a.inside >= 0)) sim.event('lost', sim.data[k], sim.data[k + 1], sim.turned[i], i)
+  if (!(a.inside >= 0)) sim.event('lost', sim.data[k], sim.data[k + 1], a.seen?.[2] ?? 0, i)
+  buried(s, sim.tick, i, cause || (fever ? 'infection' : 'zombie'), sim.data[k], sim.data[k + 1])
   // Nobody who dies stays down. Indoors, they get up among whoever is in there.
   const at = a.inside
   if (at >= 0) {
@@ -383,6 +399,8 @@ function lost(i, fever = false, cause = '') {
       names[i] + (known ? ' has died indoors. The others are ready' : ' hid a bite, and is turning indoors'),
     )
   } else rise(sim.data[k], sim.data[k + 1], 100, null, sorts[0])
+  // Somebody else takes over what they were doing.
+  if (!j?.cargo) town.putDown(i)
   a.busy = a.safe = a.dead = true
   leaveGroup(s, i)
   s.care[i] = s.jobs[i] = null
@@ -399,12 +417,6 @@ function lost(i, fever = false, cause = '') {
     })
     note(names[i] + ' was killed and dropped ' + j.cargo + ' ' + slug(j.good).toLowerCase())
   } else {
-    if (j?.pickup) {
-      const drop = s.drops.find((x) => x.key === j.pickup)
-      drop.assigned = null
-      drop.auto = sim.tick + 50
-    }
-    if (j?.cost) credit(s.sites[j.id].local, j.cost)
     note(
       names[i] +
         (cause ? ' has died of ' + cause : fever ? ' has died of an infection' : ' was killed by a zombie'),
@@ -535,6 +547,8 @@ function enclose() {
     for (const { line } of runs) add(...line)
   })
   sim.block(over)
+  // Zombies are drawn to the streets beside places where people are.
+  sim.beacons = B.flatMap((b, id) => (protectedSite(s.sites[id]) ? [streets[id]] : []))
   footing = null
   // A saved game carries on exactly as it was.
   shelter()
@@ -573,25 +587,29 @@ function enclose() {
     a.yard = undefined
     const v = s.yards[yardAt(s.yards, sim.data[k], sim.data[k + 1])]
     if (!v || a.dead) continue
-    // Nobody fences zombies in. They are driven out as it goes up.
-    const { at } = beside(v.line, sim.data[k], sim.data[k + 1]),
-      dx = at[0] - sim.data[k],
-      dy = at[1] - sim.data[k + 1],
-      n = Math.hypot(dx, dy) || 1
-    sim.data[k] = at[0] + (dx / n) * 1.6
-    sim.data[k + 1] = at[1] + (dy / n) * 1.6
+    // Nobody fences zombies in. They are driven out as it goes up, to somewhere
+    // they can stand that is not inside the next yard.
+    const { blocked, idx } = ai.map,
+      spots = [1.6, 2.6, 4].flatMap((off) =>
+        [0, 3, -3, 7, -7].map((far) => along(v.line, sim.data[k], sim.data[k + 1], far, off)),
+      )
+    a.from = spots.find((p) => yardAt(s.yards, ...p) < 0 && !blocked[idx(...p)]) || spots[0]
+    sim.data.set(a.from, k)
     a.free = true
-    a.from = [sim.data[k], sim.data[k + 1]]
+    a.seek = a.siege = null
   }
   dirty = true
 }
 // The walls in the open field that go all the way round something.
 function camps() {
   let list = pens(s.field)
-  // Nobody is walled in by mistake. The stretch closest to a street opens.
-  for (const v of list) {
-    if (v.gates.length) continue
-    const key = v.keys.reduce((a, b) => {
+  // Nobody is walled in by mistake. The stretch closest to a street opens, and never
+  // one that only leads into the ring next door if there is another.
+  for (let shut = shutIn(list); shut.length; shut = shutIn(list)) {
+    const apart = (v) => v.keys.filter((k) => !list.some((o) => o !== v && o.keys.includes(k))),
+      own = shut.map(apart).find((keys) => keys.length),
+      ways = own || shut[0].keys.filter((k) => s.field.pieces[k].kind !== 'gate')
+    const key = ways.reduce((a, b) => {
       const far = (k) => dist(road(middle(k)).q, middle(k))
       return far(b) < far(a) ? b : a
     })
@@ -599,8 +617,8 @@ function camps() {
     p.kind = 'gate'
     if (p.want) p.want[0] = 'gate'
     note('That closes the walls, so one piece has been made into a gate')
+    list = pens(s.field)
   }
-  if (list.some((v) => !v.gates.length)) list = pens(s.field)
   const at = cabins(s.field)
   for (const v of list) {
     v.ids = at.filter(({ x, y }) => within(v.line, x, y)).map(({ id }) => id)
@@ -647,9 +665,40 @@ function shelter() {
     q.integrity = Math.max(1, Math.round((wallHP(q) * left) / whole))
   }
 }
+// After dark more of them come. Looked at every five seconds, and a reloaded game
+// goes by the last look as well.
 function beckon() {
-  sim.beacons = B.flatMap((b, id) => (protectedSite(s.sites[id]) ? [streets[id]] : []))
-  sim.pull = daytime(sim.tick, s.clockOffset).night ? 0.55 : 0.12
+  sim.pull = daytime(sim.tick - (sim.tick % 50), s.clockOffset).night ? 0.55 : 0.12
+}
+// What the sky does to everybody under it.
+let overhead = 'clear'
+function overcast() {
+  // Once a second, and a reloaded game goes by the last look as well.
+  const w = weather(s, sim.tick - ((sim.tick + 4) % 10))
+  sim.see = levels[s.level].sight * sight(w)
+  sim.carry = hearing(w)
+  sim.lookout = lookout(w)
+  return w
+}
+function elements() {
+  const w = overcast()
+  if (w.key !== overhead) {
+    if (news[w.key]) note(news[w.key])
+    else if (skies[overhead].rain) note('The rain has stopped')
+    else if (skies[overhead].fog) note('The fog is lifting')
+    overhead = w.key
+  }
+  // Barrels under the gutters, at every base there is shelf space in.
+  if (w.rain > 0.5 && sim.tick % 200 < 10)
+    s.sites.forEach((q, id) => {
+      if (q.owned && room(s, id) >= 1) q.local.Water = (q.local.Water || 0) + 1
+    })
+  // Twice a minute or so. Everything within earshot goes to see what it was.
+  if (w.key === 'storm' && sim.rand() < 1 / 30) {
+    const [x, y] = [W * (0.06 + 0.88 * sim.rand()), H * (0.06 + 0.88 * sim.rand())]
+    sim.noise(x, y, THUNDER / sim.carry, 140)
+    sim.event('thunder', x, y)
+  }
 }
 function besiege() {
   const { night } = daytime(sim.tick, s.clockOffset)
@@ -663,9 +712,9 @@ function besiege() {
         y = sim.data[z * 9 + 1]
       if (a.dead || a.riseUntil || a.siege || a.mode !== 2 || a.disperse > sim.tick) continue
       if (!closeTo(v, x, y, SCENT) || sim.rand() > (night ? 0.4 : 0.04)) continue
-      const { at, r } = beside(v.line, x, y)
-      if (r > SCENT || r < 0.1) continue
-      a.siege = [at[0] + ((x - at[0]) / r) * 0.7, at[1] + ((y - at[1]) / r) * 0.7]
+      if (beside(v.line, x, y).r > SCENT) continue
+      // Not all at the stretch that is closest. They come up along the whole side.
+      a.siege = along(v.line, x, y, ((z % 9) - 4) * 2, 0.7)
     }
   }
 }
@@ -682,6 +731,7 @@ function work() {
     besiege()
   }
   if (t % 10 === 4) shelter()
+  if (t % 10 === 6) elements()
   fights.tick()
   ai.stir()
   s.jobs.forEach((j, i) => {
@@ -749,12 +799,10 @@ function work() {
             }
             note(names[i] + ' has shown the others a bite')
           }
-          const item = supply(
-            care.sick
-              ? ['Medkits', 'Antibiotics', 'Medicine']
-              : ['SurgicalKits', 'Medkits', 'Splints', 'Bandages'],
-          )
-          care.until = t + Math.ceil(((clinic ? 80 : 140) * (item ? 0.6 : 1)) / factor)
+          const item = supply(Object.keys(remedies[care.sick ? 'illness' : 'wound']))
+          care.until =
+            t +
+            Math.ceil(((clinic ? 80 : 140) * (remedies[care.sick ? 'illness' : 'wound'][item] || 1)) / factor)
           if (clinic)
             for (const [m, j] of s.jobs.entries())
               if (j?.arrived && j.id === care.id && !s.care[m]) {
@@ -771,22 +819,16 @@ function work() {
           note(names[i] + ' is infected')
         }
         if (care.treating && !care.treated) {
-          const med = supply(['Suppressants', 'Treatments', 'Antibiotics', 'Medicine', 'Disinfectant'])
+          const med = supply(Object.keys(remedies.infection))
           if (med) {
             care.treated = med
-            const delay = {
-              Suppressants: 15,
-              Treatments: 35,
-              Antibiotics: 60,
-              Medicine: 130,
-              Disinfectant: 220,
-            }[med]
-            care.until = Math.min(care.until, t + Math.ceil(delay / factor))
+            care.until = Math.min(care.until, t + Math.ceil(remedies.infection[med] / factor))
           }
         }
         if (t < care.until) return
         s.hp[i] = Math.min(100, Math.max(60, s.hp[i]) + 40)
         s.care[i] = null
+        if (care.infected && clinic) s.tale.cured++
         agent.cool = t + 150
         note(names[i] + (care.infected ? ' has recovered' : ' is all clear'))
         return resume(i, j)
@@ -801,7 +843,7 @@ function work() {
     }
     const k = i * 9
     const speed =
-      (agent.hurt > t ? 0.21 : 0.48) *
+      0.48 *
       (j.op === 'trade'
         ? (j.motor ? 2 : 1) *
           (1 + 0.08 * (skill(s.crew[i], 'Supply runner') - 1)) *
@@ -819,7 +861,9 @@ function work() {
 // the state follows a few times a second, or at once when something happens.
 const AUTOSAVE = 12000,
   QUIET = 5
-let savedAt = 0,
+let packs = false,
+  packing = Promise.resolve(),
+  savedAt = 0,
   stateAt = -Infinity,
   carried = '',
   mixture = -1,
@@ -847,17 +891,24 @@ function send(save = false, frame = false, exiting = false) {
   }
   if (saving) {
     savedAt = clockNow()
-    const time = Date.now()
-    msg.meta = summarise({ s, tick: sim.tick, time })
-    msg.save = JSON.stringify({
-      s,
-      tick: sim.tick,
-      bell: sim.noiseUntil,
-      seed: sim.rand.state(),
-      data: Array.from(sim.active),
-      agents: sim.agents.slice(0, sim.count),
-      time,
-    })
+    const time = Date.now(),
+      meta = summarise({ s, tick: sim.tick, time }),
+      save = JSON.stringify({
+        s,
+        tick: sim.tick,
+        bell: sim.noiseUntil,
+        seed: sim.rand.state(),
+        data: Array.from(sim.active),
+        agents: sim.agents.slice(0, sim.count),
+        time,
+      }),
+      parcel = (save) => postMessage({ tick: sim.tick, exiting, meta, save })
+    if (packs) {
+      // It follows on its own once it is packed, one after another so that an old
+      // one never arrives last. Leaving waits for it.
+      msg.exiting = false
+      packing = packing.then(() => squeeze(save, time)).then(parcel, () => parcel(save))
+    } else Object.assign(msg, { meta, save })
   }
   if (frame) {
     const { people, zombies } = spare.pop() || {
@@ -953,6 +1004,7 @@ function step() {
     work()
     populationTick(s, sim, town, note)
     headcount()
+    deeds()
     if (s.sleeping && (!daytime(sim.tick, s.clockOffset).night || !s.hp.some(Boolean))) {
       s.sleeping = false
       break
@@ -969,6 +1021,7 @@ function step() {
     asleep = !!s.sleeping
     dirty = true
   }
+  sim.follow()
   send(false, true)
 }
 self.onmessage = ({ data: d }) => {

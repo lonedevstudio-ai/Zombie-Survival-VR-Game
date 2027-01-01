@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { sectors, resources, initial } from '../economy.mjs'
 import { SURVIVORS, ZOMBIES } from '../layout.mjs'
 import { studies, branches, professions, installations } from '../catalog.mjs'
-import { nextCosts, benchCosts, field, cap, needs, spec, room, skill } from '../rules.mjs'
+import { nextCosts, benchCosts, cap, count, needs, spec, room, skill } from '../rules.mjs'
+import { field } from './byhand.mjs'
 import { m, step, order, advance, start, fixture, site, until, read, buildings } from './harness.mjs'
 const stock = new Set([
   ...Object.keys(initial).filter((k) => initial[k]),
@@ -123,7 +124,10 @@ console.log(
 )
 assert(m.frame.people.every(Number.isFinite) && m.frame.zombies.every(Number.isFinite))
 for (const [i, q] of m.s.sites.entries()) {
-  assert(room(m.s, i) >= 0, 'overflow at ' + i)
+  // Loads that were left outside for want of room wait there, and do not count.
+  const outside = m.s.drops.reduce((n, d) => n + (d.to === i ? d.cargo : 0), 0)
+  assert(room(m.s, i) + outside >= 0, 'more is promised to ' + i + ' than fits')
+  assert(count(q.local) <= cap(q), 'overflow at ' + i)
   assert(Object.values(q.local).every((v) => v >= 0 && Number.isInteger(v)))
 }
 assert.equal(m.people, SURVIVORS)

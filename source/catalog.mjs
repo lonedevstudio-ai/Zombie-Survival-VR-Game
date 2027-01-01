@@ -221,7 +221,7 @@ const bag = (text) =>
       : [],
   )
 const techFor = (branch, rank) => (rank > 1 ? [branch + rank] : [])
-function make(id, rank, station, label, cost, out, _, secs, role, action) {
+function make(id, rank, station, label, cost, out, open, secs, role, action) {
   const f = facilities[id]
   const tech = techFor(f.branch, rank)
   f.recipes.push({
@@ -235,6 +235,8 @@ function make(id, rank, station, label, cost, out, _, secs, role, action) {
     tech,
     sec: secs || [0, 8, 13, 21, 34, 50][rank],
     action,
+    // Grown under the sky, so that rain can do the watering.
+    ...(open ? { open } : {}),
   })
 }
 // Plain strings are abstract inventory tokens, never real-world manufacturing instructions.
@@ -310,10 +312,10 @@ export function populate(original, base) {
     [1, 0, 'Prepare planting beds', 'Wood', '2PlantBeds'],
     [1, 1, 'Pack field rations', '3Food', '4Rations'],
     [2, 1, 'Water filters', 'Charcoal Cloth', '3Filters'],
-    [2, 0, 'Irrigated crops', 'Water PlantBeds', '20Food'],
+    [2, 0, 'Irrigated crops', 'Water PlantBeds', '20Food', true],
     [3, 0, 'Greenhouse crops', '2Water Fittings', '42Food'],
     [3, 2, 'Preserved food', '10Food Water', '14Rations'],
-    [4, 0, 'Automated irrigation', '2Water Filters', '80Food'],
+    [4, 0, 'Automated irrigation', '2Water Filters', '80Food', true],
     [4, 2, 'Cold storage', '20Food Water', '32Rations'],
     [5, 1, 'Vertical farm harvest', '3Water Filters', '140Food'],
   ])
@@ -341,7 +343,7 @@ export function populate(original, base) {
   ])
   line(6, [
     [1, 0, 'Sew bedding', '2Cloth', 'Beds'],
-    [1, 2, 'Post a sentry', 'Food', '', null, 7, 'Guard', 'guard'],
+    [1, 2, 'Send out sentries', 'Food', '', null, 7, 'Guard', 'guard'],
     [2, 1, 'Field drills', 'Rations', '', null, 18, 'Guard', 'drill'],
     [3, 2, 'Patrol formation', 'Rations Water', '', null, 22, 'Guard', 'patrol'],
     [4, 1, 'Officer instruction', '2Rations Data', '', null, 30, 'Guard', 'officer'],
@@ -379,7 +381,7 @@ export function populate(original, base) {
     [2, 0, 'Build handcart', '2Planks Parts', '', null, 16, null, 'cart'],
     [2, 2, 'Fit cargo rack', 'Crates Fittings', '', null, 14, null, 'rack'],
     [3, 0, 'Restore van', '3Parts 2Plates Fuel', '', null, 28, null, 'van'],
-    [3, 1, 'Vehicle overhaul', 'RepairKits', '', null, 14, null, 'service'],
+    [3, 1, 'Vehicle overhaul', 'RepairKits', '', null, 14, null, 'overhaul'],
     [4, 2, 'Convoy trailers', 'Steel Pallets', '', null, 36, null, 'trailer'],
     [5, 0, 'Heavy transport', 'Alloy Cores 2Parts', '', null, 45, null, 'truck'],
   ])
@@ -404,24 +406,43 @@ export function populate(original, base) {
     for (const r of f.recipes) for (const k of [...Object.keys(r.cost), ...Object.keys(r.out)]) all.add(k)
   return [...all]
 }
+// Name, the Construction study it needs, how much strength it adds, and what else it
+// does. Those that only add strength are no use to a cabin, whose walls stand apart.
 export const installations = {
   Panels: ['Outer timber screen', 1, 45],
-  Shutters: ['Reinforced windows', 2, 65],
-  Doors: ['Reinforced entry', 2, 90],
-  Gates: ['Wooden gate', 2, 85],
-  Alarms: ['Perimeter alarm', 2, 10],
-  Posts: ['Guard position', 3, 45],
-  Barriers: ['Metal barriers', 3, 160],
-  Towers: ['Observation tower', 3, 80],
+  Shutters: ['Reinforced windows', 2, 65, 'Zombies do 20% less damage'],
+  Doors: ['Reinforced entry', 2, 90, 'Zombies do 15% less damage'],
+  Gates: ['Wooden gate', 2, 85, 'Zombies do 10% less damage'],
+  Alarms: ['Perimeter alarm', 2, 10, 'Those inside reach 1 metre further'],
+  Posts: ['Guard position', 3, 45, 'A guard reaches 1 metre further'],
+  Barriers: ['Metal barriers', 3, 160, 'Zombies do 30% less damage'],
+  Towers: ['Observation tower', 3, 80, 'Those inside reach 2 metres further'],
   WallKits: ['Reinforced walls', 4, 280],
-  PoweredGates: ['Powered gate', 4, 140],
-  Lights: ['Floodlights', 4, 25],
-  FortressKits: ['Fortress perimeter', 5, 460],
+  PoweredGates: ['Powered gate', 4, 140, 'With power, those inside reach 1 metre further'],
+  Lights: ['Floodlights', 4, 25, 'With power, those inside reach 3 metres further after dark'],
+  FortressKits: ['Fortress perimeter', 5, 460, 'Zombies do half the damage'],
+}
+// What helps somebody who is hurt or ill, best first. For wounds and illness it is
+// how much of the usual time is left, and for an infection how many ticks it takes.
+export const remedies = {
+  wound: { SurgicalKits: 0.25, Medkits: 0.4, Splints: 0.5, Bandages: 0.6 },
+  illness: { Medkits: 0.4, Antibiotics: 0.45, Medicine: 0.6 },
+  infection: { Suppressants: 15, Treatments: 35, Antibiotics: 60, Medicine: 130, Disinfectant: 220 },
+}
+// What a workstation does as it gets better, besides the goods it opens up. By
+// building, then by workstation.
+export const perks = {
+  2: ['Hurt people heal faster', '', '', 'Hurt people heal faster'],
+  3: ['', '', 'Food keeps longer'],
+  6: ['Four more beds, and one more place for crew'],
+  7: ['Couriers carry two more from here', '', 'Room for 60 more, and food keeps longer'],
+  8: ['4 kW more', 'Power reaches 14 metres further', 'Batteries hold 200 more'],
+  9: ['', '', 'Room for 30 more'],
 }
 export const effects = {
-  guard: 'Deploy a guard until recalled',
+  guard: 'A guard for each base that has none, up to the rank of this building',
   drill: '12 XP for stationed crew',
-  patrol: 'Longer patrol range for 3 minutes',
+  patrol: 'Guns reach 2 metres further outdoors for 3 minutes',
   officer: '26 XP for stationed crew',
   master: '45 XP for stationed crew',
   expand: 'Add 100 local storage',
@@ -431,20 +452,22 @@ export const effects = {
   battery: 'Store spare electricity for outages',
   grid: 'Connect every claimed site',
   service: 'Restore vehicle condition',
+  overhaul: 'Restore vehicle condition, and halve the wear from then on',
   cart: '6 extra cargo per trip',
   rack: '3 extra cargo',
   van: '12 extra cargo and double speed',
   trailer: '10 extra cargo',
   truck: '22 extra cargo and double speed',
   recruit: 'One new survivor for each rank of the building',
-  scout: 'Locate nearby threats for 90 s',
+  scout:
+    'For 90 s couriers are ambushed less than half as often, and each building shows how many zombies are near',
   signal: 'Locate a rescue party',
   rescue: 'Brings in two survivors, and more from a better building',
-  recon: 'Map threats for 5 minutes',
-  relay: 'Share reconnaissance and remote coordination across forts',
+  recon: 'For 5 minutes nobody is ambushed, and each building shows how many zombies are near',
+  relay: 'Scouts for you all the time, and orders from Command reach everywhere',
   organise: 'Faster local jobs for 2 minutes',
   expedite: 'Faster deliveries for 3 minutes',
-  watch: 'Boost perimeter range for 3 minutes',
+  watch: 'Those inside walls reach 2 metres further for 3 minutes',
   oversight: 'Accelerate research for 4 minutes',
-  command: 'Coordinate work and security for 5 minutes',
+  command: 'For 5 minutes work goes faster, and those inside walls reach 2 metres further',
 }

@@ -31,6 +31,13 @@ writeFileSync(
     .replace('<link rel="stylesheet" href="style.css" />', () => '<style>' + read('style.css') + '</style>')
     .replace(
       '<script type="module" src="./main.mjs"></script>',
-      () => '<script>/*' + licences + '*/\n' + js.replace(/<\/script/gi, '<\\/script') + '</script>',
+      // The first words are on the screen before the village is laid out, which
+      // takes a headset a few seconds. A tab in the background is not kept waiting.
+      () =>
+        '<script>/*' +
+        licences +
+        '*/\n{let begun;const begin=()=>{if(begun)return;begun=1;' +
+        js.replace(/<\/script/gi, '<\\/script') +
+        '};requestAnimationFrame(()=>setTimeout(begin));setTimeout(begin,400)}</script>',
     ),
 )

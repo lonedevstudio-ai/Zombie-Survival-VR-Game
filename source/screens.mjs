@@ -5,11 +5,12 @@ import { modifiers } from './chronicle.mjs'
 import { axes, hints, unit } from './readout.mjs'
 import { plural } from './advice.mjs'
 import { sheet } from './rows.mjs'
+import { ending, causes, figures, reached, goals } from './goals.mjs'
 
 const about = {
   Easy: 'A gentle start. They see poorly and are slow to come back.',
   Normal: 'More hands, three times the zombies, and nights to prepare for.',
-  Hard: 'Zombies everywhere, a quarter faster and stronger. Expect to lose people.',
+  Hard: 'Zombies everywhere, faster and stronger. Expect to lose people.',
 }
 const percent = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
 const ago = (time) => {
@@ -54,6 +55,19 @@ const lessons = {
         'From 20:00 the streets fill up, zombies come to your walls and hit twice as hard.',
       ],
       ['Ring the bell', 'It draws them to the chapel for 18 seconds. Then it needs a minute to rest.'],
+    ],
+  ],
+  weather: [
+    'Weather and worse zombies',
+    'rain',
+    'An icon beside the clock shows when the sky makes a difference.',
+    [
+      ['Rain', 'Zombies see and hear less, so it is a good time to go out. Barrels at your bases fill up.'],
+      ['Fog', 'Nobody sees far, zombies or people.'],
+      ['Storms', 'Thunder draws zombies to wherever it strikes.'],
+      ['Runners', 'Quick, but one good blow stops them.'],
+      ['Brutes', 'They break walls and hardly feel a club. Shoot them.'],
+      ['Screamers', 'Weak, but their screams call the others. Stop them first.'],
     ],
   ],
   country: [
@@ -302,6 +316,12 @@ export function screens(game) {
                 '. Saved ' +
                 ago(v.time),
             })
+          else if (saves.damaged(k))
+            ui.link('Damaged game', () => game.inspect(k), {
+              icon: 'danger',
+              tag: 'Slot ' + (i + 1),
+              sub: 'It cannot be opened, but it still takes up a slot',
+            })
         })
         desc = ui.rows.length
           ? 'Games are kept in this browser, on this device.'
@@ -315,17 +335,19 @@ export function screens(game) {
       case 'slot':
       case 'delete': {
         const v = saves.summary(game.slot)
-        if (!v) {
+        if (!v && !saves.damaged(game.slot)) {
           title = 'Load game'
           desc = 'That game is no longer here.'
           break
         }
         title = mode === 'slot' ? 'Slot ' + (saves.keys.indexOf(game.slot) + 1) : 'Delete this game?'
         icon = mode === 'slot' ? 'save' : 'trash'
-        desc = v.level + '. ' + describe(v) + '. Saved ' + ago(v.time) + '.'
+        desc = v
+          ? v.level + '. ' + describe(v) + '. Saved ' + ago(v.time) + '.'
+          : 'This game is damaged and cannot be opened. If you have a copy saved as a file, delete this one and bring the copy in.'
         if (mode === 'slot') {
-          ui.act('Load game', () => game.load(game.slot), { icon: 'play', style: 'primary' })
-          if (!game.presenting)
+          if (v) ui.act('Load game', () => game.load(game.slot), { icon: 'play', style: 'primary' })
+          if (v && !game.presenting)
             ui.act('Save a copy as a file', () => game.exportSave(game.slot), {
               icon: 'save',
               sub: 'To keep safe, or to play on another device',
@@ -362,13 +384,42 @@ export function screens(game) {
           })
         ui.act('Save and quit to title', game.quit, { icon: 'exit' })
         break
-      case 'lost':
+      case 'lost': {
+        const { says, lesson } = ending(s),
+          nights = s.evolution.days,
+          back = game.dawn
         title = 'Alderwick has fallen'
         icon = 'zombie'
-        desc = 'Your last survivor is gone. You held out until ' + game.when.replace(', ', ' at ') + '.'
-        ui.act('Return to title', game.quit, { icon: 'exit', style: 'primary' })
+        desc =
+          says +
+          ' You held out ' +
+          (nights ? 'for ' + plural(nights, 'night') : 'until ' + game.when.replace(', ', ' at ')) +
+          ', and reached ' +
+          reached(s).length +
+          ' of ' +
+          goals.length +
+          ' milestones.'
+        if (lesson) {
+          ui.stat('What brought you down', { icon: 'danger', style: 'wide', sub: causes(s) })
+          ui.note(lesson, { icon: 'book' })
+        }
+        if (back)
+          ui.act('Go back to ' + back.when.toLowerCase(), game.rewind, {
+            icon: 'back',
+            style: 'primary',
+            sub: 'There were ' + plural(back.people, 'survivor') + '. Do it differently this time',
+          })
+        ui.act('Start again', game.again, {
+          icon: 'play',
+          style: back ? '' : 'primary',
+          sub: 'A new village on ' + s.level + ', in place of this one',
+        })
         ui.act('Look around', () => go(''), { icon: 'map' })
+        ui.act('Return to title', game.quit, { icon: 'exit' })
+        ui.head('What you did')
+        for (const [label, icon, n] of figures(s)) ui.stat(label, { icon, tag: String(n) })
         break
+      }
       case 'options':
         title = 'Options'
         icon = 'options'
@@ -376,15 +427,75 @@ export function screens(game) {
           icon: 'clock',
           sub: 'At 1× a day lasts 17 minutes',
         })
+        page('Comfort and access', 'comfort', {
+          icon: 'heart',
+          sub: 'Text size, contrast, captions and less movement',
+        })
         page('Sound', 'sound', {
           icon: 'sound',
           sub: prefs.audio.master ? 'Volume ' + prefs.audio.master + '%' : 'Muted',
         })
         page('Headset', 'headset', { icon: 'headset', sub: 'Menu distance, surroundings and picture' })
         page('Zombie strength', 'difficulty', { icon: 'zombie', sub: 'How much worse each dawn gets' })
+        ui.toggle(
+          'Rain, fog and storms',
+          game.scenario.weather,
+          (on) => game.setScenario(game.scenario, 'weather', on),
+          { icon: 'rain', sub: 'They change what people and zombies see and hear' },
+        )
         page('Families', 'population', { icon: 'family', sub: 'Children, growing up and population limits' })
         page('How to play', 'guide', { icon: 'book' })
         break
+      case 'comfort': {
+        const choose = (k, label, icon, sub) =>
+          ui.toggle(label, !!prefs[k], (v) => game.prefer(k, v), { icon, sub })
+        title = 'Comfort and access'
+        icon = 'heart'
+        ui.pick(
+          'Text size',
+          [
+            [1, 'Normal'],
+            [1.25, 'Large'],
+            [1.5, 'Largest'],
+          ],
+          prefs.text,
+          (v) => game.prefer('text', v),
+        )
+        choose(
+          'contrast',
+          'Stronger contrast',
+          'sun',
+          'Black behind brighter words, and a line round every button',
+        )
+        choose(
+          'colours',
+          'Colours for red and green blindness',
+          'options',
+          'Blue is good, yellow is a warning and orange is trouble',
+        )
+        if (game.still)
+          ui.stat('Less movement', {
+            icon: 'turn',
+            style: 'wide',
+            tag: 'On',
+            sub: 'This device asks for it. Change it in the settings of the device',
+          })
+        else choose('calm', 'Less movement', 'turn', 'No lightning flashes, sliding, swaying or pulsing')
+        choose('captions', 'Captions for sounds', 'sound', 'Says what there is to hear, and where')
+        choose('hold', 'Pause while a menu is open', 'pause', 'You can still give orders')
+        ui.pick(
+          'Messages stay',
+          [
+            [1, 'Briefly'],
+            [2, 'Longer'],
+            [4, 'Longest'],
+          ],
+          prefs.patience,
+          (v) => game.prefer('patience', v),
+        )
+        foot = 'Works the same on a page and in a headset.'
+        break
+      }
       case 'sound':
         title = 'Sound'
         icon = 'sound'
@@ -400,7 +511,8 @@ export function screens(game) {
           effects: 'Bell, work and buttons',
           people: 'Survivor voices',
           zombies: 'Zombies',
-          ambience: 'Birds, insects and wind',
+          ambience: 'Weather and wildlife',
+          music: 'Music',
         }))
           ui.dial(label, prefs.audio[k], percent, (v) => game.setVolume(k, v), {
             text: prefs.audio[k] ? prefs.audio[k] + '%' : 'Off',

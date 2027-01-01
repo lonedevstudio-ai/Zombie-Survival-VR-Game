@@ -126,15 +126,18 @@ test('hands keep index and grip independent, preserve positive instance winding'
     }
   }
 })
-test('ten simulated minutes at 300 zombies keep positions finite and on the road graph', () => {
+test('ten simulated minutes at 400 zombies keep positions finite and on the road graph', () => {
   const sim = new VillageSim(),
     people = new Float32Array(SURVIVORS * 4),
     zombies = new Float32Array(ZOMBIES * 4)
   const seen = new Set()
+  // A few people about, or nobody would be left to shamble.
+  sim.agents.slice(12, SURVIVORS).forEach((a) => (a.safe = true))
   for (let t = 0; t < 6000; t++) {
     if (t === 50) sim.bell()
     sim.advance()
     if (t % 10) continue
+    sim.follow()
     sim.snapshot(people, zombies)
     for (let i = 0; i < N; i++) {
       const a = sim.agents[i],
@@ -148,7 +151,8 @@ test('ten simulated minutes at 300 zombies keep positions finite and on the road
     }
     assert(zombies.every(Number.isFinite) && people.every(Number.isFinite))
   }
-  assert.deepEqual([...seen].sort(), [0, 1, 2, 3, 4])
+  // People are moved by behaviour.mjs, so here they only stand about to be seen.
+  assert.deepEqual([...seen].sort(), [0, 2, 3, 4])
   sim.resize(999)
   assert.equal(sim.count, N)
   sim.resize(24)
@@ -219,7 +223,7 @@ test('simulated Quest inputs grip with both hands, then survive loss of tracking
     gamepad: { axes: [], buttons: Array.from({ length: 6 }, () => ({ pressed: false, value: 0 })) },
   }))
   const frame = {
-    session: { inputSources: inputs },
+    session: { inputSources: inputs, visibilityState: 'visible' },
     getViewerPose: () => ({ transform: { position: V(), orientation: new T.Quaternion() } }),
     getPose: (space) => (space.lost ? null : { transform: space }),
   }
@@ -244,7 +248,10 @@ test('simulated Quest inputs grip with both hands, then survive loss of tracking
   assert(board.scale.x > 1.6 * FIT)
   inputs[0].gripSpace.lost = true
   const p = board.position.clone()
+  // One that is out of sight for a moment has not let go. After that, it has.
   step()
+  assert.equal(grab.count, 2)
+  for (let i = 0; i < 30; i++) step()
   assert.equal(grab.count, 1)
   assert(board.position.distanceTo(p) < 0.001)
   inputs[1].gamepad.buttons[1].value = 0.31

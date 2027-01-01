@@ -82,6 +82,14 @@ export class MapGrab {
     this.rebase()
     return true
   }
+  // A hand that was lost for a moment is back, somewhere else. Carry on from
+  // there, so that the map does not jump to it.
+  rejoin(index, pose) {
+    const h = this.slots[index]
+    if (!h.held) return
+    h.pose.copy(pose)
+    this.rebase()
+  }
   release(index) {
     if (!this.slots[index].held) return
     this.slots[index].held = false
@@ -277,6 +285,15 @@ export class SurfaceIndex {
     if (found) out.applyMatrix4(m)
     return found
   }
+}
+
+// Which way a head faces across the floor. Looking straight down, that is where
+// the top of the head points.
+export function heading(q, out) {
+  out.set(0, 0, -1).applyQuaternion(q)
+  if (Math.abs(out.y) > 0.96) out.set(0, out.y < 0 ? 1 : -1, 0).applyQuaternion(q)
+  out.y = 0
+  return out.normalize()
 }
 
 // Filter the rendered hand and contact together. Response becomes immediate on large moves.

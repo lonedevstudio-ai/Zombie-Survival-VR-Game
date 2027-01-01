@@ -1,14 +1,32 @@
-// Hold a steady frame rate in a headset. The picture starts sharp and gives up
-// detail at the edges first, then overall sharpness, only while frames are late.
-const STEPS = [
-  { foveation: 0.33, scale: 1 },
-  { foveation: 0.7, scale: 1 },
-  { foveation: 1, scale: 0.9 },
-  { foveation: 1, scale: 0.78 },
-  { foveation: 1, scale: 0.66 },
-]
+// Hold a steady frame rate. In a headset the picture starts sharp and gives up
+// detail at the edges first, then grass and soft shadows, then overall sharpness,
+// only while frames are late. `detail` is 2 for everything, 1 without the grass
+// and soft edges, and 0 for plain colours as well.
+const HEADSET = {
+  sharp: { foveation: 0, scale: 1, detail: 2 },
+  light: { foveation: 1, scale: 1, detail: 0 },
+  steps: [
+    { foveation: 0.33, scale: 1, detail: 2 },
+    { foveation: 0.7, scale: 1, detail: 2 },
+    { foveation: 1, scale: 0.9, detail: 1 },
+    { foveation: 1, scale: 0.78, detail: 1 },
+    { foveation: 1, scale: 0.66, detail: 0 },
+  ],
+}
+// A page has no edges to give up, so it draws fewer dots instead.
+export const PAGE = {
+  sharp: { scale: 1, detail: 2 },
+  light: { scale: 0.7, detail: 0 },
+  steps: [
+    { scale: 1, detail: 2 },
+    { scale: 0.8, detail: 2 },
+    { scale: 0.7, detail: 1 },
+    { scale: 0.6, detail: 0 },
+    { scale: 0.5, detail: 0 },
+  ],
+}
 const WINDOW = 144
-export function governor({ level }) {
+export function governor({ level, sharp, light, steps: STEPS } = {}) {
   const times = new Float32Array(WINDOW)
   let step = 0,
     n = 0,
@@ -20,14 +38,10 @@ export function governor({ level }) {
     good = 0,
     resolution = 1.2,
     picture = 'auto'
-  const apply = () =>
-    level(
-      picture === 'sharp'
-        ? { foveation: 0, scale: 1 }
-        : picture === 'light'
-          ? { foveation: 1, scale: 1 }
-          : STEPS[step],
-    )
+  sharp ??= HEADSET.sharp
+  light ??= HEADSET.light
+  STEPS ??= HEADSET.steps
+  const apply = () => level(picture === 'sharp' ? sharp : picture === 'light' ? light : STEPS[step])
   return {
     get step() {
       return step

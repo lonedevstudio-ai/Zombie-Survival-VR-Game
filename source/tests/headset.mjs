@@ -7,6 +7,8 @@ import { controllers } from '../controls.mjs'
 import { MapGrab, SurfaceIndex } from '../surface.mjs'
 import { buildBoard } from '../board.mjs'
 import { jointNames } from '../hands.mjs'
+import { brush } from '../brush.mjs'
+import { blank } from '../field.mjs'
 
 export const printed = []
 global.document = {
@@ -46,7 +48,15 @@ export const did = {
   faster: 0,
   visit: [],
   recentre: 0,
+  sent: [],
+  world: 0,
 }
+export const paint = brush(root, {
+  state: blank,
+  send: (command) => did.sent.push(command),
+  cue: (name) => did.cue.push(name),
+})
+const spotOn = new V()
 export const vr = immersive(scene, board, {
   look: () => g,
   describe: (id) => ({
@@ -66,6 +76,12 @@ export const vr = immersive(scene, board, {
     board.highlight(id)
   },
   visit: (a) => did.visit.push(a),
+  world: () => did.world++,
+  brush: paint,
+  toMap(at) {
+    root.worldToLocal(spotOn.copy(at))
+    return [spotOn.x / U + W / 2, H / 2 - spotOn.y / U]
+  },
   menu: () => did.menu++,
   bell: () => did.bell++,
   toggle: () => did.toggle++,
@@ -88,13 +104,14 @@ export const frame = {
     return true
   },
 }
+export const index = new SurfaceIndex(root, board.colliders, 0.026)
 export const ctrl = controllers(
   scene,
   new T.PerspectiveCamera(),
   { xr: { getReferenceSpace: () => ({}) } },
   root,
   grab,
-  new SurfaceIndex(root, board.colliders, 0.026),
+  index,
   () => did.bell++,
   {
     frame: vr.frame,
@@ -108,6 +125,7 @@ export const ctrl = controllers(
       vr.reset(true)
     },
     aim: vr.aim,
+    drawing: vr.drawing,
     turnPage: vr.turnPage,
     carry: vr.carry,
     hidePointers: vr.hidePointers,
@@ -118,6 +136,8 @@ let time = 0
 export function step(n = 1, ms = 100) {
   for (let i = 0; i < n; i++) ctrl.xr(frame, (time += ms), ms / 1000)
 }
+// Frames as quick as the real thing, for anything that has to do with time.
+export const quick = (n = 1) => step(n, 14)
 export function press(b) {
   b.pressed = true
   b.value = 1

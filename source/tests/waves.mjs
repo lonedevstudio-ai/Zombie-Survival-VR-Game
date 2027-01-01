@@ -43,7 +43,7 @@ for (const [level, { people, zombies, growth, dusk: fills }] of Object.entries(l
       dawn = t === DAY - 1 ? 1.05 : 1
     assert.equal(m.s.hp[0], Math.round((100 - (night ? 30 : 15) * mult * dawn) * 100) / 100)
     let cur = save()
-    assert(Math.abs(cur.agents[people].speed - RUN * mult * dawn) < 1e-6)
+    assert(Math.abs(cur.agents[people].speed - RUN * levels[level].speed * (dawn > 1 ? 1.03 : 1)) < 1e-6)
     // It has hold of them, then lets go.
     assert.equal(m.s.crew[0].intent, 'Grabbed by a zombie')
     assert(cur.agents[0].held > cur.tick)
@@ -90,7 +90,7 @@ for (const [level, { people, zombies, growth, dusk: fills }] of Object.entries(l
 }
 start('Hard')
 const v = save()
-v.tick = DAY * 52
+v.tick = DAY * 80
 // Nobody about, because even empty hands fight back when they are cornered.
 v.s.hp.fill(0)
 for (const a of v.agents.slice(0, v.s.hp.length)) Object.assign(a, { dead: true, safe: true, busy: true })

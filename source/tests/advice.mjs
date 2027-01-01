@@ -4,6 +4,7 @@ import { m, start, fixture, site, buildings } from './harness.mjs'
 import { nextStep, warnings, status, profile, summarise, minutesOf } from '../advice.mjs'
 import { neighbours } from '../economy.mjs'
 import { branches } from '../catalog.mjs'
+import { goals } from '../goals.mjs'
 
 const near = neighbours(buildings)
 const next = (s) => nextStep(s, near, buildings)
@@ -29,14 +30,22 @@ assert.equal(next(s).page, 'convert')
 // Then food, in a building close by, taken one stage at a time.
 s.sites[chapel].sector = 0
 s.sites[chapel].rank = 1
+// A couple of weapons, as an order that looks after itself.
+assert.match(next(s).text, /^Make rough weapons/)
+assert.equal(next(s).data.target, 2)
+s.sites[chapel].queue.push({ op: next(s).op, ...next(s).data })
 const step = next(s)
 assert(!s.sites[step.id].owned && step.id !== chapel)
 assert.match(step.why, /Agricultural Facility/)
-// Work already under way is said to be under way.
-s.jobs[0] = { op: 'scavenge', id: step.id, label: 'Scavenge', total: 50, done: 5, arrived: true }
+// Work already under way is said to be under way, once nobody is left over. As
+// long as somebody has nothing to do, there is something else.
+const others = s.jobs.map((_, i) => i && { op: 'guard', id: chapel, done: 0, total: 9e9 })
 s.sites[step.id].threat = 0
+s.jobs[0] = { op: 'scavenge', id: step.id, label: 'Scavenge', total: 50, done: 5, arrived: true }
+assert(next(s) && !next(s).busy)
+others.forEach((j, i) => i && (s.jobs[i] = j))
 assert(next(s).busy)
-s.jobs[0] = null
+s.jobs.fill(null)
 // A breach comes before anything new.
 s.sites[chapel].integrity = 0
 assert.match(next(s).text, /^Repair the walls at /)
@@ -96,8 +105,8 @@ delete t.crew[0].kit
 t.stock.Melee = 0
 assert.match(armedText(), /^Nobody has a weapon/)
 assert.match(next(t).text, /^Make rough weapons at /)
-t.stock.Melee = 1
-assert.doesNotMatch(next(t).text, /weapons at/, 'one is already waiting to be picked up')
+t.sites[5].queue.push({ op: next(t).op, ...next(t).data })
+assert.doesNotMatch(next(t).text, /weapons at/, 'the order goes on by itself')
 // Three people hurt are three lines. Thirty are one, which opens the list of them.
 {
   const hurt = (n) => {
@@ -118,17 +127,27 @@ assert.doesNotMatch(next(t).text, /weapons at/, 'one is already waiting to be pi
   assert(!rest.length && one.text === '30 people are badly hurt' && one.tone === 'bad')
   assert.deepEqual([one.who, one.page, one.data], [undefined, 'people', { show: 'trouble' }])
 }
-// A cabin nobody has built is never offered, and in the end there is the field.
+// A village that has built everything there is. What keeps it going comes first,
+// then whatever brings the next milestone closer, and in the end nothing at all.
 {
   const s = structuredClone(t)
-  s.sites.forEach((q, i) => q.absent || i === 5 || Object.assign(q, { owned: true, sector: i % 13, wall: 1 }))
-  for (const q of s.sites) if (q.owned) Object.assign(q, { integrity: 100, rank: 1, looted: true, threat: 0 })
+  s.sites.forEach((q, i) => q.absent || i === 5 || Object.assign(q, { owned: true, sector: i % 13 }))
+  for (const q of s.sites)
+    if (q.owned)
+      Object.assign(q, { integrity: 9e3, rank: 5, wall: 4, bench: [5, 5, 5], looted: true, threat: 0 })
   s.sites[5].sector = 0
-  s.charter.expand = 4
+  for (const k in s.charter) s.charter[k] = 4
   for (const k of [2, 3, 4, 5]) for (const b of Object.keys(branches)) s.learned[b + k] = true
-  const last = next(s)
-  assert.equal(last.page, 'field')
-  s.field.pieces['h1,1'] = { kind: 'wall', tier: 1, hp: 0, done: false }
+  const asked = []
+  for (let last; (last = next(s)) && /order|assign/.test(last.page); asked.push(last.text)) {
+    assert(asked.length < 30, 'it goes round in circles: ' + asked.slice(-4).join(', '))
+    assert(!s.sites[last.id].absent, 'a cabin nobody has built is never offered')
+    if (last.page === 'order') s.sites[last.id].queue.push({ op: last.op, ...last.data })
+    else s.crew.find((c) => c.home < 0).home = last.id
+  }
+  assert.match(asked.join(), /^Collect water.*Grow food.*Make medicine.*Post .*Write notes/)
+  assert.match(next(s).why, /It counts towards /)
+  for (const g of goals) s.goals[g.key] = 1
   assert.equal(next(s), null)
 }
 console.log('Next steps and warnings follow the state of the village')

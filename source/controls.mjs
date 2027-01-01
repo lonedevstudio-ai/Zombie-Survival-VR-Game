@@ -1,6 +1,6 @@
 import * as T from './three.mjs'
 import { makeHand, jointNames } from './hands.mjs'
-import { followGrip } from './surface.mjs'
+import { followGrip, heading } from './surface.mjs'
 import { W, H, U, FIT, WHOLE } from './layout.mjs'
 
 const $ = (id) => document.getElementById(id),
@@ -12,7 +12,10 @@ export const offsets = [
   [5, -10, 35, -24, -9, 10],
   [-5, 10, 50, -24, 9, -10],
 ]
-const DEAD = 0.18
+const DEAD = 0.18,
+  // A hand passing in front of the other is lost for a frame or two. It has not
+  // let go of anything until it has been gone this long.
+  LOST = 350
 const bend = (x) => (Math.abs(x) < DEAD ? 0 : (Math.sign(x) * (Math.abs(x) - DEAD)) / (1 - DEAD))
 export function controllers(scene, camera, renderer, board, grab, index, bell, ui) {
   const hands = ['left', 'right'].map((side, i) => {
@@ -36,10 +39,15 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       grip: 0,
       aiming: false,
       source: null,
-      buttons: [false, false],
+      buttons: [false, false, false],
       locked: false,
       tracked: false,
+      // Out of sight for a moment, with something still in it.
+      waiting: false,
+      seen: 0,
       bare: false,
+      // Turned to the player's face, where a pinch belongs to the headset.
+      palm: false,
       carrying: false,
       holding: false,
       steering: false,
@@ -63,20 +71,17 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     arm = new T.Vector3(),
     spin = new T.Quaternion()
   let spawn = true
+  // Whatever it was doing, this hand has stopped.
+  function drop(h, i) {
+    grab.release(i)
+    h.aiming = h.down = h.carrying = h.holding = h.waiting = false
+    h.was = true
+    h.source = null
+    h.buttons.fill(false)
+  }
   function clear() {
-    grab.clear()
-    for (const h of hands) {
-      h.mount.visible = false
-      h.cursor.visible = false
-      h.aiming = false
-      h.down = false
-      h.was = true
-      h.source = null
-      h.buttons.fill(false)
-      h.locked = false
-      h.tracked = false
-      h.carrying = h.holding = false
-    }
+    hands.forEach(drop)
+    for (const h of hands) h.mount.visible = h.cursor.visible = h.locked = h.tracked = false
   }
   function start() {
     clear()
@@ -102,7 +107,7 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
   }
   function slideOver(dt) {
     if (!bring.to) {
-      forward.set(0, 0, -1).applyQuaternion(viewerQ)
+      heading(viewerQ, forward)
       yaw.setFromAxisAngle(up, Math.atan2(-forward.x, -forward.z))
       const turn = yaw.clone().multiply(flatter),
         to = new T.Vector3((W / 2 - bring.x) * U, (bring.y - H / 2) * U, 0)
@@ -113,14 +118,15 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       bring.left = 0.9
     }
     bring.left -= dt
-    const t = bring.left > 0 ? 1 - Math.exp(-dt * 9) : 1
+    const t = bring.left > 0 && !ui.calm?.() ? 1 - Math.exp(-dt * 9) : 1
     board.position.lerp(bring.to, t)
     board.quaternion.slerp(bring.turn, t)
     board.scale.setScalar(board.scale.x + (bring.scale - board.scale.x) * t)
     board.updateMatrixWorld()
     if (t === 1) bring = null
   }
-  const matrix = (i) => (hands[i].tracked ? hands[i].hand.root.matrixWorld : null)
+  const matrix = (i) => (hands[i].tracked || hands[i].waiting ? hands[i].hand.root.matrixWorld : null),
+    busy = (i) => grab.slots[i].held || hands[i].carrying || !!ui.drawing?.(i)
   // Thumbsticks turn, zoom and slide the map, so one hand is enough. With a
   // menu open they turn its pages instead.
   function sticks(i, h, dt, now) {
@@ -173,7 +179,8 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
   function xr(frame, now, dt) {
     const space = renderer.xr.getReferenceSpace(),
       view = frame.getViewerPose(space)
-    if (!view || frame.session.visibilityState === 'hidden') {
+    // Under the headset's own menu, the hands belong to that.
+    if (!view || frame.session.visibilityState !== 'visible') {
       clear()
       ui.hidePointers?.()
       return
@@ -193,31 +200,44 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
         b = src.gamepad?.buttons || [],
         m = h.mount
       if (src.hand && !bareHand(h, src, frame, space)) continue
-      if (h.source !== src) {
-        grab.release(i)
+      const other = h.source !== src,
+        again = !other && h.waiting
+      if (other) {
+        drop(h, i)
         h.locked = (b[1]?.value || 0) > 0.32
-        h.was = true
         h.buttons.fill(true)
       }
-      followGrip(m, pose.transform, dt, h.source !== src || dt > 0.08)
+      followGrip(m, pose.transform, dt, other || again || dt > 0.08)
       h.tracked = m.visible = true
+      h.waiting = false
+      h.seen = now
       h.source = src
       h.bare = !!src.hand
-      let trigger, thumb
+      let trigger, thumb, closing
       if (h.bare) {
         m.updateMatrixWorld()
         h.hand.follow(h.joints)
         h.grip = h.hand.squeeze()
         thumb = false
+        // The headset says when a pinch has closed. A half-open hand already
+        // reads as most of one, so the number by itself would press too soon.
+        closing = (b[0]?.value ?? h.hand.pinch()) > 0.4
+        trigger = b[0] ? +(b[0].pressed || b[0].value > 0.94) : h.hand.pinch()
         // A closing fist brings the thumb and finger together too.
-        trigger = h.grip > 0.6 ? 0 : (b[0]?.value ?? h.hand.pinch())
-        // Browsers that report thumb swipes put left and right on 5 and 6.
-        for (let j = 0; j < 2; j++) {
-          const on = !!b[j + 5]?.pressed
-          if (on && !h.buttons[j]) ui.turnPage?.(j ? 1 : -1)
+        if (h.grip > 0.6) trigger = 0
+        h.palm = h.hand.palmTo(origin) > (h.palm ? 0.6 : 0.72)
+        if (h.palm) {
+          trigger = 0
+          h.was = true
+        }
+        // The menu gesture is on 4, and thumb swipes left and right on 5 and 6.
+        for (let j = 0; j < 3; j++) {
+          const on = !!b[j + 4]?.pressed
+          if (on && !h.buttons[j]) j ? ui.turnPage?.(j > 1 ? 1 : -1) : ui.back()
           h.buttons[j] = on
         }
       } else {
+        h.palm = false
         for (let j = 0; j < 2; j++) {
           const pressed = !!b[j + 4]?.pressed
           if (pressed && !h.buttons[j]) button(i, j)
@@ -226,6 +246,7 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
         h.grip = b[1]?.value || 0
         thumb = !!(b[3]?.touched || b[3]?.pressed)
         trigger = b[0]?.value || 0
+        closing = trigger > 0.12
       }
       h.edge = !h.down && h.grip >= 0.55
       h.down = h.grip >= 0.55 || (h.down && h.grip >= 0.32)
@@ -234,11 +255,17 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       h.trigger = trigger >= 0.55 || (h.was && trigger >= 0.32)
       h.click = h.trigger && !h.was
       h.was = h.trigger
+      // On its way to a press, which always tugs at the hand a little.
+      h.closing = closing && !h.trigger
       if (!h.bare) h.hand.pose(0, h.grip, thumb ? 1 : 0, offsets[i])
       h.hand.root.updateWorldMatrix(true, false)
+      if (again) {
+        grab.rejoin(i, h.hand.root.matrixWorld)
+        if (h.carrying) ui.carry(i, h.hand.root.matrixWorld, 'again')
+      }
     }
     if (spawn) {
-      forward.set(0, 0, -1).applyQuaternion(viewerQ)
+      heading(viewerQ, forward)
       yaw.setFromAxisAngle(up, Math.atan2(-forward.x, -forward.z))
       board.position.set(0, -0.25, -0.455).applyQuaternion(yaw).add(origin)
       board.quaternion.copy(yaw).multiply(base)
@@ -254,14 +281,9 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       const h = hands[i]
       h.cursor.visible = false
       if (!h.tracked) {
-        h.aiming = false
-        h.down = false
-        h.was = true
-        h.source = null
-        h.mount.visible = false
-        h.carrying = false
-        grab.release(i)
-        h.buttons.fill(false)
+        h.waiting = !!h.source && busy(i) && now - h.seen < LOST
+        if (!h.waiting) drop(h, i)
+        h.mount.visible = h.waiting
       } else if (h.grip < 0.32) {
         grab.release(i)
         h.locked = false
@@ -280,12 +302,12 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       if (h.tracked && h.edge && !h.carrying) {
         if (h.bare) h.hand.grasp(h.point)
         else h.point.copy(h.tip).applyMatrix4(matrix(i))
-        const close = ui.map() && !h.locked && !h.aiming && index.nearest(h.point, h.bare ? 0.07 : 0.046, p)
+        const close = ui.map() && !h.locked && index.nearest(h.point, h.bare ? 0.07 : 0.046, p)
         h.carrying = !close && !!ui.menu?.() && !hands[1 - i].carrying && !!ui.carry?.(i, matrix(i), true)
         if (h.carrying || (close && grab.begin(i, matrix(i), p))) h.buzz(0.25, 26)
       } else if (h.carrying) {
         if (h.tracked && h.down) ui.carry(i, matrix(i), false)
-        else h.carrying = false
+        else if (!h.waiting) h.carrying = false
       }
       h.holding = slot.held
       h.cursor.visible = slot.held

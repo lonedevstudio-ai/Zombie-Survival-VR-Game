@@ -7,7 +7,7 @@ import { controllers, pointerControls } from './controls.mjs'
 import { immersive } from './xr.mjs'
 import { habitat } from './habitat.mjs'
 import { SPOT, PLACE, survey } from './harvest.mjs'
-import { governor } from './quality.mjs'
+import { governor, PAGE } from './quality.mjs'
 import { makeRenderer } from './flat.mjs'
 import { neutral } from './laser.mjs'
 import { setupPages } from './readout.mjs'
@@ -19,7 +19,9 @@ import { explain, placeTip, badgeTip } from './tips.mjs'
 import { hoverTips } from './hints.mjs'
 import { W, H, U, WHOLE } from './layout.mjs'
 import { screens } from './screens.mjs'
-import { pagePanel } from './panel.mjs'
+import { captions } from './captions.mjs'
+import { wear } from './hologram.mjs'
+import { pagePanel, byKeys } from './panel.mjs'
 import { status, warnings, nextStep, profile, plural, words } from './advice.mjs'
 import { svgGlyph, goodIcon } from './glyphs.mjs'
 import { vault } from './saves.mjs'
@@ -27,8 +29,10 @@ import { brush } from './brush.mjs'
 import { blank, toughness, middle, inField } from './field.mjs'
 import { signs, zoneOf, field } from './zones.mjs'
 import { crowded } from './rules.mjs'
-import { sky as heaven, heavens, shadows, kindle } from './light.mjs'
+import { sky as heaven, heavens, flash, shadows, kindle, detail } from './light.mjs'
+import { weather } from './weather.mjs'
 import { effects, hearths } from './effects.mjs'
+import { goalOf, cheer } from './goals.mjs'
 
 const $ = (id) => document.getElementById(id),
   params = new URLSearchParams(location.search),
@@ -56,7 +60,10 @@ if (!renderer.flat) {
       true,
     ),
   )
-  renderer.domElement.addEventListener('webglcontextrestored', () => notice('The picture is back.'))
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    shade.lost()
+    notice('The picture is back.')
+  })
 }
 scene.add(head, new T.HemisphereLight(0xf6fbff, 0x879daa, 1.9))
 const sun = new T.DirectionalLight(0xffebdc, 2.3)
@@ -102,6 +109,16 @@ const prefs = {
   dwell: true,
   near: false,
   picture: 'auto',
+  // Comfort and access. Text is a share of its usual size, and `patience` stretches
+  // how long messages stay. `calm` is less movement, and `hold` stops the clock
+  // while a menu is open.
+  text: 1,
+  patience: 1,
+  contrast: false,
+  colours: false,
+  calm: false,
+  captions: false,
+  hold: false,
   watch: watchDefaults(),
   lasers: [neutral(), neutral()],
   ...saves.prefs(),
@@ -146,12 +163,27 @@ let worker,
 const trail = []
 
 let noticeTimer
-function notice(text, sticky = false) {
+// A few words on what has just happened. The longer they are, the longer they stay.
+// One that matters stays until it is closed.
+function notice(text, sticky = false, ms = 5500, icon) {
+  const p = document.createElement('p'),
+    time = Math.max(ms, 2500 + 65 * text.length) * prefs.patience
+  p.append(text)
+  if (sticky) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = 'Close'
+    b.onclick = hush
+    p.append(b)
+  }
+  hush()
+  $('notice').append(p)
+  if (!sticky) noticeTimer = setTimeout(hush, time)
+  vr?.say(text, time, icon)
+}
+function hush() {
   clearTimeout(noticeTimer)
-  $('notice').hidden = false
-  $('notice').textContent = text
-  if (!sticky) noticeTimer = setTimeout(() => ($('notice').hidden = true), 5500)
-  vr?.say(text)
+  $('notice').replaceChildren()
 }
 function embedded(code, name) {
   const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
@@ -169,7 +201,7 @@ const createBank = () =>
   typeof EMBEDDED_SOUND_CODE !== 'undefined'
     ? embedded(EMBEDDED_SOUND_CODE, 'Village sounds')
     : new Worker(new URL('./synth.mjs', import.meta.url), { type: 'module', name: 'Village sounds' })
-const audio = soundscape(prefs.audio, B, createBank)
+const audio = soundscape(prefs.audio, B, createBank, board.spots)
 // Unlock in the trusted event itself. Polled XR gamepad presses alone may
 // not grant autoplay permission once the immersive session has started.
 for (const event of ['pointerdown', 'touchend', 'click', 'keydown'])
@@ -179,7 +211,7 @@ for (const event of ['pointerdown', 'touchend', 'click', 'keydown'])
 function start(level, key, save) {
   if (!key) return go('load')
   audio.wake()
-  $('notice').hidden = true
+  hush()
   worker = createWorker()
   slot = key
   paint.hold('', 1)
@@ -193,6 +225,7 @@ function start(level, key, save) {
   scenario = structuredClone(save?.s.settings || prefs.scenario)
   worker.postMessage({
     start: true,
+    pack: true,
     level,
     trees: board.trees,
     spots: board.spots.map(({ key, kind, x, y, r }) => ({ key, kind, x, y, r })),
@@ -224,6 +257,13 @@ function load(k) {
 }
 // The simulation has news. Positions come every tick, the rest less often.
 function report(d) {
+  if (d.save) keepSave(d)
+  if (d.exiting)
+    return saves.failed
+      ? notice('Not saved, so the game is still open. Save a copy as a file first.', true)
+      : close()
+  // A save that had to be packed first comes by itself.
+  if (d.save && !d.frame && !d.s) return
   tick = d.tick
   const before = s?.hp,
     opening = !s
@@ -231,19 +271,21 @@ function report(d) {
   if (!s) return
   // Only now is it known where home is.
   if (opening && !presenting()) pointer.home()
-  if (d.save) keepSave(d)
-  if (d.exiting)
-    return saves.failed
-      ? notice('Not saved, so the game is still open. Save a copy as a file first.', true)
-      : close()
   gameTime = daytime(tick, s.clockOffset)
   audio.update(d, gameTime.night)
   if (d.frame) {
     marks.move(d.frame.people)
     if (d.events) {
-      fx.show(d.events, crowd)
-      for (let i = d.events.indexOf('scream'); i >= 0; i = d.events.indexOf('scream', i + 1))
-        marks.pulse(d.events[i + 1], d.events[i + 2], 0xd8f4ff)
+      fx.show(d.events, crowd, calm.matches)
+      if (prefs.captions) ears.hear(d.events, s, performance.now(), prefs.patience)
+      for (let i = 0; i < d.events.length; i += 6) {
+        const [kind, ...more] = d.events.slice(i, i + 5),
+          [x, y] = more
+        if (kind === 'scream' || kind === 'thunder') marks.pulse(x, y, 0xd8f4ff)
+        if (kind === 'thunder' && !calm.matches) struck = performance.now()
+        if (kind === 'goal') celebrate(...more)
+        else if (kind === 'gain' && !calm.matches) marks.gain(...more)
+      }
     }
     fx.stir(d, s, board.spots, tick * 0.1)
   }
@@ -258,6 +300,7 @@ function report(d) {
   if (!s.hp.some(Boolean) && !fallen) {
     fallen = paused = true
     go('lost')
+    audio.cue('fallen')
   } else if (before) mourn(before)
 }
 const rounds = [
@@ -276,6 +319,29 @@ const rounds = [
 ]
 let news = null,
   chores = []
+// A milestone has been reached. Say so, and what it brings, and let off a few
+// sparks over the place, unless the player has asked for less movement.
+function celebrate(x, y, key) {
+  const g = goalOf[key]
+  if (!g) return
+  notice(cheer(g), false, 7500, 'hope')
+  audio.cue('goal')
+  if (prefs.calm || calm.matches) return
+  marks.pulse(x, y, 0xffd24a)
+  // Big enough to be seen when the whole map is in view.
+  const k = Math.max(1, 1.6 / root.scale.x)
+  for (const [wait, u, v] of [
+    [0, 0, 0],
+    [380, -5, 2],
+    [760, 5, -1],
+  ])
+    setTimeout(() => {
+      if (!worker) return
+      const how = { out: 4.5 * k, up: 10 * k, life: 1.7, size: 0.4 * k }
+      fx.burst('spark', x + u, y + v, 9, 26, how)
+      fx.burst('ember', x + u, y + v, 9, 8, { ...how, up: 5 * k, life: 2.6 })
+    }, wait)
+}
 // Losing someone should never pass unnoticed.
 function mourn(before) {
   const lost = s.hp.flatMap((hp, i) => (!hp && before[i] > 0 ? [names[i]] : []))
@@ -299,6 +365,8 @@ function keepSave(d) {
 function storeSave(d) {
   pendingSave = null
   saved = saves.save(slot, d.save, d.meta) ? 'Saved' : 'Not saved'
+  const day = s?.evolution?.days
+  if (day && d.meta.people) saves.keepDawn(slot, day, d.save, d.meta)
 }
 // Which windows are lit, and what burns and smokes.
 let hearth = null
@@ -316,6 +384,7 @@ function warm() {
   const { lit, lights, flames } = hearths(s, board)
   kindle(lit, lights)
   fx.keep(flames)
+  audio.burns(flames)
 }
 // What stood in the open field at the last look, or nothing before the first.
 let raised = null
@@ -354,6 +423,16 @@ function buildWalls() {
   if (raised) for (const k of done) if (!raised.has(k)) fx.settle(...middle(k), 1.4, 7)
   raised = done
 }
+// From the page shown when everybody is lost: back to the last dawn, or a new
+// village like this one in the same place.
+function restart(level, save) {
+  const k = slot
+  prefs.scenario = structuredClone(scenario)
+  if (!save) saves.remove(k)
+  pendingSave = null
+  close()
+  start(level, k, save)
+}
 // Leave the game and go back to the title.
 function close() {
   if (pendingSave) storeSave(pendingSave)
@@ -362,6 +441,7 @@ function close() {
   crowd.dispose()
   worker = crowd = s = heard = null
   chores = []
+  ears.clear()
   walls.update(null)
   fx.clear()
   title()
@@ -387,6 +467,7 @@ function title() {
 const still = [
   'pause',
   'options',
+  'comfort',
   'headset',
   'guide',
   'lesson',
@@ -396,11 +477,12 @@ const still = [
   'lost',
   ...setupPages,
 ]
+const waiting = () => prefs.hold && !!mode
 function active() {
   const hidden = presenting() ? !worn() : document.hidden
   if (hidden && pendingSave) storeSave(pendingSave)
   if (crowd) crowd.speed = prefs.speed
-  running = !!worker && !paused && !hidden && !still.includes(mode)
+  running = !!worker && !paused && !hidden && !still.includes(mode) && !waiting()
   worker?.postMessage({ active: running, speed: prefs.speed })
   audio.enable(running, hidden, mode === 'sound')
   const b = $('toggle')
@@ -421,6 +503,20 @@ function setSpeed(n) {
   prefs.speed = n
   keepPrefs()
 }
+// How the player wants things to look, on the page and in the headset alike.
+const sharper = matchMedia('(prefers-contrast: more)')
+function dress() {
+  const { style, dataset } = document.documentElement,
+    contrast = prefs.contrast || sharper.matches
+  style.fontSize = prefs.text * 100 + '%'
+  for (const [k, on] of Object.entries({ contrast, colours: prefs.colours, calm: calm.matches }))
+    if (on) dataset[k] = ''
+    else delete dataset[k]
+  wear({ ...prefs, contrast })
+  marks.steady(calm.matches)
+  vr.stale()
+  if (!prefs.captions) ears.clear()
+}
 function keepPrefs() {
   saves.keep(prefs)
   active()
@@ -434,6 +530,13 @@ function bell() {
   worker.postMessage({ bell: true })
   audio.bell()
 }
+// The same game open twice would be saved by both, each over the other.
+window.addEventListener('storage', (e) => {
+  if (!worker || !e.newValue || e.key !== slot) return
+  paused = true
+  active()
+  notice('This game is open in another window too. Close one of them, or they save over each other.', true)
+})
 document.addEventListener('visibilitychange', () => {
   active()
   // The tab may never come back, so do not wait for the next autosave.
@@ -515,12 +618,13 @@ function showField() {
   )
 }
 function visit(a) {
+  if (a.send) return worker?.postMessage({ command: a.send })
   if (a.who !== undefined || a.id === undefined) {
     go('overview')
     mgr.open(a.who !== undefined ? 'person' : a.page, a.who !== undefined ? { who: a.who } : { ...a.data })
   } else {
     select(a.id)
-    if (a.page) mgr.open(a.page)
+    if (a.page) mgr.open(a.page, { ...a.data })
   }
 }
 function back() {
@@ -620,7 +724,7 @@ const game = {
     return surroundings.kind === 'hell' ? 'hell' : 'room'
   },
   surround(kind) {
-    surroundings.show(kind, level, true)
+    surroundings.show(kind, level, !calm.matches)
     draw()
   },
   get when() {
@@ -645,7 +749,7 @@ const game = {
   exportSave(k) {
     const text = saves.text(k),
       v = saves.summary(k)
-    if (!text) return
+    if (!text) return notice('That game could not be opened, so there is no copy to save.')
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
     a.download =
@@ -673,6 +777,14 @@ const game = {
     notice('Game saved.')
   },
   quit: () => worker.postMessage({ exiting: true }),
+  get dawn() {
+    return saves.dawn(slot)
+  },
+  rewind() {
+    const save = saves.atDawn()
+    if (save?.s) restart(save.s.level, save)
+  },
+  again: () => restart(s.level),
   leave: () => renderer.xr.getSession()?.end(),
   setVolume(k, v) {
     // Muting remembers how loud it was.
@@ -686,9 +798,15 @@ const game = {
     draw()
   },
   audioStatus: audio.status,
+  // The device itself can ask for less movement.
+  get still() {
+    return reduced.matches
+  },
   prefer(k, v) {
     prefs[k] = v
+    dress()
     if (k === 'near') vr.reset(true)
+    if (k === 'picture' && !presenting()) sharpen()
     keepPrefs()
   },
   setScenario(obj, k, v) {
@@ -856,7 +974,7 @@ function headUp(d) {
   if (!s) return
   const now = status(s, tick),
     alerts = warnings(s, tick).slice(0, 4),
-    step = nextStep(s, near, B),
+    step = nextStep(s, near, B, { tick, spots: board.spots }),
     bell = d?.bell || 0
   bellRest = bell ? 0 : d?.rest || 0
   // Something new and serious is worth a sound, once.
@@ -891,28 +1009,33 @@ function strip(now, alerts, step, bell) {
   write(info.children[1], now.label.replace(' · ', ', '))
   write(
     info.children[2],
-    paused ? 'Paused' : s.sleeping ? 'Sleeping, 30× speed' : now.night ? 'Night, double damage' : '',
+    paused || waiting()
+      ? 'Paused'
+      : s.sleeping
+        ? 'Sleeping, 30× speed'
+        : (now.sky.matters ? now.sky.title + '. ' : '') + (now.night ? 'Night, double damage' : ''),
   )
   for (const g of [
     ...now.goods,
     { key: 'Buildings held', icon: 'shelter', n: now.claimed + '/' + now.most },
   ]) {
-    let li = goods.get(g.key)
-    if (!li) {
-      li = document.createElement('li')
-      li.dataset.tip = explain({ label: g.key, icon: g.icon })
-      li.dataset.good = g.key
-      li.append(svgGlyph(g.icon), document.createElement('span'))
-      goods.set(g.key, li)
-      $('goods').append(li)
+    let one = goods.get(g.key)
+    if (!one) {
+      one = document.createElement('span')
+      one.dataset.tip = explain({ label: g.key, icon: g.icon })
+      one.dataset.good = g.key
+      one.append(svgGlyph(g.icon), document.createElement('span'))
+      goods.set(g.key, one)
+      $('goods').append(one)
     }
-    li.className = g.tone || ''
-    write(li.lastChild, String(g.n))
-    li.setAttribute(
-      'aria-label',
-      g.n + ' ' + g.key.toLowerCase() + (words[g.tone] ? ', ' + words[g.tone] : ''),
-    )
+    if (one.className !== (g.tone || '')) one.className = g.tone || ''
+    write(one.lastChild, String(g.n))
   }
+  const told = [...now.goods, { key: 'buildings', n: now.claimed + ' of ' + now.most }]
+      .map((g) => g.n + ' ' + g.key.toLowerCase() + (words[g.tone] ? ', ' + words[g.tone] : ''))
+      .join('. '),
+    button = $('goods')
+  if (button.getAttribute('aria-label') !== told) button.setAttribute('aria-label', 'Stores. ' + told)
   const count = $('count')
   if (!count.firstChild) count.append(document.createElement('b'), document.createElement('span'))
   write(
@@ -923,19 +1046,29 @@ function strip(now, alerts, step, bell) {
   const key = JSON.stringify(alerts)
   if (key !== posted) {
     posted = key
-    $('alerts').replaceChildren(
-      ...alerts.map((a) => {
-        const b = document.createElement('button')
+    // Whatever is still true stays where it is, so that only what is new gets read
+    // out, and a button never goes from under a finger.
+    const list = $('alerts'),
+      same = (b, a) => b?.textContent === a.text && b.className === a.tone
+    // Somebody going round with the keys does not lose their place when one goes.
+    const at = [...list.children].indexOf(document.activeElement)
+    for (const b of [...list.children]) if (!alerts.some((a) => same(b, a))) b.remove()
+    alerts.forEach((a, i) => {
+      let b = [...list.children].find((b) => same(b, a))
+      if (!b) {
+        b = document.createElement('button')
         b.type = 'button'
         b.className = a.tone
         b.append(svgGlyph(a.icon), a.text)
-        b.onclick = () => {
-          audio.cue('press')
-          if (a.id !== undefined || a.who !== undefined || a.page) visit(a)
-        }
-        return b
-      }),
-    )
+      }
+      b.onclick = () => {
+        audio.cue('press')
+        visit(a.id !== undefined || a.who !== undefined || a.page ? a : { page: 'history' })
+      }
+      if (list.children[i] !== b) list.insertBefore(b, list.children[i] || null)
+    })
+    if (at >= 0 && !list.contains(document.activeElement))
+      (list.children[Math.min(at, list.children.length - 1)] || $('goods')).focus()
   }
   write(
     $('ring').lastChild,
@@ -946,7 +1079,15 @@ function strip(now, alerts, step, bell) {
         : 'Ring bell',
   )
   $('ring').classList.toggle('resting', bellRest > 0)
-  write($('hint'), mode ? '' : step && !step.busy ? 'Next: ' + step.text : s.log[0])
+  const hint = $('hint'),
+    next = step && !step.busy
+  hint.hidden = !!mode || !(next || s.log[0])
+  hint.disabled = !next
+  write(hint, next ? 'Next: ' + step.text : s.log[0] || '')
+  hint.onclick = () => {
+    audio.cue('press')
+    visit(step)
+  }
 }
 
 // ------------------------------------------------------------ pointing at the map
@@ -1056,7 +1197,13 @@ function pick(ray) {
 // ----------------------------------------------- keeping the map beside the menu
 // The camera slides and zooms so the map sits in whatever space is left.
 const lens = { x: 0, y: 0, zoom: 1, to: { x: 0, y: 0, zoom: 1 }, unit: 1, w: 1, h: 1, freeW: 1, freeH: 1 }
-const calm = matchMedia('(prefers-reduced-motion: reduce)')
+// Less movement, because the player asked for it or the device did.
+const reduced = matchMedia('(prefers-reduced-motion: reduce)'),
+  calm = {
+    get matches() {
+      return !!prefs.calm || reduced.matches
+    },
+  }
 let glide = null
 function frameMap(now = false) {
   const w = view.clientWidth || 1,
@@ -1072,6 +1219,10 @@ function frameMap(now = false) {
   }
   lens.freeW = right
   lens.freeH = bottom
+  // What stands at the foot of the map keeps clear of the menu too.
+  const room = $('view').parentElement.style
+  room.setProperty('--beside', w - right + 'px')
+  room.setProperty('--under', h - bottom + 'px')
   const covered = worker && (right < w || bottom < h)
   lens.to.x = right / 2 - w / 2
   lens.to.y = h / 2 - bottom / 2
@@ -1237,6 +1388,7 @@ const vr = immersive(scene, board, {
     setup: setupPages.includes(mode) ? { mode, side: setup.side } : null,
     dwell: prefs.dwell,
     near: prefs.near,
+    calm: calm.matches,
     live: !!s,
     xr: presenting(),
     // Where the switch stands. Nothing without cameras to see the room.
@@ -1280,8 +1432,10 @@ const hands = controllers(scene, head, renderer, root, grab, index, bell, {
   map: () => !!s && !setupPages.includes(mode),
   menu: () => !!mode,
   vibrate: () => prefs.vibration,
+  calm: () => calm.matches,
   recenter: () => vr.reset(true),
   aim: vr.aim,
+  drawing: vr.drawing,
   adjust: adjustments,
   back() {
     audio.cue('back')
@@ -1297,6 +1451,10 @@ const hands = controllers(scene, head, renderer, root, grab, index, bell, {
   hidePointers: vr.hidePointers,
 })
 hoverTips()
+$('goods').onclick = () => {
+  audio.cue('press')
+  visit({ page: 'total' })
+}
 $('ring').onclick = bell
 $('toggle').onclick = toggle
 $('pace').onclick = () => {
@@ -1315,15 +1473,34 @@ $('file').onchange = async (e) => {
   notice('Added to slot ' + (saves.keys.indexOf(k) + 1) + '.')
   draw()
 }
+// Whether the focus got where it is by keys.
+let tabbed = false
+document.addEventListener('focusin', () => (tabbed = byKeys()))
+// With no menu open, the arrow keys look the other way across the map.
+const arrows = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+function look([x, y]) {
+  const within = (at, size) => T.MathUtils.clamp(at, -size, size),
+    by = 60 * lens.unit,
+    { position, scale } = root
+  glide = null
+  position.x = within(position.x + x * by, (W / 2) * U * scale.x)
+  position.y = within(position.y + y * by, (H / 2) * U * scale.x)
+}
 window.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (arrows[e.key] && !presenting()) {
+    if (!page.move(e.key) && s) look(arrows[e.key])
+    return e.preventDefault()
+  }
+  if (e.repeat) return
   if (e.key === 'Escape') {
     if (mode) back()
     else if (worker) go('pause')
     return
   }
   // Space and Enter already press whatever button has the focus.
-  if (!worker || (e.key === ' ' && document.activeElement?.closest?.('button'))) return
+  // After a mouse or a finger has pressed one, it is the map they are looking at.
+  if (!worker || (e.key === ' ' && tabbed && document.activeElement?.closest?.('button'))) return
   const key = e.key.toLowerCase(),
     speed = speeds[+key - 1]
   if (key === ' ') toggle()
@@ -1341,12 +1518,30 @@ new ResizeObserver(resize).observe(view)
 new ResizeObserver(() => frameMap()).observe($('page'))
 
 // ---------------------------------------------------------------------- headset
+let grassy = true
 const quality = governor({
-  level({ foveation, scale }) {
+  level({ foveation, scale, detail: n }) {
     renderer.xr.setFoveation(foveation)
     vr.sharpness(scale)
+    detail(n)
+    grassy = n > 1
   },
 })
+// The same for a page, on a phone or a computer that finds it heavy going.
+const drawing = governor({
+  ...PAGE,
+  level({ scale, detail: n }) {
+    if (renderer.flat || presenting()) return
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * scale)
+    renderer.setSize(view.clientWidth || 1, view.clientHeight || 1)
+    detail(n)
+    grassy = n > 1
+  },
+})
+function sharpen() {
+  drawing.begin(prefs.picture)
+  drawing.start()
+}
 async function supported(kind) {
   try {
     return !!navigator.xr && isSecureContext && (await navigator.xr.isSessionSupported(kind))
@@ -1372,9 +1567,13 @@ async function checkHeadset() {
 // VR puts the hellscape round the map. AR leaves the player's own room there.
 // A headset with cameras runs both as one kind of session, with the hellscape
 // drawn over the room, because only that can swap without leaving the headset.
+let entering = false
 async function enterHeadset(room) {
   if (renderer.flat)
     return notice('This is the 2D map. For VR or AR, open the normal link in the Meta Quest Browser.')
+  // Pressed again while the headset is still getting ready.
+  if (entering || presenting()) return
+  entering = true
   const wants = { optionalFeatures: ['local-floor', 'hand-tracking'] }
   let session
   try {
@@ -1403,6 +1602,8 @@ async function enterHeadset(room) {
         ' did not start. Check that this site is allowed to use the headset, then try again.',
     )
     console.warn(e)
+  } finally {
+    entering = false
   }
 }
 $('enter').onclick = () => enterHeadset(false)
@@ -1416,11 +1617,15 @@ renderer.xr.addEventListener('sessionstart', () => {
   hands.start()
   shadow.visible = false
   session.addEventListener('visibilitychange', active)
-  for (const event of ['selectstart', 'squeezestart']) session.addEventListener(event, audio.wake)
-  // Holding the Meta button moves the origin. Bring the table back with it.
+  // Only a finished press counts as leave to make a sound, if there is none yet.
+  for (const event of ['selectstart', 'squeezestart', 'select', 'squeeze'])
+    session.addEventListener(event, audio.wake)
+  // Holding the Meta button moves the origin. Bring the table back with it, and
+  // turn the country round it to face the player again.
   renderer.xr.getReferenceSpace().addEventListener?.('reset', () => {
     hands.start()
     vr.reset(true)
+    surroundings.show(surroundings.kind, level)
   })
   quality.start()
   vr.clear()
@@ -1440,22 +1645,38 @@ renderer.xr.addEventListener('sessionend', () => {
   pointer.home()
   worker?.postMessage({ save: true })
   resize()
+  sharpen()
   keepPrefs()
 })
 
 // ------------------------------------------------------------------- night and day
+let gust = 1
 const day = new T.Color(0xffffff),
   night = new T.Color(0x5876ac),
   gold = new T.Color(0xffc48e),
   light = new T.Color(),
   sky = new T.Color(),
   noon = new T.Color(0x2f4a4a),
-  dusk = new T.Color(0x8a5f4c)
-let lit = -1
-function lighting() {
-  const hour = s ? gameTime.hour : 12
-  if (hour === lit) return
-  lit = hour
+  dusk = new T.Color(0x8a5f4c),
+  slate = new T.Color(0x39454d)
+let lit = '',
+  struck = -Infinity
+function lighting(now) {
+  const hour = s ? gameTime.hour : 12,
+    air = weather(s, tick),
+    { cloud, rain, fog, wind } = air,
+    key = [hour, cloud, rain, fog].join()
+  gust = wind
+  // Lightning flickers twice, and is gone in under half a second.
+  const since = now - struck
+  if (struck > 0) {
+    const n = since < 90 ? 0.9 : since < 130 ? 0.2 : Math.max(0, 0.8 * (1 - (since - 130) / 270))
+    flash(n)
+    surroundings.flash(n)
+    if (!n) struck = -Infinity
+  }
+  if (key === lit) return
+  lit = key
   const elevation = Math.cos(((hour - 13) * Math.PI) / 12),
     bright = T.MathUtils.smoothstep(elevation, -0.32, 0.28),
     glow = Math.max(0, 1 - Math.abs(elevation + 0.12) * 3.4)
@@ -1463,12 +1684,13 @@ function lighting() {
     .copy(night)
     .lerp(day, bright)
     .lerp(gold, glow * 0.6)
-  heavens(hour)
+  heavens(hour, air)
   sky
     .setHex(0x050f24)
     .lerp(noon, bright)
     .lerp(dusk, glow * 0.42)
-  surroundings.light(bright, glow, elevation)
+    .lerp(slate, 0.5 * bright * Math.max(rain, 0.7 * fog))
+  surroundings.light(bright, glow, elevation, air)
   view.style.background =
     'radial-gradient(ellipse at 50% 44%,#' +
     sky.clone().multiplyScalar(1.5).getHexString() +
@@ -1477,8 +1699,37 @@ function lighting() {
     ' 55%,#0c1719)'
 }
 
+// -------------------------------------------------------- what there is to hear
+const ears = captions(B)
+let seen = ''
+function subtitle(now) {
+  const lines = ears.lines(now),
+    key = lines.join('/')
+  if (key === seen) return
+  seen = key
+  const box = $('captions')
+  for (const p of [...box.children]) if (!lines.includes(p.textContent)) p.remove()
+  for (const text of lines)
+    if (![...box.children].some((p) => p.textContent === text)) {
+      const p = document.createElement('p')
+      p.append(text)
+      box.append(p)
+    }
+  vr.caption(lines)
+}
+
 // ------------------------------------------------------------------------ go
+for (const asked of [reduced, sharper])
+  asked.addEventListener('change', () => {
+    dress()
+    draw()
+  })
+dress()
 title()
+sharpen()
+// Shaders for what is not on the map yet are made ready while the title is up, so
+// that the first zombie, fire or shot does not hold up a picture.
+setTimeout(() => renderer.compileAsync?.(scene, desktop).catch(() => {}), 600)
 checkHeadset()
 let last = 0
 renderer.setAnimationLoop((now, frame) => {
@@ -1487,20 +1738,24 @@ renderer.setAnimationLoop((now, frame) => {
   if (xr) {
     quality.sample(now - last)
     hands.xr(frame, now, dt)
-    surroundings.follow(head, dt)
-  } else slide(dt)
+    surroundings.follow(head, dt, calm.matches)
+  } else {
+    slide(dt)
+    if (!renderer.flat && !document.hidden) drawing.sample(now - last)
+  }
   last = now
   audio.setFullZoom(grab.fullyZoomed)
   root.visible = !(xr && setupPages.includes(mode))
-  lighting()
   const clock = performance.now()
+  subtitle(clock)
+  lighting(clock)
   heaven.clock.value = (clock / 1000) % 3600
-  heaven.wind.value = calm.matches ? 0 : 1
+  heaven.wind.value = calm.matches ? 0 : gust
   crowd?.draw(clock)
   const detailed = inspect && !xr
   marks.draw(clock, !!s && !detailed)
   fx.draw(heaven.clock.value, !detailed, root.scale.x)
-  if (board.grass) board.grass.visible = root.scale.x > 0.95
+  if (board.grass) board.grass.visible = grassy && root.scale.x > 0.95
   if (crowd) crowd.people.uniforms.open.value = detailed
   walls.mesh.visible = !detailed && walls.boxes.count > 0
   const camera = xr ? head : detailed ? inspectionCamera() : desktop

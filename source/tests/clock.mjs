@@ -12,6 +12,7 @@ const status = (t, alerts = []) =>
       short: daytime(t).label.replace(/\d$/, '0'),
       people: 5,
       zombies: 9,
+      sky: { key: 'clear' },
       goods: ['wood', 'stone', 'metal', 'food', 'water'].map((icon) => ({ key: icon, icon, n: 7 })),
     },
     alerts,

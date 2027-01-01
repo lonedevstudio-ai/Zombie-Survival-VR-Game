@@ -184,6 +184,7 @@ export function brush(root, { state, send, cue, full = () => '' }) {
       grid.visible = !!kind
       hide()
     },
+    over: (x, y) => on() && inField(x, y, 1.5),
     hover(x, y) {
       if (!on() || (!from && !inField(x, y, 1.5))) {
         hide()

@@ -6,7 +6,7 @@ import { W, H, U } from './layout.mjs'
 import { drawGlyph } from './glyphs.mjs'
 import { middle } from './field.mjs'
 import { field, signs } from './zones.mjs'
-import { shadeOf } from './light.mjs'
+import { shadeOf, sky } from './light.mjs'
 
 export function makeRenderer(useMap) {
   if (!useMap) {
@@ -129,6 +129,32 @@ function plan({ mesh, boxes }) {
   }
   return fence
 }
+// Rain and fog, over the map and under everybody on it.
+function weathered(c, light) {
+  const { rain, mist, clock } = sky
+  if (rain.value > 0.01) {
+    c.fillStyle = 'rgba(38,52,66,' + 0.24 * rain.value + ')'
+    c.fillRect(0, 0, W, H)
+    c.strokeStyle = 'rgba(206,222,236,.4)'
+    c.lineWidth = 0.16
+    c.beginPath()
+    for (let i = 0; i < 260 * rain.value; i++) {
+      const t = i * 0.37 + clock.value * 1.6,
+        n = Math.floor(t),
+        x = ((i * 0.7548 + n * 0.618) % 1) * W,
+        y = ((i * 0.5698 + n * 0.414) % 1) * H,
+        down = (t - n) * 5
+      c.moveTo(x + down * 0.3, y + down - 5)
+      c.lineTo(x + down * 0.3 + 0.7, y + down - 2.6)
+    }
+    c.stroke()
+  }
+  if (mist.value > 0.01) {
+    const n = Math.round(150 + 60 * light.r)
+    c.fillStyle = 'rgba(' + [n, n + 6, n + 10] + ',' + 0.42 * mist.value + ')'
+    c.fillRect(0, 0, W, H)
+  }
+}
 function paintMap(c, camera, board, s, crowd, walls, light, marks, paint) {
   const { width: w, height: h } = c.canvas,
     { root, town, surface, buildings } = board
@@ -189,6 +215,7 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks, paint) {
   c.fillStyle = 'rgba(14,28,68,' + Math.max(0, (1 - light.r) * 0.74) + ')'
   c.fillRect(0, 0, W, H)
   if (light.b < 0.7 && light.r > 0.45) rect('rgba(255,138,54,.12)', 0, 0, W, H)
+  weathered(c, light)
   const room = root.getObjectByName('Facility interior')
   const busyAt = new Set(s?.jobs.map((j) => (j && !['trade', 'gather', 'raise'].includes(j.op) ? j.id : -1)))
   for (const b of buildings) {
@@ -343,6 +370,22 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks, paint) {
       c.beginPath()
       c.arc(p.x, p.y, p.r, 0, Math.PI * 2)
       c.stroke()
+    }
+  // What has just come in, floating up from where it did.
+  if (!room)
+    for (const p of marks?.rising(performance.now()) || []) {
+      c.globalAlpha = p.light
+      drawGlyph(c, p.icon, p.x - 2, p.y, 0.062, '#0b1a1d', 12)
+      drawGlyph(c, p.icon, p.x - 2, p.y, 0.062, p.tint, 5)
+      c.font = 'bold 3.2px sans-serif'
+      c.textAlign = 'left'
+      c.textBaseline = 'middle'
+      c.lineJoin = 'round'
+      c.lineWidth = 0.8
+      c.strokeStyle = '#0b1a1d'
+      c.strokeText(p.text, p.x, p.y + 0.2)
+      c.fillStyle = p.color
+      c.fillText(p.text, p.x, p.y + 0.2)
     }
   c.globalAlpha = 1
   c.restore()

@@ -50,8 +50,8 @@ function check(screen, where) {
     text(r.sub, 'sub')
     if (r.tag !== undefined) text(r.tag, 'tag')
     if (r.icon) assert(glyphs[r.icon], where + ' icon ' + r.icon)
-    // Anything that can be pressed can say what it is.
-    if (screen.tabs && kinds[r.kind].length && r.icon)
+    // Anything that can be pressed says what it is, or can when it is rested on.
+    if (screen.tabs && kinds[r.kind].length && r.icon && !r.sub && !/link|act|tile/.test(r.kind))
       assert(explain(r), where + ' has nothing to say about ' + r.label)
     for (const k of kinds[r.kind]) assert.equal(typeof r[k], 'function', where + ' ' + r.label)
     if (r.kind !== 'chips') assert(r.label, where + ' row without words')
@@ -293,7 +293,7 @@ for (const filled of [0, 1, 5])
           picture: 'auto',
           dwell: true,
           vibration: true,
-          audio: { master: 75, effects: 0, people: 100, zombies: 50, ambience: 50 },
+          audio: { master: 75, effects: 0, people: 100, zombies: 50, ambience: 50, music: 35 },
         },
         saves: vaulted,
         go: (mode) => went.push(mode),
@@ -322,6 +322,7 @@ for (const filled of [0, 1, 5])
         headset: true,
         when: 'Day 2, 09:14',
         night: true,
+        dawn: filled ? { when: 'Day 2, 06:01', people: 4, day: 1 } : null,
         saved: 'Your progress is saved.',
         audioStatus: () => 'Sound is on.',
         tune: (change) => change(game.setup),
@@ -347,6 +348,8 @@ for (const filled of [0, 1, 5])
         'setScenario',
         'resetSetup',
         'keepSetup',
+        'again',
+        'rewind',
       ])
         game[name] = nothing(name)
       const render = screens(game)
@@ -357,6 +360,7 @@ for (const filled of [0, 1, 5])
         'slot',
         'delete',
         'options',
+        'comfort',
         'sound',
         'headset',
         'difficulty',

@@ -19,6 +19,14 @@ async function open(browser, options, before) {
     r.fulfill({ path: r.request().url().includes('handbook') ? book : game, contentType: 'text/html' }),
   )
   await p.addInitScript(() => {
+    // What a save holds, opened by the browser itself and not by the game.
+    window.openSave = async (k) => {
+      const text = localStorage.getItem(k)
+      if (!text?.startsWith('z1:')) return JSON.parse(text)
+      const bytes = Uint8Array.from(atob(text.slice(text.indexOf(':', 3) + 1)), (c) => c.charCodeAt(0)),
+        stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+      return JSON.parse(await new Response(stream).text())
+    }
     const Old = window.Worker
     window.Worker = class extends Old {
       constructor(...a) {
@@ -44,12 +52,12 @@ async function open(browser, options, before) {
     back: () => p.click('#back'),
     title: () => p.textContent('#heading'),
     text: () => p.locator('#page').innerText(),
-    slot: (n = 1) => p.evaluate((n) => JSON.parse(localStorage.getItem('alderwick-v4-' + n)), n),
+    slot: (n = 1) => p.evaluate((n) => openSave('alderwick-v4-' + n), n),
     edit: (fn, n = 1) =>
       p.evaluate(
-        ([code, n]) => {
+        async ([code, n]) => {
           const k = 'alderwick-v4-' + n,
-            v = JSON.parse(localStorage[k])
+            v = await openSave(k)
           new Function('v', code)(v)
           v.time++
           localStorage[k] = JSON.stringify(v)
@@ -215,7 +223,7 @@ async function field(p, touch) {
     await p.click('#settings')
     await p.press('Options')
     await p.press('Zombie strength')
-    assert.match(await p.text(), /\+6%/)
+    assert.match(await p.text(), /\+4%/)
     assert.match(await p.text(), /\+125%/)
     const stopped = await p.evaluate(() => window.tick)
     await p.waitForTimeout(500)
@@ -226,7 +234,7 @@ async function field(p, touch) {
     await p.quit()
     let v = await p.slot()
     assert.equal(v.s.settings.family.happiness, 70)
-    assert.equal(v.s.settings.evolution.speed[0], 6)
+    assert.equal(v.s.settings.evolution.speed[0], 4)
     assert.equal(v.s.settings.evolution.damage[0], 5)
     console.log('Settings go both ways, carry into a game, and are saved with it')
 
@@ -239,7 +247,7 @@ async function field(p, touch) {
     assert.equal(await p.title(), 'Settlement')
     await tidy(p, 'settlement')
     await p.press('Outbreak')
-    assert.match(await p.text(), /×1\.06/)
+    assert.match(await p.text(), /×1\.04/)
     await tidy(p, 'outbreak')
     await p.back()
     await p.press('Families')
@@ -295,7 +303,7 @@ async function field(p, touch) {
     assert.equal(await flat.locator('#enter').innerText(), '2D map')
     await flat.press('Continue')
     await flat.waitForFunction((t) => window.tick > t, v.tick)
-    assert.equal(await flat.evaluate(() => state.settings.evolution.speed[0]), 6)
+    assert.equal(await flat.evaluate(() => state.settings.evolution.speed[0]), 4)
     await flat.waitForFunction(() => {
       const canvas = document.querySelector('#view canvas')
       return canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3] > 0
@@ -345,7 +353,39 @@ async function field(p, touch) {
     await c.press('Delete game')
     await c.press('Delete it')
     assert.equal(await c.slot(5), null)
-    console.log('Copies out and in, five slots, and deleting')
+    // The village packs a save by itself. One that has been damaged says so.
+    await c.press('Keep it').catch(() => {})
+    await c.reload()
+    await c.press('Load game')
+    await c.press('Slot 2')
+    await c.press('Load game')
+    await c.started()
+    await c.waitForFunction(() => localStorage['alderwick-v4-2'].startsWith('z1:'))
+    const size = await c.evaluate(async () => [
+      localStorage['alderwick-v4-2'].length,
+      JSON.stringify(await openSave('alderwick-v4-2')).length,
+    ])
+    assert(size[0] < size[1] * 0.45, size + ' letters')
+    // The same game open twice would be saved by both.
+    const twin = await c.context().newPage()
+    await twin.route('http://game.test/**', (r) => r.fulfill({ path: game, contentType: 'text/html' }))
+    await twin.goto('http://game.test/')
+    await twin.evaluate(() => (localStorage['alderwick-v4-2'] = localStorage['alderwick-v4-1']))
+    await told('open in another window')
+    assert.match(await c.textContent('#toggle'), /Resume/)
+    await twin.close()
+    await c.reload()
+    await c.evaluate(
+      () => (localStorage['alderwick-v4-2'] = 'z1:5:' + localStorage['alderwick-v4-2'].slice(40)),
+    )
+    await c.reload()
+    await c.press('Load game')
+    await c.press('Damaged game')
+    assert.match(await c.text(), /cannot be opened/)
+    await c.press('Delete game')
+    await c.press('Delete it')
+    assert.equal(await c.slot(2), null)
+    console.log('Copies out and in, five slots, packing, two windows, a damaged save, and deleting')
 
     // -------------------------------------------------- a computer and a keyboard
     await c.reload()

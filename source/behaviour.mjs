@@ -1,5 +1,5 @@
 import { nodes, W, H, ZOMBIES } from './layout.mjs'
-import { daytime, names, levels, BITE_DAMAGE } from './economy.mjs'
+import { daytime, names, levels, title, BITE_DAMAGE } from './economy.mjs'
 import {
   protectedSite,
   perimeterJob,
@@ -12,11 +12,14 @@ import {
 import { terrain, distance } from './navigation.mjs'
 import { workPoint, indoors } from './town.mjs'
 import { armed as carries, nerve, stops } from './kit.mjs'
+import { yardAt, crossing } from './yards.mjs'
 import { LAST_STAND } from './mindset.mjs'
 // The fastest anyone can go without being heard, in metres a second, and how far
 // off running feet are heard.
 const QUIET = 3.4
 export const STEPS_HEARD = 9
+// How far along the way ahead they keep checking for zombies, in metres.
+const LOOK = 13
 // How far from the main settlement people still run for it.
 const HOME_REACH = 45
 const sq = (x, y) => x * x + y * y
@@ -27,9 +30,35 @@ const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1]
 export function behaviour(sim, s, B, trees, road) {
   const map = terrain(B, trees)
   sim.sight = map.sight
-  sim.ground = { clear: map.shut, plan: map.plan, road }
+  // People can open a gate, and zombies cannot.
+  sim.ground = { clear: map.shut, walk: map.clear, prowl: map.prowl, road, fence }
   const d = sim.data,
     sites = s.sites
+  const called = (id) => title(id, sites[id])
+  // A zombie that makes for a place behind a fence ends up against the wood on its own
+  // side, where the way there is barred, and not every one of them at the same post.
+  function fence(h, i, p, q) {
+    const n = yardAt(s.yards, q[0], q[1])
+    if (n < 0 || n === h.yard) return null
+    const { line } = s.yards[n]
+    let best = Infinity,
+      side = -1
+    for (let k = 0; k < line.length; k++) {
+      const t = crossing(p, q, line[k], line[(k + 1) % line.length])
+      if (t < 0 || t >= best) continue
+      best = t
+      side = k
+    }
+    if (side < 0) return null
+    const a = line[side],
+      b = line[(side + 1) % line.length],
+      len = distance(a, b),
+      dx = (b[0] - a[0]) / len,
+      dy = (b[1] - a[1]) / len,
+      at = (p[0] + (q[0] - p[0]) * best - a[0]) * dx + (p[1] + (q[1] - p[1]) * best - a[1]) * dy,
+      u = Math.max(Math.min(0.7, len / 2), Math.min(len - 0.7, at + ((i % 5) - 2) * 1.5))
+    return [a[0] + dx * u + dy * 0.9, a[1] + dy * u - dx * 0.9]
+  }
   let clockAt = -1,
     dark = false
   function night() {
@@ -61,6 +90,7 @@ export function behaviour(sim, s, B, trees, road) {
     for (let k = 0; k < sim.people; k++)
       if (
         k !== i &&
+        !sim.agents[k].safe &&
         sq(d[9 * k] - x, d[9 * k + 1] - y) < 10 * 10 &&
         kind(k) &&
         map.sight(x, y, d[9 * k], d[9 * k + 1])
@@ -152,19 +182,22 @@ export function behaviour(sim, s, B, trees, road) {
     let danger = false,
       closing = false,
       foes = 0
-    const { list, xs, ys } = about()
+    const { list, xs, ys } = about(),
+      // Fog hides zombies as well.
+      look = 34 * (sim.lookout ?? 1)
     for (let n = 0; n < list.length; n++) {
       const x = xs[n],
         y = ys[n],
         dx = p[0] - x,
         dy = p[1] - y,
         r = dx * dx + dy * dy
-      if (r > 34 * 34) continue
+      if (r > look * look) continue
       const z = list[n],
         k = z * 9,
         enemy = sim.agents[z]
-      // Nobody at work behind a fence minds what is on the other side of it.
-      if (j && a.yard >= 0 && enemy.yard !== a.yard) continue
+      // On the far side of a fence they are behind. Nobody at work minds those,
+      // but whoever is on the way out would like to know.
+      const out = a.yard >= 0 && enemy.yard !== a.yard
       // Indoors they can only listen for one right outside.
       if (a.escape?.indoors) {
         if (r < (now - a.escape.until > 200 ? 5 : 8) ** 2) danger = closing = true
@@ -177,11 +210,13 @@ export function behaviour(sim, s, B, trees, road) {
       const id = z - sim.people
       const approach = (dx * vx + dy * vy) / Math.sqrt(r + 0.01)
       const heading = approach > Math.max(0.28, speed * 0.52) || (enemy.mode === 3 && enemy.threat === i)
-      if (r < 15 * 15) foes++
-      if (r < 5.5 ** 2 || (r < chased * chased && heading)) danger = closing = true
-      // Having just got away, slip past one that is not coming for them.
-      else if (r < near * near && !a.escape && !(a.wary > now)) danger = true
-      seen.push({ id, x, y, r, vx, vy, until: now + 36 })
+      if (!(j && out)) {
+        if (r < 15 * 15) foes++
+        if (r < 5.5 ** 2 || (r < chased * chased && heading)) danger = closing = true
+        // Having just got away, slip past one that is not coming for them.
+        else if (r < near * near && !a.escape && !(a.wary > now)) danger = true
+      }
+      seen.push({ id, x, y, r, vx, vy, until: now + 36, ...(out ? { out } : {}) })
     }
     for (const old of a.knownThreats || []) {
       if (old.until <= now || seen.some((k) => k.id === old.id) || map.sight(...p, old.x, old.y)) continue
@@ -190,7 +225,8 @@ export function behaviour(sim, s, B, trees, road) {
     }
     const previous = a.knownThreats
     a.knownThreats = seen.sort((u, v) => u.r - v.r).slice(0, 8)
-    a.observeAt = now + 4
+    // Out in the open they never stop looking. Otherwise a few look on each tick.
+    a.observeAt = now + (outside(j) && j.arrived ? 1 : 4 - ((now + i) % 4))
     if (a.travel && a.knownThreats.some((e) => e.r < 30 * 30 && !previous?.some((old) => old.id === e.id)))
       a.travel.refresh = a.travel.check = now
     const sheltering = a.escape?.id >= 0 && protectedSite(sites[a.escape.id])
@@ -207,7 +243,7 @@ export function behaviour(sim, s, B, trees, road) {
         i,
         'last',
         LAST_STAND,
-        beside(i, (k) => s.hp[k] && !sim.agents[k].safe),
+        beside(i, (k) => s.hp[k]),
       )
     holds ||= a.last
     a.stand = holds && (closing || a.last)
@@ -222,13 +258,7 @@ export function behaviour(sim, s, B, trees, road) {
     a.busy = true
     c.known ??= []
     const p = [d[i * 9], d[i * 9 + 1]]
-    if (
-      !a.observeAt ||
-      sim.tick >= a.observeAt ||
-      sim.tick + 5 < a.observeAt ||
-      (outside(s.jobs[i]) && s.jobs[i].arrived && a.observeAt !== sim.tick + 4)
-    )
-      observe(i, p, a, c)
+    if (!a.observeAt || sim.tick >= a.observeAt || sim.tick + 5 < a.observeAt) observe(i, p, a, c)
     return p
   }
   function closestDoor(id, p, z) {
@@ -251,12 +281,20 @@ export function behaviour(sim, s, B, trees, road) {
     Object.assign(j, { pos: p, route: [goal], gate: goal, destination: id })
     a.travel = null
   }
+  // The zombies they know of, but for those that a fence keeps off them.
+  const beyond = (a, behind = a.yard >= 0) => {
+    const all = a.knownThreats || []
+    return behind ? all.filter((e) => !e.out) : all
+  }
   function refuge(i, p, medical = false, exclude = -1) {
     const c = s.crew[i],
-      z = sim.agents[i].knownThreats || []
+      a = sim.agents[i],
+      // Whoever is behind a fence already does not leave it for another one.
+      home = !medical && s.yards?.[a.yard]?.ids,
+      z = beyond(a, home?.length)
     let best = Infinity,
       out = null
-    for (const id of c.known) {
+    for (const id of home?.length ? home : c.known) {
       const q = sites[id]
       if (!q?.owned || exclude === id) continue
       const goal = closestDoor(id, p, z)
@@ -379,7 +417,7 @@ export function behaviour(sim, s, B, trees, road) {
   const guarded = (i, p) => {
     let n = 0
     for (let k = 0; k < sim.people; k++)
-      if (k !== i && armed(k) && sq(d[9 * k] - p[0], d[9 * k + 1] - p[1]) < 9 * 9) n++
+      if (k !== i && !sim.agents[k].safe && armed(k) && sq(d[9 * k] - p[0], d[9 * k + 1] - p[1]) < 9 * 9) n++
     return n > 1
   }
   const homely = (i) => s.crew[i].known.filter((id) => sites[id]?.owned && protectedSite(sites[id]))
@@ -406,7 +444,7 @@ export function behaviour(sim, s, B, trees, road) {
   function unsafe(p, route, z) {
     if (!z.length) return false
     let a = p,
-      left = 13
+      left = LOOK
     for (const b of route) {
       if (left <= 0) break
       for (const e of z) {
@@ -429,7 +467,7 @@ export function behaviour(sim, s, B, trees, road) {
       plansAt = sim.tick
       plans = 0
     }
-    return plans++ < (first ? 6 : 3)
+    return plans++ < (first ? 14 : 5)
   }
   const mates = (i) =>
     (groupOf(s, i)?.members || []).filter((k) => k !== i && s.hp[k] && !unwell(s, k) && !sim.agents[k].dead)
@@ -449,6 +487,8 @@ export function behaviour(sim, s, B, trees, road) {
     const first = Math.min(i, ...m.filter((k) => !s.jobs[k]))
     return first === i ? undefined : first
   }
+  // What a group does with one of them who is not at any work.
+  const alongside = { hide: 'Staying in', guard: 'On guard too' }
   // Head for the same door as a friend in the group.
   const follow = (e, until) => ({
     id: e.id,
@@ -464,7 +504,7 @@ export function behaviour(sim, s, B, trees, road) {
       c = s.crew[i],
       t = sim.tick
     const p = prepare(i),
-      z = a.knownThreats || []
+      z = beyond(a, a.yard >= 0 && !a.stand)
     const k = 9 * i
     const sheltered = inRefuge(i, j)
     a.helping = -1
@@ -522,11 +562,19 @@ export function behaviour(sim, s, B, trees, road) {
     const reached = j && !j.route.length && !j.pickup
     const protectedGoal =
       reached && j.destination != null && protectedSite(sites[j.destination]) && !outside(j)
-    const alarm = a.alarmUntil > t && !protectedGoal
+    const alarm = a.alarmUntil > t && !protectedGoal,
+      // Running for another base, and inside the fence of one already.
+      passing =
+        a.escape?.id >= 0 &&
+        !a.escape.rest &&
+        a.yard >= 0 &&
+        s.yards[a.yard]?.ids.length > 0 &&
+        !s.yards[a.yard].ids.includes(a.escape.id)
     if (protectedGoal) a.escape = null
     if (
       alarm &&
       (!a.escape ||
+        passing ||
         (t >= a.escape.until && !a.escape.indoors && (a.escape.id < 0 || !protectedSite(sites[a.escape.id]))))
     ) {
       const skip = perimeterJob(j) ? j.id : -1
@@ -549,7 +597,6 @@ export function behaviour(sim, s, B, trees, road) {
         j.arrived = false
       }
       if (outside(j)) j.evacuated = true
-      a.travel = null
     }
     if (a.escape) {
       const e = a.escape
@@ -625,7 +672,7 @@ export function behaviour(sim, s, B, trees, road) {
           job?.escort != null
             ? 'Escorting ' + names[lead]
             : job
-              ? 'Helping ' + names[lead]
+              ? alongside[job.op] || 'Helping ' + names[lead]
               : 'With ' + names[lead]
         return true
       }
@@ -676,13 +723,15 @@ export function behaviour(sim, s, B, trees, road) {
           ? 'Indoors for the night'
           : 'At home, ready for work'
         : flee.id >= 0
-          ? 'Sheltering at ' + (flee.id + 1)
+          ? 'Sheltering at ' + called(flee.id)
           : flee.indoors
-            ? 'Hiding in ' + (flee.house + 1)
+            ? 'Hiding in ' + called(flee.house)
             : 'In cover'
       return true
     }
-    const lost = nav && !nav.steps.length && remaining > 0.1
+    const lost = nav && !nav.steps.length && remaining > 0.1,
+      // On the way out through a gate, what waits outside it matters after all.
+      all = a.yard >= 0 && yardAt(s.yards, goal[0], goal[1]) !== a.yard ? a.knownThreats || [] : z
     // No way through just now. Look again in a moment, not on every tick.
     if (lost && same(nav.goal, goal) && t < nav.retry && !(z[0]?.r < 6 * 6)) {
       c.intent = flee ? 'In cover' : 'Waiting for a clear path'
@@ -690,16 +739,26 @@ export function behaviour(sim, s, B, trees, road) {
     }
     if (!nav || !same(nav.goal, goal) || lost || t >= nav.check) {
       const initial = !nav || !same(nav.goal, goal) || !nav.steps.length
-      const replan = initial || unsafe(p, nav.steps, z) || (z.length && t >= nav.refresh)
+      const replan =
+        initial || unsafe(p, nav.steps, all) || (all.length && t >= nav.refresh && remaining > LOOK)
       // Route finding is shared out, so a crowd changing its mind at once does
       // not hold up the tick. Anyone without a route waits a moment for theirs.
       if (replan && !turn(initial || flee)) {
         if (initial) return true
         nav.check = t + 1
       } else if (replan) {
-        let steps = inside ? [goal] : map.plan(p, goal, z, !!j?.motor),
+        let steps = inside ? [goal] : map.plan(p, goal, all, !!j?.motor),
           aside = false
         if (!steps.length && remaining <= 0.1) steps = [goal]
+        // A fence may have cut that door off since they set out for it.
+        if (!steps.length && !inside && (flee ? flee.id >= 0 : j && !j.pickup && !afield(j))) {
+          const door = closestDoor(flee ? flee.id : j.destination, p, all)
+          if (door && !same(door, goal)) {
+            if (flee) flee.goal = door
+            else j.route[0] = j.gate = door
+            return true
+          }
+        }
         if (flee && steps.length && z.length) {
           const close = z[0],
             next = steps[0]
@@ -720,7 +779,7 @@ export function behaviour(sim, s, B, trees, road) {
           check: t + 7,
           refresh: t + 26,
           retry: steps.length && !aside ? 0 : t + 12,
-          detour: !!z.length,
+          detour: !!all.length,
         }
       } else nav.check = t + 6
     }
@@ -731,20 +790,20 @@ export function behaviour(sim, s, B, trees, road) {
       !target ||
       (!flee &&
         !inside &&
-        z.some((e) => sq(target[0] - e.x, target[1] - e.y) < 4.7 ** 2 && map.sight(...target, e.x, e.y)))
+        all.some((e) => sq(target[0] - e.x, target[1] - e.y) < 4.7 ** 2 && map.sight(...target, e.x, e.y)))
     c.intent = stalled
       ? 'Waiting for a clear path'
       : flee
         ? rest
           ? 'Going home'
           : flee.id >= 0
-            ? 'Retreating to ' + (flee.id + 1)
+            ? 'Retreating to ' + called(flee.id)
             : flee.room
-              ? 'Running to hide in ' + (flee.house + 1)
+              ? 'Running to hide in ' + called(flee.house)
               : flee.ally !== undefined
                 ? 'Running to ' + names[flee.ally]
                 : 'Seeking cover'
-        : nav.detour && z.length
+        : nav.detour && all.length
           ? 'Avoiding zombies'
           : !j && lead !== undefined
             ? 'Catching up with ' + names[lead]
@@ -758,14 +817,21 @@ export function behaviour(sim, s, B, trees, road) {
       return true
     }
     if (loud && t % 10 === i % 10) sim.noise(...p, STEPS_HEARD, 40)
-    if (move(i, p, target, rush)) {
+    // A step that ends at a corner carries on round it.
+    const [x, y] = p
+    for (let go = rush; go > 0.02 && nav.steps.length;) {
+      const far = distance(p, nav.steps[0])
+      if (!move(i, p, nav.steps[0], go)) break
       nav.steps.shift()
-      if (!nav.steps.length && distance(p, goal) < 0.1) {
-        a.travel = null
-        if (!flee) {
-          if (j) j.route.shift()
-          else a.patrol = null
-        }
+      go -= far
+    }
+    d[k + 2] = (p[0] - x) * 10
+    d[k + 3] = (p[1] - y) * 10
+    if (!nav.steps.length && distance(p, goal) < 0.1) {
+      a.travel = null
+      if (!flee) {
+        if (j) j.route.shift()
+        else a.patrol = null
       }
     }
     if (j) j.pos = p

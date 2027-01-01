@@ -4,9 +4,10 @@ import { nodes, SURVIVORS } from './layout.mjs'
 import { protectedSite, groupOf, arms } from './rules.mjs'
 import { armed, fires, blow, shot, stops, wear, word, guns, hands } from './kit.mjs'
 import { win } from './mindset.mjs'
-import { yardAt, beside, closeTo } from './yards.mjs'
+import { yardAt, beside, closeTo, along } from './yards.mjs'
 import { closest, inField, middle } from './field.mjs'
 import { breed } from './horde.mjs'
+import { bearing } from './sim.mjs'
 export const REACH = 2.4,
   BITE = 1.9
 // Ticks between one person's blows, one person's shots and one zombie's bites.
@@ -31,7 +32,6 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
     a.until = 0
   }
   // Whoever is standing still turns to face the one they are dealing with.
-  const bearing = (x, y) => Math.round(Math.atan2(-y, x) * 100) / 100
   function towards(i, z) {
     const way = bearing(d[z * 9] - d[i * 9], d[z * 9 + 1] - d[i * 9 + 1])
     sim.agents[i].facing = way
@@ -39,12 +39,25 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
   }
   function fell(z) {
     const a = sim.agents[z]
-    sim.event('fell', d[z * 9], d[z * 9 + 1], sim.turned[z], z - sim.people)
+    sim.event('fell', d[z * 9], d[z * 9 + 1], a.seen?.[2] ?? 0, z - sim.people)
     Object.assign(a, { dead: true, busy: true, safe: true, hp: 0, stun: 0, hold: 0 })
     s.kills = (s.kills || 0) + 1
     if (!(s.nextSpawn > sim.tick))
       s.nextSpawn = sim.tick + refill(s.level, daytime(sim.tick, s.clockOffset).night, s.limit)
   }
+  // It lets go of whoever it had hold of. They are free, unless another one has
+  // hold of them as well.
+  function loosen(z) {
+    const a = sim.agents[z],
+      i = a.grip
+    a.grip = -1
+    if (!(i >= 0)) return
+    let until = 0
+    for (let k = sim.people; k < sim.count; k++)
+      if (sim.agents[k].grip === i) until = Math.max(until, letsGo(sim.agents[k]))
+    sim.agents[i].held = until
+  }
+  const letsGo = (a) => a.bite - CHEW + GRIP
   // Knock it back and leave it reeling. It comes straight on again after that.
   function strike(z, i, damage) {
     const a = sim.agents[z],
@@ -53,9 +66,8 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
     sim.agents[i].swing = t + 4
     a.hp = Math.max(0, a.hp - damage)
     a.wounded = true
+    loosen(z)
     if (!a.hp) {
-      if (a.grip >= 0) sim.agents[a.grip].held = 0
-      a.grip = -1
       const h = sim.agents[i],
         news = h.stand && !h.safe && win(s.mind, h.last ? 2 : 1)
       if (news) note(news)
@@ -64,9 +76,6 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
     // Some shake it off sooner than others, and a big one hardly feels it.
     const solid = 1 - breed(a).steady
     a.stun = t + Math.round((6 + Math.floor(sim.rand() * 7) + 4 * steady) * solid)
-    // Let go of whoever it had hold of.
-    if (a.grip >= 0) sim.agents[a.grip].held = 0
-    a.grip = -1
     const k = z * 9,
       x = d[k] - d[i * 9],
       y = d[k + 1] - d[i * 9 + 1],
@@ -114,12 +123,24 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
       kit.ammo--
       h.ready = t + Math.round(RELOAD * slow)
       const way = towards(i, z)
-      sim.event('shot', d[i * 9], d[i * 9 + 1], way, i, r)
+      // From a window `r` says nothing about how far off it is.
+      sim.event(
+        'shot',
+        d[i * 9],
+        d[i * 9 + 1],
+        way,
+        i,
+        Math.hypot(d[z * 9] - d[i * 9], d[z * 9 + 1] - d[i * 9 + 1]),
+      )
       strike(z, i, shot(kit))
       worn(i, 'gun')
       if (arms(s) === 3)
         for (let k = sim.people; k < sim.count; k++)
-          if (k !== z && Math.hypot(d[z * 9] - d[k * 9], d[z * 9 + 1] - d[k * 9 + 1]) < 5)
+          if (
+            k !== z &&
+            !sim.agents[k].busy &&
+            Math.hypot(d[z * 9] - d[k * 9], d[z * 9 + 1] - d[k * 9 + 1]) < 5
+          )
             sim.agents[k].stun = t + 16
       return true
     }
@@ -130,10 +151,15 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
     if (blow(kit)) worn(i, kit.hand ? 'hand' : 'gun')
     return true
   }
-  const witnessed = (i) =>
-    groupOf(s, i)?.members.some(
-      (k) => k !== i && s.hp[k] && Math.hypot(d[k * 9] - d[i * 9], d[k * 9 + 1] - d[i * 9 + 1]) < WITNESS,
-    )
+  // Indoors with them, or near enough outside to see it.
+  const witnessed = (i) => {
+    const { inside } = sim.agents[i]
+    return groupOf(s, i)?.members.some((k) => {
+      if (k === i || !s.hp[k] || (sim.agents[k].inside ?? -1) !== (inside ?? -1)) return false
+      const [x, y, u, v] = [d[i * 9], d[i * 9 + 1], d[k * 9], d[k * 9 + 1]]
+      return inside >= 0 || (Math.hypot(u - x, v - y) < WITNESS && (!sim.sight || sim.sight(x, y, u, v)))
+    })
+  }
   function hurt(i, amount) {
     const care = (s.care[i] ??= { infected: false }),
       kit = s.crew[i].kit,
@@ -244,6 +270,13 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
   const px = new Float64Array(SURVIVORS),
     py = new Float64Array(SURVIVORS),
     who = new Int32Array(SURVIVORS)
+  // Is it after somebody it can walk straight up to? Then the fence can wait.
+  function within(z, a) {
+    const h = a.mode === 3 && sim.agents[a.threat]
+    if (!h || h.safe || h.yard !== a.yard) return false
+    const [x, y, u, v] = [d[z * 9], d[z * 9 + 1], d[a.threat * 9], d[a.threat * 9 + 1]]
+    return !sim.ground || sim.ground.clear(x, y, u, v, true)
+  }
   function tick() {
     shutIn()
     const t = sim.tick,
@@ -263,6 +296,7 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
     for (let z = sim.people; z < sim.count; z++) {
       const a = sim.agents[z]
       if (a.riseUntil || a.dead) continue
+      if (a.grip >= 0 && t >= letsGo(a)) a.grip = -1
       const now = yardAt(fences, d[z * 9], d[z * 9 + 1])
       // However it was pushed, a zombie never ends up on the other side.
       if (
@@ -275,9 +309,17 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
         d[z * 9] = a.last_[0]
         d[z * 9 + 1] = a.last_[1]
         a.barred = t + 30
+        // A street that a fence runs across. If it has lost interest it turns back,
+        // and does not walk on the spot until it wants to break something again.
+        if (!a.free && a.disperse > t) {
+          Object.assign(a, { a: a.b, b: a.a, progress: 1 - a.progress })
+          a.goal = a.b
+        }
       } else {
         a.yard = now
-        a.last_ = [d[z * 9], d[z * 9 + 1]]
+        a.last_ ??= [0, 0]
+        a.last_[0] = d[z * 9]
+        a.last_[1] = d[z * 9 + 1]
       }
       const x = d[z * 9],
         y = d[z * 9 + 1]
@@ -291,6 +333,7 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
         if (at.r >= gap || at.r > 20) continue
         gap = at.r
         near = at.at
+        a.at = fences.indexOf(v)
         const held = v.ids.length
           ? byId.get(
               v.ids.reduce((k, n) =>
@@ -328,11 +371,17 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
       if (a.dead) continue
       // In the field a stretch may have come down since the fence was last looked at.
       const facing = fort && gap < AT_FENCE && (plank || !fort.field)
-      if ((facing || (plank && a.barred > t)) && !(a.disperse > t)) {
+      if ((facing || (plank && a.barred > t)) && !(a.disperse > t) && !within(z, a)) {
         const q = s.sites[fort?.id] || { mods: {} }
         if (a.hold > t || a.stun > t) continue
         // It beats on the wall for a while, then loses interest and wanders off.
-        a.pound ??= 3 + Math.floor(sim.rand() * (night ? 7 : 4))
+        // A brute stays at it. A runner has no patience, and tries further along.
+        a.pound ??=
+          a.type === 'Brute'
+            ? 14
+            : a.type === 'Runner'
+              ? 1 + Math.floor(sim.rand() * 2)
+              : 3 + Math.floor(sim.rand() * (night ? 7 : 4))
         a.hold = t + 20
         const hit =
           (((night ? 2 : 1) * a.attack) / 10 / breed(a).damage) *
@@ -356,16 +405,26 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
             p.done = false
             delete p.want
             s.field.rev++
+            sim.event('breach', wx, wy, a.facing, z - sim.people)
             note('A ' + (p.kind === 'gate' ? 'gate' : 'wall') + ' is down in the open field')
           }
         } else {
           q.integrity = Math.max(0, q.integrity - hit)
-          if (!q.integrity) note('Walls down at ' + title(fort.id, q) + '. Repair them')
+          if (!q.integrity) {
+            sim.event('breach', wx, wy, a.facing, z - sim.people)
+            note('Walls down at ' + title(fort.id, q) + '. Repair them')
+          }
         }
         if (--a.pound <= 0) {
           a.pound = null
-          a.siege = null
+          a.siege = a.seek = null
           a.hold = 0
+          if (a.type === 'Runner' && fort && (a.laps = (a.laps || 0) + 1) < 4) {
+            const { line } = fences[a.at]
+            a.siege = along(line, x, y, (z % 2 ? 1 : -1) * (6 + 6 * sim.rand()), 0.9)
+            continue
+          }
+          a.laps = 0
           a.disperse = t + 130
           away(a, z)
           // Back the way it came.
@@ -394,7 +453,15 @@ export function combat(s, B, sim, { note, lost, town, leave }) {
             : REACH
         fight(i, z, r, reach)
         if (a.dead) break
-        if (r < BITE && !apart && !(a.stun > t) && !(a.bite > t) && !(h.cool > t)) {
+        // Not through a stretch of wall that stands by itself, either.
+        if (
+          r < BITE &&
+          !apart &&
+          !(a.stun > t) &&
+          !(a.bite > t) &&
+          !(h.cool > t) &&
+          (!inField(x, y, 2) || !sim.ground || sim.ground.clear(x, y, d[9 * i], d[9 * i + 1], true))
+        ) {
           a.bite = t + CHEW
           h.cool = t + 8
           // It grabs hold. One is easy to shake off. Several are not, unless

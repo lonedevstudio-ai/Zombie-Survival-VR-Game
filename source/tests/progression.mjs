@@ -23,7 +23,8 @@ for (const day of [0, 1, 2, 9, 19, 20, 40]) {
   assert(Math.abs(r.attack - 15 * x) < 0.0001)
   start(w)
   step()
-  assert(Math.abs(m.s.evolution.speed - x) < 1e-6)
+  // They get stronger faster than they get quicker.
+  assert(Math.abs(m.s.evolution.speed - (1 + Math.min(day, 20) * 0.03)) < 1e-6)
   const o = read().agents[5]
   assert.equal(o.baseSpeed, 0.7)
   assert.equal(o.maxHP, r.maxHP)
@@ -43,6 +44,8 @@ for (const day of [0, 1, 2, 9, 19, 20, 40]) {
 }
 console.log('Evolution, individual bases, wounded HP, 20 day cap, custom caps, toggle and saves OK')
 const v = fixture()
+// Nobody comes because they have heard of the place.
+v.s.guests = -1e9
 v.tick = 10197
 v.s.settings.family.growth = true
 v.s.settings.family.chance = 100
@@ -65,7 +68,11 @@ assert.equal(m.s.evolution.days, 1)
 assert.equal(m.s.limit, levels.Easy.zombies + levels.Easy.growth)
 read()
 assert.equal(m.s.alive, levels.Easy.zombies + 1)
-assert.equal(read().agents.at(-1).maxHP, 105)
+{
+  // The one that has just come up, of whatever kind it is.
+  const z = read().agents.at(-1)
+  assert(Math.abs(z.maxHP - 1.05 * z.baseHealth) < 1e-9)
+}
 until(() => m.s.jobs[2]?.arrived)
 assert(!suitability(m.s, 5))
 let save = read()

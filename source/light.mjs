@@ -22,6 +22,12 @@ export const sky = {
   clock: { value: 0 },
   wind: { value: 1 },
   cloud: { value: 0.35 },
+  // How hard it is raining, and how thick the fog lies.
+  rain: { value: 0 },
+  mist: { value: 0 },
+  // Soft edges to the shadows, and tiles, planks and stones, or neither.
+  soft: { value: 1 },
+  fine: { value: 1 },
   // How far the evening has got, for anything with a lamp in it. Which buildings
   // have one lit, and the light that lamps, torches and fires throw on whatever
   // is round them, as a picture of the map from above.
@@ -29,13 +35,18 @@ export const sky = {
   homes: { value: null },
   glow: { value: null },
 }
+// How much trouble to go to: 2 for everything, 1 with hard edges to the shadows,
+// and 0 with plain colours as well.
+export function detail(n) {
+  sky.soft.value = n > 1 ? 1 : 0
+  sky.fine.value = n > 0 ? 1 : 0
+}
 // What a surface is made of, kept beside its normal.
 export const PLAIN = 0,
   TILES = 1,
   STONE = 2,
   PLANKS = 3,
   LEAVES = 4,
-  METAL = 5,
   GLASS = 6,
   GLOWS = 7
 
@@ -47,13 +58,14 @@ export const shadeOf = (x, y, z) => 0.62 + 0.42 * Math.max(0, x * FIXED.x + y * 
 const common = `
 uniform vec3 sunDir,sunCol,skyCol,landCol;
 uniform sampler2D noise,glow;
-uniform float clock,cloud,dusk;
+uniform float clock,cloud,dusk,soft,fine,rain,mist;
 #ifdef CASTS
 uniform highp sampler2DShadow shadowMap;
 #endif
 // How much sun gets to a place. The four corners of a texel soften the edge.
 float sunny(vec3 q){
 #ifdef CASTS
+  if(soft<.5)return texture(shadowMap,q);
   vec3 e=vec3(.55/${'SIZE'}.,-.55/${'SIZE'}.,0.);
   return .25*(texture(shadowMap,q+e.xxz)+texture(shadowMap,q+e.xyz)+texture(shadowMap,q+e.yxz)+texture(shadowMap,q+e.yyz));
 #else
@@ -72,6 +84,12 @@ vec3 lamps(vec2 xy,float tall){
     (.94+.06*sin(clock*9.+xy.x*.7)*sin(clock*5.3+xy.y*.9)));
 }
 float chance(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+// Fog lies on the ground in banks that drift, and leaves the roofs clear.
+vec3 misty(vec3 col,vec2 xy,float tall){
+  if(mist<.01)return col;
+  float n=texture2D(noise,xy*.0061+vec2(clock*.0019,-clock*.0012)).r;
+  return mix(col,skyCol*1.1+sunCol*.45,mist*(.3+.52*smoothstep(.34,.68,n))*exp(-.075*max(tall,0.)));
+}
 `
 // The patterns only show from close enough to make them out, or they would shimmer.
 const patterns = `
@@ -79,7 +97,7 @@ vec3 surface(vec3 col,vec3 g,float kind){
   // g is across the face, up it, and how far up from the ground, in metres.
   vec2 w=fwidth(g.xy);
   float px=max(w.x,w.y);
-  if(kind<.5||kind>4.5)return col;
+  if(kind<.5||kind>4.5||fine<.5)return col;
   if(kind<1.5){
     vec2 q=vec2(g.x*1.7,g.y*2.5);
     q.x+=.5*mod(floor(q.y),2.);
@@ -114,16 +132,15 @@ uniform mat4 shadowMat;
 uniform vec3 sunDir;
 uniform float clock,wind;
 uniform sampler2D homes;
-varying vec3 lands,grain;
+varying vec3 lands,grain,place;
 varying vec4 tone,tint;
-varying float pane;
 void main(){
   vec3 p=position,n=normalize(nor.xyz);
   // What it is made of, and which of its windows this is.
   float made=floor(nor.w*127.+.5),kind=mod(made,8.);
-  pane=floor(made/8.);
   vec2 xy=vec2(p.x/${U}+${W / 2}.,${H / 2}.-p.y/${U});
   float tall=p.z/${U};
+  place=vec3(xy,floor(made/8.));
   if(kind>3.5&&kind<4.5){
     // Tops sway more than trunks, in gusts that cross the map.
     float gust=.6+.4*sin(clock*.43+xy.x*.03-xy.y*.021);
@@ -144,9 +161,8 @@ void main(){
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }`
 const solidFragment = `
-varying vec3 lands,grain;
+varying vec3 lands,grain,place;
 varying vec4 tone,tint;
-varying float pane;
 void main(){
   float side=gl_FrontFacing?1.:-1.,kind=tone.z;
   vec3 col=surface(tint.rgb,grain,kind);
@@ -154,21 +170,24 @@ void main(){
     // Fire and lamps need no light of their own.
     gl_FragColor=vec4(tint.rgb*1.25,1.);
   }else{
-    float up=tone.y*side,sun=max(tone.x*side,0.)*sunny(lands)*overcast(grain.xy);
+    float up=tone.y*side,sun=max(tone.x*side,0.)*sunny(lands)*overcast(place.xy);
     vec3 light=mix(landCol,skyCol,up*.5+.5);
     // Less of the sky reaches the foot of a wall.
     if(up<.6)light*=mix(.74,1.,smoothstep(0.,2.4,tone.w));
-    light+=sunCol*sun+lamps(grain.xy,tone.w);
+    light+=sunCol*sun+lamps(place.xy,tone.w);
+    // Wet through, and darker for it.
+    col*=1.-rain*(.1+.16*max(up,0.));
     if(kind>5.5&&up<.8){
       // Glass, with thin bars across it. After dark a lamp shows behind some of it.
       vec2 q=grain.xz*vec2(.74,.8),f=abs(fract(q)-.5);
       float near=clamp(1.6-6.*max(fwidth(q.x),fwidth(q.y)),0.,1.),
         bars=mix(1.,smoothstep(.49,.43,max(f.x,f.y)),near),
-        which=pane>14.5?chance(floor(grain.xz*vec2(.37,.38))):pane/15.,
+        which=place.z>14.5?chance(floor(grain.xz*vec2(.37,.38))):place.z/15.,
         on=step(which+.01,tint.w)*dusk*bars;
       col=mix(col*.8,skyCol*1.1,.3+.25*bars)*light*mix(.7,1.,bars);
-      gl_FragColor=vec4(mix(col,vec3(1.3,.74,.27)*(.75+.35*which),on),1.);
-    }else gl_FragColor=vec4(col*light,1.);
+      col=mix(col,vec3(1.3,.74,.27)*(.75+.35*which),on);
+    }else col*=light;
+    gl_FragColor=vec4(misty(col,place.xy,tone.w),1.);
   }
   #include <colorspace_fragment>
 }`
@@ -201,6 +220,19 @@ void main(){
   float near=clamp(1.25-px*3.2,0.,1.);
   float rough=(texture2D(noise,xy*.083).g-.5)*.2+(texture2D(noise,xy*.61).a-.5)*.34*near;
   col*=1.+rough*(1.-water)*(1.-.55*mark.g);
+  float pool=0.,ring=0.;
+  if(rain>.01){
+    // Rain darkens the ground, and lies in a few long puddles, most of all on the
+    // roads. A ring spreads wherever a drop lands in one.
+    float dry=rain*(1.-water);
+    pool=dry*smoothstep(.63,.7,texture2D(noise,xy*vec2(.031,.038)).r+.06*mark.g);
+    col*=1.-dry*(.24+.3*pool);
+    if(fine>.5&&near>.01){
+      vec2 q=xy*1.3,c=floor(q),at_=fract(q)-.5-(vec2(chance(c+3.1),chance(c+7.7))-.5)*.4;
+      float t=fract(clock*1.4+chance(c)*7.);
+      ring=near*rain*(1.-t)*smoothstep(.07,0.,abs(length(at_)-t*.36))*(.5*water+pool);
+    }
+  }
   float sun=max(sunDir.z,0.)*sunny(lands)*overcast(xy);
   vec3 light=skyCol+sunCol*sun+lamps(xy,0.);
   if(water>.004){
@@ -220,7 +252,13 @@ void main(){
     river=mix(river,light*vec3(.78,.88,.85),edge*smoothstep(.46,.72,a.g*.5+b.g*.5)*.5);
     col=mix(col*light,river,water);
   }else col*=light;
-  gl_FragColor=vec4(col,1.);
+  if(pool>.004||ring>.004){
+    // From straight above a puddle is hardly more than a dark patch. From low
+    // down it holds the sky, and any light that is close.
+    float glance=pow(1.-clamp(normalize(eye).z,0.,1.),2.);
+    col=mix(col,skyCol*1.1+sunCol*.3+lamps(xy,0.)*.4,clamp(pool*(.1+.6*glance)+ring*.4,0.,.8));
+  }
+  gl_FragColor=vec4(misty(col,xy,0.),1.);
   #include <colorspace_fragment>
 }`
 // Signs and anything else with words on it.
@@ -414,13 +452,22 @@ const SUN = [
 // The hours the sun is up, a little longer than the working day at either end.
 const NOON = 13,
   HALF = 7.6
-export function heavens(hour) {
+const flat = new T.Vector3(),
+  bare = new T.Vector3()
+// Lightning, from 0 to 1, on top of whatever light there is.
+export function flash(n) {
+  sky.skyCol.value.set(bare.x + 0.55 * n, bare.y + 0.62 * n, bare.z + 0.8 * n)
+}
+export function heavens(hour, { cloud = 0.3, rain = 0, fog = 0 } = {}) {
   const turn = ((((hour - NOON + 12 + 24) % 24) - 12) / HALF) * (Math.PI / 2),
     up = Math.abs(turn) < Math.PI / 2 ? Math.cos(turn) : -Math.min(1, (Math.abs(turn) - Math.PI / 2) * 1.2),
     { sunDir, sunCol, skyCol, landCol } = sky
   blend(SUN, up, sunCol.value)
   blend(SKY, up, skyCol.value)
   blend(LAND, up, landCol.value)
+  sky.cloud.value = cloud
+  sky.rain.value = rain
+  sky.mist.value = fog
   if (up > -0.08) {
     // Up in the east, round by the south. Never so low that shadows cross the map.
     sunDir.value.set(-Math.sin(turn), -0.46, Math.max(0.24, Math.cos(turn)))
@@ -432,6 +479,17 @@ export function heavens(hour) {
   }
   sunDir.value.normalize()
   sky.dusk.value = 1 - smooth(up, -0.06, 0.3)
+  // Under thick cloud there is little sun, hardly a shadow, and a greyer light.
+  const grey = Math.max(rain, fog * 0.85, Math.max(0, cloud - 0.5) * 0.7)
+  if (grey) {
+    const { x, y, z } = skyCol.value,
+      even = (x + y + z) / 3
+    sunCol.value.multiplyScalar(1 - 0.76 * grey)
+    skyCol.value.lerp(flat.set(even * 0.96, even, even * 1.07), 0.55 * grey).multiplyScalar(1 - 0.06 * grey)
+    // Lamps are lit in broad daylight if it is dark enough.
+    sky.dusk.value = Math.max(sky.dusk.value, 0.3 * rain)
+  }
+  bare.copy(skyCol.value)
   return up
 }
 
@@ -546,7 +604,8 @@ export function shadows(casters) {
       renderer.xr.enabled = enabled
       return true
     },
-    dispose() {
+    // The graphics card has forgotten everything, so draw them again.
+    lost() {
       target?.dispose()
       target = null
     },

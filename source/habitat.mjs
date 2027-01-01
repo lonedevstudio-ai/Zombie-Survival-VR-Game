@@ -204,6 +204,7 @@ export function habitat(scene) {
     shown: { value: 0 },
     moon: { value: new T.Vector3(0.45, 0.5, -0.74).normalize() },
   }
+  const bolt = new T.Color()
   let sky, embers
   // Built the first time someone enters VR. Phones never pay for it.
   function build() {
@@ -319,6 +320,8 @@ void main(){
   let floor = true,
     placed = false,
     now = [1, 0, 1],
+    // The colours of the sky before any lightning.
+    still = null,
     kind = '',
     part = 0,
     warm = 0
@@ -358,17 +361,17 @@ void main(){
     },
     // Face the landscape the way the player is facing. Without a floor level
     // from the headset, assume someone sitting or standing at average height.
-    follow(head, dt = 0) {
+    follow(head, dt = 0, steady = false) {
       this.fade(dt)
-      shared.clock.value = (performance.now() / 1000) % 3600
+      if (!steady) shared.clock.value = (performance.now() / 1000) % 3600
       if (placed || !group.visible || !head.position.lengthSq()) return
       placed = true
       const ahead = new T.Vector3(0, 0, -1).applyQuaternion(head.quaternion)
       group.rotation.y = Math.atan2(-ahead.x, -ahead.z)
       group.position.set(head.position.x, floor ? 0 : head.position.y - 1.4, head.position.z)
     },
-    light(bright, glow, elevation) {
-      now = [bright, glow, elevation]
+    light(bright, glow, elevation, air = {}) {
+      now = [bright, glow, elevation, air]
       shared.light.value
         .setRGB(0.42, 0.17, 0.12)
         .lerp(new T.Color(1.25, 0.82, 0.68), bright)
@@ -381,10 +384,19 @@ void main(){
         .setRGB(0.012, 0.002, 0.003)
         .lerp(new T.Color(0.1, 0.018, 0.014), bright)
         .lerp(new T.Color(0.13, 0.02, 0.02), glow * 0.45)
-      const dark = Math.max(0, 1 - bright * 2.2)
-      shared.dark.value = dark
+      // The weather over the map is the weather here.
+      const dim = 1 - 0.34 * Math.max(air.rain || 0, 0.5 * (air.fog || 0))
+      for (const part of ['light', 'horizon', 'zenith']) shared[part].value.multiplyScalar(dim)
+      still = [shared.horizon.value.clone(), shared.zenith.value.clone()]
+      shared.dark.value = Math.max(0, 1 - bright * 2.2)
       // Keep the moon clear of the chapel and drifting slowly through the night.
       shared.moon.value.set(0.55 + 0.25 * elevation, 0.5 - 0.12 * elevation, -0.7).normalize()
+    },
+    // A storm lights up the clouds a little, from 0 to 1. Never enough to dazzle.
+    flash(n) {
+      if (!still) return
+      shared.horizon.value.copy(still[0]).add(bolt.setRGB(0.07 * n, 0.07 * n, 0.1 * n))
+      shared.zenith.value.copy(still[1]).add(bolt.setRGB(0.045 * n, 0.05 * n, 0.09 * n))
     },
   }
 }

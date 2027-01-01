@@ -35,15 +35,17 @@ The village runs in a worker. The page only draws and listens.
 
 ## Balance
 
-The numbers were set by playing hundreds of villages automatically, with a quick player, a slow one who gives three orders every 20 seconds, and one who never makes weapons. These are the results to keep to after a change:
+The numbers were set by playing villages automatically, in different ways: a careful player who gives three orders every 20 seconds, works outside by day and mends walls before dark, a careless one who gives an order a minute and never looks at the walls, and one who stops after five minutes. These are the results to keep to after a change, over ten days:
 
-| Slow player | First six days | Ten days |
-| --- | --- | --- |
-| Easy | Nobody lost, 14 people | Almost nobody lost, 19 people |
-| Normal | One lost, 16 people | About seven lost and 17 joined, 18 people |
-| Hard | About five lost, 20 people | About 22 lost and 28 joined. One village in six falls |
+| Level | Careful | Careless | Stops after five minutes |
+| --- | --- | --- | --- |
+| Easy | Nobody lost, 10 to 15 people | About ten lost, one village in three falls | Gone on day 6 or 7 |
+| Normal | One to three lost, 11 to 20 people | Gone between days 6 and 8 | Gone on day 2 to 4 |
+| Hard | About 20 lost and as many joined. Half the villages of a good player are still there | Gone between days 3 and 5 | Gone on day 2 or 3 |
 
-A quick player should lose almost nobody on Normal, and hold most villages on Hard for ten days. Without weapons, Normal should shrink to a handful in six days and Hard to one or two people. Every level should have its first walls up within two minutes, and nobody should go hungry while the farm is worked. Somebody armed should die alone about once a week on Normal and every other day on Hard, or the mindset has nothing to learn from.
+Every level should have its first walls up within two minutes, and nobody should go hungry while the farm is worked. Somebody armed should die alone now and then, or the mindset has nothing to learn from.
+
+Nobody sets out on an errand of their own accord after dark (`late` in `town.mjs`). It was the couriers and gatherers of the small hours that most villages lost.
 
 - `levels` in `economy.mjs` sets the numbers for each difficulty: how many zombies, how far they see, how quickly they return by day (`gap`) and after dark (`dusk`), and how many people start armed.
 - A job's worth is judged by the seconds of work it saves. No recipe should cost more than gathering the same goods by hand, and each rank should beat the one below it.
@@ -53,6 +55,8 @@ A quick player should lose almost nobody on Normal, and hold most villages on Ha
 
 - More people draw more zombies: `populationLimit` adds to each level's number for every survivor past the first few, up to `ZOMBIES`.
 - With a few armed people inside, a ring of timber walls in the open field should hold through the first nights on any level, just as a house with a barricade does. Each strength should last about twice as long as the one below.
+- `horde.mjs` has the kinds of zombie, the day each turns up and how common it gets. A new kind should be noticed, and never be a wall.
+- `weather.mjs` works out the sky from the hour and `s.salt`, so nothing about it is saved. It changes how far zombies see and hear, and how far people notice them.
 - `CALL` in `sim.mjs` is how far off a base draws wandering zombies after dark. Without it every zombie on the map ends up in the village.
 
 ## Messages from the village
@@ -93,17 +97,27 @@ To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, 
 - `marks.mjs` draws health, food and water, work, wall strength, the number of people in each building, and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.
 - While a session is running, the hidden page is left alone.
 
+## Milestones
+
+`goals.mjs` has the list, what each one brings, and the story so far (`s.tale`). Everything is worked out from the saved state. Each milestone adds `HOPE` to the pace of all work, and the next step in `advice.mjs` leads on to them once nothing is urgent. Older saves are given whatever they have already reached, without the gifts.
+
+## Stores
+
+`stores.mjs` works out what there is of everything, where it is, how long it will last, what each place needs and what it can spare. The couriers and the menus both read from it, so they always agree.
+
 ## The 2D map
 
 If the browser cannot start WebGL 2, `flat.mjs` draws the same village on a 2D canvas, with the same menus and saves. Add `?map=2d` to the address to force it. The 2D map cannot enter VR.
 
 ## Sound
 
-`synth.mjs` makes a bank of short sounds in a worker after the first press. `sound.mjs` mixes them, places them around the listener and rings the chapel bell. Voices and groans play only when the map is fully zoomed in. Sound never changes the village.
+`synth.mjs` makes a bank of short sounds in a worker after the first press. `sound.mjs` mixes them, places them around the listener (round the head itself in a headset) and rings the chapel bell. What matters comes first: when too much is going on at once, footsteps give way to a scream. Voices and groans play only when the map is fully zoomed in. `music.mjs` puts the music together from a few soft notes as it goes, by the time of day and by how much trouble there is. Sound never changes the village.
+
+`captions.mjs` turns the same events into words, whether or not the sound is on.
 
 ## Saves
 
-Five slots, `alderwick-v4-1` to `-5`, keep their names and contents from earlier versions, and older saves still open. `alderwick-v4-index` holds a line about each for the load menu, and is rebuilt whenever it is missing or out of date. `alderwick-prefs` holds options. Keep the order of workplaces and recipes in `catalog.mjs`, because saves refer to them by number.
+Five slots, `alderwick-v4-1` to `-5`, keep their names and contents from earlier versions, and older saves still open. The worker packs each save with gzip (`pack.mjs`), to about a fifth of its size, as `z1:<time>:<base64>`. Copies saved as files are plain text. `alderwick-v4-index` holds a line about each for the load menu, and is rebuilt whenever it is missing or out of date. `alderwick-prefs` holds options. Keep the order of workplaces and recipes in `catalog.mjs`, because saves refer to them by number.
 
 ## Checks
 

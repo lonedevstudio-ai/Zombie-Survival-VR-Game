@@ -2,6 +2,7 @@
 // table, so a control is explained the same way wherever it is met.
 import { sectors, names } from './economy.mjs'
 import { goodIcon } from './glyphs.mjs'
+import { says } from './weather.mjs'
 
 // By name, for anything whose name always means the same thing.
 const named = {
@@ -53,6 +54,12 @@ const named = {
   'Make a group': 'People in a group go about together and help each other.',
   'Traders at the gate': 'Another camp, with goods to swap. They leave after a few minutes.',
   'Food going off': 'Fresh food spoils when a building holds more than 40 of it.',
+  'Outposts send spare goods home': 'Whatever they do not need themselves, a few loads at a time.',
+  'Send spare goods home': 'Everything nobody here needs goes to the main settlement, once.',
+  'Bring what it needs': 'Enough for two goes at everything that can be made here, and to mend the walls.',
+  'Keep at home': 'Home holds on to this many. Couriers, workshops and traders leave them alone.',
+  'Keep at least': 'A reserve. Couriers, workshops and builders in the field leave it alone.',
+  'Leave it where it is found': 'For things you have no use for, so that they do not fill your shelves.',
   'Game menu': 'Speed, options, help, saving and leaving.',
   // The country round the village.
   'Places to go': 'Everywhere outside the village, and what each place is good for.',
@@ -80,6 +87,9 @@ const named = {
   'Everybody, by name': 'The whole list.',
   'Walls in the field': 'The open field, where these walls are put up.',
   'Take everybody out': 'Empties the group. The people stay in the village.',
+  'Post someone here': 'They walk there and stay, and work there goes faster.',
+  'Set up a supply route': 'Somebody carries goods here from another building.',
+  'See the research': 'The study that opens this, and where to do it.',
 }
 // By icon, for everything else.
 const pictured = {
@@ -103,6 +113,9 @@ const pictured = {
   clock: 'Time, or work that is under way.',
   sun: 'Daytime. Zombies are fewer, and weaker.',
   moon: 'Night. Zombies hit twice as hard and come to your walls.',
+  rain: says.rain,
+  storm: says.storm,
+  fog: says.fog,
   heart: 'Health. At nothing they die.',
   school: 'Skill. It grows with work and training.',
   family: 'Families and children.',
@@ -160,6 +173,7 @@ const onPage = {
   ring: buttons.bell,
   less: 'Zoom out.',
   more: 'Zoom in.',
+  goods: 'Everything you own, and the buildings you hold. Press it for the Stores.',
   rotate: 'Turn the map.',
   home: 'Put the map back in the middle.',
 }
@@ -232,5 +246,7 @@ export function explain(row, part = null) {
   if (/ \d\d$/.test(row.label || '')) return 'A building. Press it to see what can be done there.'
   const key = row.label?.replace(/ /g, '')
   if (good[key]) return 'Made at a ' + good[key] + '. ' + (pictured[goodIcon(key)] || '')
-  return pictured[row.icon] || kinds[row.kind] || ''
+  // What an icon means is only worth saying where there are no words to go by.
+  if (row.sub || ['link', 'act', 'tile'].includes(row.kind)) return ''
+  return kinds[row.kind] || pictured[row.icon] || ''
 }

@@ -64,7 +64,8 @@ for (let trial = 0; trial < 144; trial++) {
     if (s.hp[0] < 100) hurt = true
     let { people, zombies } = api.m.frame
     const q = [people[0], people[1]]
-    if (distance(q, p) > 0.65) tally.teleport++
+    // Their own step, and as much again where they cut a corner at a run.
+    if (distance(q, p) > 1.5) tally.teleport++
     p = q
     if (s.crew[0].intent?.startsWith('Avoid')) detour = true
     if (s.crew[0].intent?.startsWith('Retreat') || s.crew[0].intent === 'Seeking cover') run = true

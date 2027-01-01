@@ -1,5 +1,6 @@
 // Gathering from the map: sent, used up, carried home, and back in a day. Then
 // the places that replace a house, and the tabs that join the menus together.
+import { W, H, U } from '../layout.mjs'
 import assert from 'node:assert/strict'
 import * as T from '../three.mjs'
 import {
@@ -57,21 +58,35 @@ for (const kind of Object.keys(kinds)) {
   start(quiet())
   const p = nearest(kind),
     { good, n } = kinds[kind],
-    had = m.s.sites[5].local[good] || 0
+    // It goes to whichever store is closest, which may not be the base.
+    held = () => m.s.sites.reduce((n, q) => n + (q.local[good] || 0), 0),
+    had = held()
   gather(p.key)
   assert(
     m.s.jobs.some((j) => j?.op === 'gather'),
     kind,
   )
-  until(() => m.s.cut[p.key] !== undefined, 2500)
+  // Some of it is a long walk away.
+  until(() => m.s.cut[p.key] !== undefined, 6000)
   assert.equal(growth(m.s, p.key, m.tick) < 0.01, true)
   // What is too much for one trip is left, and fetched after.
   const all = () => !m.s.drops.length && !m.s.jobs.some((j) => j?.op === 'trade' && j.good === good)
-  until(all, 2500)
-  assert(good === 'Food' || good === 'Water' || (m.s.sites[5].local[good] || 0) === had + n, kind)
+  until(all, 9000)
+  assert(good === 'Food' || good === 'Water' || held() === had + n, kind)
   gather(p.key)
   assert.deepEqual(m.s.wanted, [], 'not twice in a day')
   const w = read()
+  // Food is picked once. However long anyone waits, only farms have more.
+  if (kinds[kind].once) {
+    assert.equal(good, 'Food')
+    w.tick += 40 * DAY
+    assert.equal(growth(w.s, p.key, w.tick), 0)
+    assert.match(survey(w.s, p, w.tick, names).line, /Gone for good/)
+    start(read())
+    advance(60)
+    assert.equal(growth(m.s, p.key, m.tick), 0, 'still gone after a save')
+    continue
+  }
   w.s.cut[p.key] = w.tick - DAY + 40
   start(w)
   assert.match(survey(m.s, p, m.tick, names).line, /Back in 1 hour/)
@@ -84,7 +99,7 @@ console.log(
   spots.length,
   'spots of',
   Object.keys(kinds).length,
-  'kinds, all in reach, all grow back in a day',
+  'kinds, all in reach. All but the crops grow back in a day',
 )
 
 // Halfway through, a save carries on, and a dead gatherer leaves the job to others.
@@ -109,7 +124,7 @@ console.log(
 // ------------------------------------------------------------- on the board
 const board = buildBoard(),
   index = new SurfaceIndex(board.root, board.colliders, 0.026),
-  at = (x, y) => new T.Ray(new T.Vector3((x - 96) * 0.003, (64 - y) * 0.003, 0.2), new T.Vector3(0, 0, -1)),
+  at = (x, y) => new T.Ray(new T.Vector3((x - W / 2) * U, (H / 2 - y) * U, 0.2), new T.Vector3(0, 0, -1)),
   hit = new T.Vector3()
 {
   const p = board.spots.find((p) => p.kind === 'crop')

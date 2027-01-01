@@ -121,7 +121,8 @@ export function bargain(s, home, stock, rand) {
     .filter((k) => spare(k) >= 2 && weigh(k) * spare(k) >= 5)
     .sort((a, b) => weigh(b) * spare(b) - weigh(a) * spare(a) || (a < b ? -1 : 1))
     .slice(0, 5)
-  const brings = resources.filter((k) => grade(k) <= 3 && k !== 'Rainwater')
+  // Nobody has food to spare. That has to be farmed.
+  const brings = resources.filter((k) => grade(k) <= 3 && !['Rainwater', 'Food', 'Rations'].includes(k))
   const offers = []
   for (let n = 0; n < 40 && offers.length < 4 && wants.length; n++) {
     const want = wants[Math.floor(rand() * wants.length)],

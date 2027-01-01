@@ -1,6 +1,8 @@
 // Five save slots and the player's settings, kept by this browser. The slot
 // keys and the contents of a save are unchanged from earlier versions.
 import { summarise } from './advice.mjs'
+import { SURVIVORS, ZOMBIES } from './layout.mjs'
+import { FIRST, SITES } from './zones.mjs'
 
 const INDEX = 'alderwick-v4-index',
   PREFS = 'alderwick-prefs'
@@ -18,16 +20,16 @@ export function check(v) {
   return !!(
     s &&
     Array.isArray(s.sites) &&
-    s.sites.length === 46 &&
+    (s.sites.length === FIRST || s.sites.length === SITES) &&
     Array.isArray(s.hp) &&
     s.hp.length > 0 &&
-    s.hp.length <= 36 &&
+    s.hp.length <= SURVIVORS &&
     Array.isArray(s.jobs) &&
     ['Easy', 'Normal', 'Hard'].includes(s.level) &&
     Number.isFinite(v.tick) &&
     Array.isArray(v.agents) &&
     v.agents.length > s.hp.length &&
-    v.agents.length <= s.hp.length + 300 &&
+    v.agents.length <= s.hp.length + ZOMBIES &&
     Array.isArray(v.data) &&
     v.data.length === v.agents.length * 9 &&
     v.data.every(Number.isFinite)

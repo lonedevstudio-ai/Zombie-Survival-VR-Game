@@ -3,7 +3,7 @@ import test from 'node:test'
 import * as T from '../three.mjs'
 import { MapGrab, SurfaceIndex } from '../surface.mjs'
 import { VillageSim } from '../sim.mjs'
-import { N, SURVIVORS, ZOMBIES, nodes } from '../layout.mjs'
+import { N, SURVIVORS, ZOMBIES, FIT, nodes } from '../layout.mjs'
 import { makeHand } from '../hands.mjs'
 import { Crowd } from '../crowd.mjs'
 import { limitedTexture } from '../board.mjs'
@@ -164,12 +164,12 @@ test('no CPU copies on handoff, recycle only the inactive bank', () => {
   }
   const crowd = new Crowd(new T.Group(), worker, () => {})
   for (let t = 0; t < 44; t++) {
-    const frame = { people: new Float32Array(SURVIVORS * 4), zombies: new Float32Array(300 * 4) }
+    const frame = { people: new Float32Array(SURVIVORS * 4), zombies: new Float32Array(ZOMBIES * 4) }
     worker.onmessage({ data: { frame, count: 300, tick: t } })
     crowd.draw(performance.now())
     const bank = crowd.zombies.buffers
     assert.equal(bank[crowd.slot].array, frame.zombies)
-    assert.equal(bank[1 - crowd.slot].array.byteLength, 4800)
+    assert.equal(bank[1 - crowd.slot].array.byteLength, ZOMBIES * 16)
     assert.equal(crowd.zombies.geometry.instanceCount, 300)
   }
   assert.equal(recycled.length, 42)
@@ -215,7 +215,7 @@ test('simulated Quest inputs grip with both hands, then survive loss of tracking
   )
   const inputs = ['left', 'right'].map((handedness, i) => ({
     handedness,
-    gripSpace: { position: V(i ? 0.12 : -0.12, -0.237, -0.383), orientation: new T.Quaternion() },
+    gripSpace: { position: V(i ? 0.12 : -0.12, -0.242, -0.403), orientation: new T.Quaternion() },
     gamepad: { axes: [], buttons: Array.from({ length: 6 }, () => ({ pressed: false, value: 0 })) },
   }))
   const frame = {
@@ -241,7 +241,7 @@ test('simulated Quest inputs grip with both hands, then survive loss of tracking
   inputs[0].gripSpace.position.x -= 0.08
   inputs[1].gripSpace.position.x += 0.08
   step()
-  assert(board.scale.x > 1.6)
+  assert(board.scale.x > 1.6 * FIT)
   inputs[0].gripSpace.lost = true
   const p = board.position.clone()
   step()

@@ -1,10 +1,41 @@
 import * as T from './three.mjs'
-import { W, H, U, edges, nodes, river, randomSeed } from './layout.mjs'
-import { SPOT, growth } from './harvest.mjs'
+import { W, H, U, VILLAGE, edges, nodes, old, bridges, river, randomSeed } from './layout.mjs'
+import { places, field, signs, pools, zoneAt, PLOT, PLOTS } from './zones.mjs'
+import { meadow, crows } from './greenery.mjs'
+import { middle, toughness, cabins } from './field.mjs'
+import {
+  paintCountry,
+  paintRoads,
+  paintLabels,
+  build,
+  cabin,
+  dress,
+  posts,
+  signposts,
+  vent,
+  looks,
+  furnish,
+} from './scenery.mjs'
+import { SPOT, PLACE, growth } from './harvest.mjs'
 import { JOIN } from './economy.mjs'
-import { raise as raiseLandmark, stature } from './landmarks.mjs'
+import { raise as raiseLandmark, stature, chimney } from './landmarks.mjs'
+import {
+  solid,
+  floor,
+  indoors,
+  shadeOf,
+  rig,
+  blockDepth,
+  PLAIN,
+  TILES,
+  STONE,
+  PLANKS,
+  LEAVES,
+  GLASS,
+  GLOWS,
+} from './light.mjs'
 
-export const textures = { ground: [2048, 1408], display: [512, 256], menu: [1024, 1024] }
+export const textures = { ground: [3072, 2048], display: [512, 256], menu: [1024, 1024] }
 export function limitedTexture(canvas, name) {
   const limit = textures[name]
   if (!limit || canvas.width > limit[0] || canvas.height > limit[1])
@@ -16,21 +47,53 @@ export function limitedTexture(canvas, name) {
   tex.anisotropy = tex.generateMipmaps ? 4 : 1
   return tex
 }
-// Build vertex-coloured, pre-shaded miniatures once, independent of scene lights.
+// What something is made of, going by its colour. Browns are timber, the pale
+// colours are plaster or stone, and anything that shines is a fire or a lamp.
+const fires = new Set([0xffa53a, 0xffb13d, 0xffcf74]),
+  panes = new Set([
+    0x303d3c, 0x2f424c, 0x9fb9b4, 0x6d9fae, 0x2a3a48, 0x35505c, 0x5d8ea0, 0x5a6f78, 0x5b8791, 0x6cc7d8,
+    0x9fd0dc, 0xf6d98b, 0xfdf6df, 0x8fdcec, 0x4c7d8c, 0x414448,
+  ])
+function stuff(col) {
+  if (fires.has(col)) return GLOWS
+  if (panes.has(col)) return GLASS
+  const r = (col >> 16) & 255,
+    g = (col >> 8) & 255,
+    b = col & 255
+  return r > g && g > b && r - b > 42 && r < 215 && g > 0.42 * r ? PLANKS : STONE
+}
+const green = (col) => ((col >> 8) & 255) >= ((col >> 16) & 255) && ((col >> 8) & 255) > (col & 255)
+// Build vertex-coloured miniatures once. Each face keeps the way it points and
+// what it is made of, and light.mjs does the rest.
 class Batch {
   pos = []
   rgb = []
-  color = new T.Color()
-  tri(a, b, c, color, light = 1) {
-    this.color.set(color).multiplyScalar(light)
-    for (const p of [a, b, c]) {
-      this.pos.push((p[0] - W / 2) * U, (H / 2 - p[1]) * U, p[2] * U)
-      this.rgb.push(this.color.r, this.color.g, this.color.b)
+  nor = []
+  kind = PLAIN
+  // Which building it is part of, counting from one, and which of its windows.
+  own = 0
+  pane = 0
+  tri(a, b, c, color, kind = this.kind) {
+    const p = [a, b, c].map((v) => [(v[0] - W / 2) * U, (H / 2 - v[1]) * U, v[2] * U]),
+      [ux, uy, uz] = p[1].map((v, i) => (v - p[0][i]) / U),
+      [vx, vy, vz] = p[2].map((v, i) => (v - p[0][i]) / U),
+      nx = uy * vz - uz * vy,
+      ny = uz * vx - ux * vz,
+      nz = ux * vy - uy * vx,
+      n = 127 / (Math.hypot(nx, ny, nz) || 1),
+      made = fires.has(color) ? GLOWS : panes.has(color) ? GLASS + 8 * this.pane : kind
+    for (const v of p) {
+      this.pos.push(...v)
+      this.rgb.push((color >> 16) & 255, (color >> 8) & 255, color & 255, this.own)
+      this.nor.push(Math.round(nx * n), Math.round(ny * n), Math.round(nz * n), made)
     }
   }
-  quad(a, b, c, d, col, k = 1) {
-    this.tri(a, b, c, col, k)
-    this.tri(a, c, d, col, k)
+  quad(a, b, c, d, col, kind = this.kind) {
+    // A window is lit as a whole. A strip of them is told apart in light.mjs.
+    if (panes.has(col))
+      this.pane = Math.hypot(a[0] - b[0], a[1] - b[1]) > 3 ? 15 : (this.pos.length * 11 + this.own * 5) % 15
+    this.tri(a, b, c, col, kind)
+    this.tri(a, c, d, col, kind)
   }
   box(x, y, z, w, d, h, col, ang = 0) {
     const cos = Math.cos(ang),
@@ -43,11 +106,13 @@ class Batch {
       at(-w / 2, d / 2, t),
     ]
     const lo = ring(0),
-      hi = ring(h)
+      hi = ring(h),
+      made = this.kind || stuff(col)
     this.quad(...hi, col)
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4
-      this.quad(lo[i], lo[j], hi[j], hi[i], col, 0.64 + 0.24 * Math.cos(ang + (i * Math.PI) / 2 + 0.5))
+      // Courses and planks are only worth it on something the size of a wall.
+      this.quad(lo[i], lo[j], hi[j], hi[i], col, h > 1.5 && (i % 2 ? d : w) > 1.4 ? made : this.kind)
     }
     return at
   }
@@ -58,25 +123,39 @@ class Batch {
       z,
     ]
     for (let i = 0; i < s; i++)
-      this.tri(
-        p(i),
-        p(i + 1),
-        [x - 0.1, y, z + h],
-        col,
-        0.76 + 0.27 * Math.cos((i * 2 * Math.PI) / s + offset + 1),
-      )
+      this.tri(p(i), p(i + 1), [x - 0.1, y, z + h], col, this.kind || (s > 4 && green(col) ? LEAVES : PLAIN))
   }
-  finish() {
+  // The round top of a broad-leaved tree: out, in, and up to a point.
+  crown(x, y, z, r, h, s, col, offset = 0) {
+    const ring = (k, wide) =>
+      Array.from({ length: s }, (_, i) => {
+        const a = (i * 2 * Math.PI) / s + offset + k * 0.4
+        return [x + Math.cos(a) * r * wide, y + Math.sin(a) * r * wide, z + h * k]
+      })
+    const rings = [ring(0, 0.5), ring(0.32, 1), ring(0.74, 0.74)]
+    for (let k = 1; k < 3; k++)
+      for (let i = 0; i < s; i++) {
+        const j = (i + 1) % s,
+          [a, b] = [rings[k - 1], rings[k]]
+        this.quad(a[i], a[j], b[j], b[i], col, LEAVES)
+      }
+    for (let i = 0; i < s; i++) this.tri(rings[2][i], rings[2][(i + 1) % s], [x, y, z + h], col, LEAVES)
+  }
+  finish(material = solid()) {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.pos, 3))
-    g.setAttribute('color', new T.Float32BufferAttribute(this.rgb, 3))
-    return new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }))
+    g.setAttribute('color', new T.BufferAttribute(new Uint8Array(this.rgb), 4, true))
+    g.setAttribute('nor', new T.BufferAttribute(new Int8Array(this.nor), 4, true))
+    return new T.Mesh(g, material)
   }
 }
-const roads = edges.map(([a, b]) => [nodes[a], nodes[b]])
-function clearance(x, y) {
+const roads = edges.map(([a, b]) => [nodes[a], nodes[b]]),
+  // Those in the old village, and those that came with the country round it.
+  lanes = roads.slice(0, old.edges),
+  fresh = roads.slice(old.edges)
+function clearance(x, y, list = lanes) {
   let min = Infinity
-  for (const [[ax, ay], [bx, by]] of roads) {
+  for (const [[ax, ay], [bx, by]] of list) {
     // Most roads are plainly further off than the best so far.
     const dx = Math.max(Math.min(ax, bx) - x, x - Math.max(ax, bx), 0),
       dy = Math.max(Math.min(ay, by) - y, y - Math.max(ay, by), 0)
@@ -88,7 +167,53 @@ function clearance(x, y) {
   }
   return Math.sqrt(min)
 }
-export function buildBoard() {
+// Where there is water, in red, and hard ground, in green. Small and soft at the
+// edges, so that a bank is a slope and not a step.
+function watermarks() {
+  const canvas = document.createElement('canvas')
+  ;[canvas.width, canvas.height] = [W * 3, H * 3]
+  const c = canvas.getContext('2d', { alpha: false })
+  c.scale(3, 3)
+  c.fillStyle = '#000'
+  c.fillRect(0, 0, W, H)
+  c.lineCap = c.lineJoin = 'round'
+  c.globalCompositeOperation = 'lighten'
+  const line = (path, wide, col) => {
+    c.beginPath()
+    for (const [x, y] of path) c.lineTo(x, y)
+    c.strokeStyle = col
+    c.lineWidth = wide
+    c.stroke()
+  }
+  for (const [grow, n] of [
+    [1.1, 40],
+    [0.7, 84],
+    [0.3, 128],
+    [-0.1, 170],
+    [-0.6, 212],
+    [-1.2, 255],
+  ]) {
+    line(
+      Array.from({ length: H + 4 }, (_, i) => [river(i - 2), i - 2]),
+      9.2 + 2 * grow,
+      'rgb(' + n + ',0,0)',
+    )
+    c.fillStyle = 'rgb(' + n + ',0,0)'
+    for (const [x, y, a, b] of pools) {
+      c.beginPath()
+      c.ellipse(x, y, a + grow, b + grow, 0, 0, Math.PI * 2)
+      c.fill()
+    }
+  }
+  for (const path of roads) line(path, 4.6, 'rgb(0,255,0)')
+  const tex = new T.CanvasTexture(canvas)
+  tex.minFilter = tex.magFilter = T.LinearFilter
+  tex.generateMipmaps = false
+  return tex
+}
+// `painted` puts the shadows in the picture of the ground, for the 2D map, which
+// has no sun. Otherwise there is only a little shade where things stand.
+export function buildBoard({ painted = false } = {}) {
   const root = new T.Group(),
     batch = new Batch(),
     rand = randomSeed(4401)
@@ -145,7 +270,7 @@ export function buildBoard() {
         )
       c.restore()
     }
-  for (let j = 0; j < 3300; j++) oval(rand() * W, rand() * H, rand() * 0.5, 0.22, '#44392714')
+  for (let j = 0; j < 3300; j++) oval(rand() * VILLAGE.w, rand() * VILLAGE.h, rand() * 0.5, 0.22, '#44392714')
   // Woodland and a continuous river with two crossings.
   const woods = [
     [14, 23, 15, 13],
@@ -170,6 +295,7 @@ export function buildBoard() {
       oval(x + w * Math.sin(a) * r, y + h * Math.cos(a) * r, 2, 2, '#536f4544')
     }
   }
+  paintCountry(c)
   const water = Array.from({ length: H + 4 }, (_, i) => [river(i - 2), i - 2])
   for (const [size, col] of [
     [13, '#637e57'],
@@ -179,26 +305,24 @@ export function buildBoard() {
     [5.7, '#699ea0'],
   ])
     stroke(water, col, size)
-  for (let i = 0; i < 120; i++) {
-    const y = rand() * H,
-      x = river(y) + rand() * 6 - 3
+  for (let i = 0; i < 180; i++) {
+    // The village is laid out from the same run of numbers, so only its own
+    // stretch of river may use any up.
+    const k = i < 120,
+      y = k ? rand() * VILLAGE.h : VILLAGE.h + ((i * 37) % 60) * 1.06,
+      x = river(y) + (k ? rand() * 6 : ((i * 29) % 60) / 10) - 3
     stroke(
       [
         [x, y],
-        [x + 0.15, y + rand()],
+        [x + 0.15, y + (k ? rand() : 0.6)],
       ],
       '#abd3bb',
       0.17,
     )
   }
-  for (const [w, col] of [
-    [5.7, '#74754f'],
-    [5, '#bda779'],
-    [3.9, '#e5d3a5'],
-  ])
-    for (const path of roads) stroke(path, col, w)
-  for (const path of roads) stroke(path, '#c3ac82', 0.26)
-  for (const y of [34, 91]) {
+  paintRoads(c)
+  // The third crossing is the boardwalk in the marsh.
+  for (const y of bridges.slice(0, 2)) {
     const x = river(y)
     batch.box(x, y, 0, 15, 5, 0.55, 0xd6bc91)
     for (const dy of [-2.5, 2.5]) batch.box(x, y + dy, 0, 15, 0.55, 1.5, 0x958272)
@@ -208,6 +332,7 @@ export function buildBoard() {
   const built = [],
     buildings = []
   function home(x, y, w, d, h, a, roof, wall) {
+    batch.own = buildings.length + 1
     const pt = batch.box(x, y, 0, w, d, h, wall, a),
       ridge = h + d * 0.46
     const A = pt(-w * 0.55, -d * 0.56, h),
@@ -216,10 +341,10 @@ export function buildBoard() {
       D = pt(-w * 0.55, d * 0.56, h)
     const E = pt(-w * 0.55, 0, ridge),
       F = pt(w * 0.55, 0, ridge)
-    batch.quad(A, B, F, E, roof, 1.15)
-    batch.quad(D, C, F, E, roof, 0.75)
-    batch.tri(A, D, E, wall, 0.75)
-    batch.tri(B, C, F, wall, 0.66)
+    batch.quad(A, B, F, E, roof, TILES)
+    batch.quad(D, C, F, E, roof, TILES)
+    batch.tri(A, D, E, wall, STONE)
+    batch.tri(B, C, F, wall, STONE)
     for (const dy of [-1, 1]) {
       const yy = dy * (d * 0.5 + 0.015)
       for (const u of [-0.32, 0.32])
@@ -238,7 +363,8 @@ export function buildBoard() {
     c.translate(x, y)
     c.rotate(a)
     rect(-w * 0.7, -d * 0.82, w * 1.4, d * 1.64, '#c4b991')
-    rect(-w * 0.46, -d * 0.35, w * 1.23, d * 1.31, '#49351f66')
+    if (painted) rect(-w * 0.46, -d * 0.35, w * 1.23, d * 1.31, '#49351f66')
+    else for (const k of [0.9, 0.55, 0.2]) rect(-w / 2 - k, -d / 2 - k, w + 2 * k, d + 2 * k, '#33241433')
     c.restore()
     built.push([x, y, Math.hypot(w, d) * 0.5])
     const id = buildings.length
@@ -250,6 +376,7 @@ export function buildBoard() {
       h: d,
       angle: a,
       height: id === 0 ? 20.6 : ridge,
+      vent: { x: ch[0], y: ch[1], z: h + d * 0.55 + 0.1 },
       end: batch.pos.length / 3,
     })
   }
@@ -268,7 +395,7 @@ export function buildBoard() {
   home(38, 28, 10, 6, 5.4, -0.24, 0x626676, 0xd7bd93)
   const clear = (x, y, r) => built.every((b) => (x - b[0]) ** 2 + (y - b[1]) ** 2 > (r + b[2]) ** 2)
   const roofs = [0xc36140, 0x91422e, 0x535e60, 0xa8462d, 0x495360, 0xb05336]
-  for (const [[x, y], [X, Y]] of roads) {
+  for (const [[x, y], [X, Y]] of lanes) {
     const a = Math.atan2(Y - y, X - x),
       len = Math.hypot(X - x, Y - y)
     for (let f = 4; f < len; f += 8 + rand() * 2) {
@@ -299,12 +426,62 @@ export function buildBoard() {
       }
     }
   }
+  for (const p of places) {
+    const b = { id: buildings.length, ...p }
+    batch.own = b.id + 1
+    build(batch, b)
+    built.push([p.x, p.y, Math.hypot(p.w, p.h) * 0.5])
+    buildings.push({ ...b, vent: vent(b), end: batch.pos.length / 3 })
+  }
+  batch.own = 0
+  // Cabins take up a number each from the start, but no ground until they are built.
+  for (let k = 0; k < PLOTS; k++)
+    buildings.push({
+      id: PLOT + k,
+      plot: true,
+      absent: true,
+      x: field.x + 6 + 8 * k,
+      y: field.y + 6,
+      w: 6.6,
+      h: 5.2,
+      angle: 0,
+      height: 5.1,
+      end: batch.pos.length / 3,
+    })
+  // Cranes, rocks and fences are only looked at. Leaving them out of the shapes
+  // that can be touched means a jib never hides the roof under it.
+  const extra = new Batch()
+  dress(extra)
+  posts(extra)
   const trees = []
   // Small silhouettes. Everything that grows back shares one draw call.
-  const land = growing()
+  const land = growing(),
+    // The village is worked out first, exactly as it always was. Then whatever
+    // the new roads run over steps aside.
+    first = { spots: [], add: (kind, x, y, r, tall, draw) => first.spots.push({ kind, x, y, r, tall, draw }) }
+  const shadow = (x, y, r) =>
+    painted
+      ? oval(x + 0.9, y + 1, r * 1.1, r * 0.88, '#29352355', 0.5)
+      : oval(x, y, r * 0.95, r * 0.9, '#25321f3a')
+  // Conifers for the most part. Out of the forest a good few have broad leaves.
+  const sprout = (i, r, h, shade, broad) => (b, spent, x, y) => {
+    if (spent) {
+      b.box(x, y, 0, 0.8, 0.8, 0.75, 0x6e5238, i)
+      b.box(x, y, 0.75, 0.62, 0.62, 0.05, 0xd9b27c, i)
+      return
+    }
+    if (broad) {
+      b.cone(x, y, 0, 0.5, h * 0.75, 4, 0x6b4f36)
+      b.crown(x, y, h * 0.3, r * 1.08, h * 0.72, 6, broad, i)
+      return
+    }
+    b.cone(x, y, 0, 0.44, 2.6, 4, 0x664e36)
+    b.cone(x, y, 0.83, r, h * 0.84, 6, shade, i)
+    if (i % 2 === 0) b.cone(x, y, h * 0.4, r * 0.78, h * 0.7, 5, shade, i + 0.3)
+  }
   for (let i = 0; i < 870; i++) {
-    let x = rand() * W,
-      y = rand() * H
+    let x = rand() * VILLAGE.w,
+      y = rand() * VILLAGE.h
     if (i < 600) {
       const [u, v, w, h] = woods[i % woods.length],
         ang = rand() * 6.283,
@@ -325,21 +502,43 @@ export function buildBoard() {
     if ((x > 168 && y < 25) || (x < 46 && y > 110)) continue
     const r = 0.8 + rand() * 1.26,
       h = 2.5 + r * 2,
-      shade = [0x345b42, 0x426b48, 0x597942, 0x3b6445, 0x547440][i % 5]
-    oval(x + 0.9, y + 1, r * 1.1, r * 0.88, '#29352355', 0.5)
-    trees.push([x, y])
-    land.add('tree', x, y, r, h, (b, spent) => {
-      if (spent) {
-        b.box(x, y, 0, 0.8, 0.8, 0.75, 0x6e5238, i)
-        b.box(x, y, 0.75, 0.62, 0.62, 0.05, 0xd9b27c, i)
-        return
-      }
-      b.cone(x, y, 0, 0.44, 2.6, 4, 0x664e36)
-      b.cone(x, y, 0.83, r, h * 0.84, 6, shade, i)
-      if (i % 2 === 0) b.cone(x, y, h * 0.4, r * 0.78, h * 0.7, 5, shade, i + 0.3)
-    })
+      shade = greens[i % 5]
+    first.add('tree', x, y, r, h, sprout(i, r, h, shade, i % 5 < 2 && leafy[i % 7]))
   }
-  scatter(land, clear, oval)
+  scatter(first, clear)
+  for (const p of first.spots) {
+    const [x, y] = aside(p, first.spots, clear)
+    p.x = x
+    p.y = y
+    if (p.kind === 'tree') {
+      shadow(x, y, p.r)
+      trees.push([x, y])
+    }
+    land.add(p.kind, x, y, p.r, p.tall, p.draw)
+  }
+  let count = 0
+  furnish(land, {
+    away: (x, y) => clearance(x, y, roads),
+    houses: clear,
+    oval,
+    painted,
+    plant(x, y, rand) {
+      const i = count++,
+        r = 0.9 + rand() * 1.35,
+        h = 2.8 + r * 2.2
+      shadow(x, y, r)
+      trees.push([x, y])
+      land.add(
+        'tree',
+        x,
+        y,
+        r,
+        h,
+        sprout(i, r, h, greens[(i * 3) % 5], zoneAt(x, y).key !== 'forest' && i % 2 === 0 && leafy[i % 7]),
+      )
+    },
+  })
+  paintLabels(c)
   // Printed compass, scale and a fine inset border.
   c.strokeStyle = '#413e2b'
   c.lineWidth = 0.24
@@ -358,21 +557,37 @@ export function buildBoard() {
   c.lineTo(178, 17.4)
   c.lineTo(175, 19.4)
   c.fill()
-  rect(4, 114, 36, 10, '#eee1b2')
-  rect(5, 115, 34, 8, '#2e4239')
+  rect(23, 115.2, 22, 8.2, '#eee1b2')
+  rect(23.7, 115.9, 20.6, 6.8, '#2e4239')
   c.fillStyle = '#f9edc5'
-  c.font = 'bold 3.6px sans-serif'
-  c.fillText('ALDERWICK', 22, 120.3)
-  const surface = new T.Mesh(
-    new T.PlaneGeometry(W * U, H * U),
-    new T.MeshBasicMaterial({ map: limitedTexture(canvas, 'ground') }),
-  )
+  c.font = 'bold 2.9px sans-serif'
+  c.fillText('ALDERWICK', 34, 120.3, 19)
+  const picture = limitedTexture(canvas, 'ground'),
+    surface = new T.Mesh(new T.PlaneGeometry(W * U, H * U), floor(picture, watermarks()))
+  surface.userData.picture = canvas
+  // The tray it all sits in is made of wood.
+  batch.kind = PLANKS
   batch.box(W / 2, H / 2, -3, W + 0.8, H + 0.8, 2.9, 0x6d5039)
   batch.quad([-0.4, -0.4, -3], [W + 0.4, -0.4, -3], [W + 0.4, H + 0.4, -3], [-0.4, H + 0.4, -3], 0x614734)
   for (const y of [-0.48, H + 0.48]) batch.box(W / 2, y, -2, W + 2, 1, 2.55, 0xd7ae6a)
   for (const x of [-0.48, W + 0.48]) batch.box(x, H / 2, -2, 1, H, 2.55, 0xd7ae6a)
   const town = batch.finish()
-  root.add(surface, town, land.finish())
+  const scenery = extra.finish()
+  scenery.name = 'Scenery'
+  root.add(surface, town, scenery, land.finish())
+  const boards = signposts(root)
+  // Grass wherever nothing else is, and a few birds. The 2D map does without.
+  const grass =
+    !painted &&
+    meadow(
+      root,
+      canvas,
+      (x, y) =>
+        clearance(x, y, roads) > 3.2 &&
+        clear(x, y, 1.1) &&
+        land.spots.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 > (p.r + 0.35) ** 2),
+    )
+  if (!painted) crows(root)
   function buildingAt(vertex) {
     if (!(vertex >= firstBuilding)) return
     return buildings.find((b) => b.end > vertex)
@@ -384,6 +599,9 @@ export function buildBoard() {
     root,
     surface,
     town,
+    scenery,
+    boards,
+    grass,
     land: land.mesh,
     spots: land.spots,
     spotAt: land.at,
@@ -393,10 +611,40 @@ export function buildBoard() {
     lift: works.lift,
     rings,
     colliders: [surface, town, land.mesh],
+    // Whatever the sun throws a shadow of. The walls join them in main.mjs.
+    casters: [town, scenery, land.mesh, works.mesh, boards].map((mesh) => ({ mesh })),
     trees,
     buildings,
     firstBuilding,
     buildingAt,
+    // Put each cabin where this game has it. Says whether anything has moved.
+    settle(s) {
+      const at = new Map(cabins(s?.field).map((v) => [v.id, v]))
+      let changed = false
+      for (const b of buildings) {
+        if (!b.plot) continue
+        const p = at.get(b.id)
+        if (!p === b.absent && (!p || (p.x === b.x && p.y === b.y))) continue
+        Object.assign(b, p ? { x: p.x, y: p.y, absent: false } : { absent: true })
+        changed = true
+      }
+      return changed
+    },
+    // Cabins and signposts have no shape in the grid that everything else is
+    // looked up in, so a ray is measured against their boxes instead.
+    strike(ray, best = Infinity) {
+      let out = -1
+      const try_ = (id, x, y, w, h, tall, low = 0) => {
+        const r = inside(ray, x, y, w, h, tall, low)
+        if (r < best) {
+          best = r
+          out = id
+        }
+      }
+      for (const b of buildings) if (b.plot && !b.absent) try_(b.id, b.x, b.y, b.w + 0.8, b.h + 0.8, b.height)
+      signs.forEach(({ sign: [x, y] }, i) => try_(PLACE + i, x, y, 10.6, 1.8, 3.3, 1))
+      return out < 0 ? null : { id: out, dist: best }
+    },
     highlight(id) {
       rings.forEach((r) => r.show(-1))
       markers.highlight(id)
@@ -407,20 +655,41 @@ export function buildBoard() {
     },
     // Buildings light up. Anything smaller gets a ring round it.
     hover(side, id) {
-      rings[side].show(id - SPOT)
+      const sign = signs[id - PLACE]?.sign
+      if (sign) rings[side].round(...sign, 5.4)
+      else rings[side].show(id - SPOT)
       markers.hover(side, id < SPOT ? id : -1)
     },
   }
 }
+// How far along a ray, in the metres of the map, the box over a place is.
+function inside(ray, x, y, w, h, tall, low) {
+  const { origin: o, direction: d } = ray
+  let near = 0,
+    far = Infinity
+  for (const [at, way, a, b] of [
+    [o.x, d.x, (x - w / 2 - W / 2) * U, (x + w / 2 - W / 2) * U],
+    [o.y, d.y, (H / 2 - y - h / 2) * U, (H / 2 - y + h / 2) * U],
+    [o.z, d.z, low * U, tall * U],
+  ]) {
+    if (Math.abs(way) < 1e-9) {
+      if (at < a || at > b) return Infinity
+      continue
+    }
+    const p = (a - at) / way,
+      q = (b - at) / way
+    near = Math.max(near, Math.min(p, q))
+    far = Math.min(far, Math.max(p, q))
+  }
+  return near <= far ? near : Infinity
+}
 // The purpose-built places. A house that has been given a job is left out of the
 // town, and what replaced it is drawn here. All of them share one draw call.
 function landmarks(root, town, buildings, first, reshape) {
-  const mesh = new T.Mesh(
-      new T.BufferGeometry(),
-      new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
-    ),
+  const mesh = new T.Mesh(new T.BufferGeometry(), solid()),
     built = buildings.map(() => null),
     heights = buildings.map((b) => b.height),
+    vents = buildings.map((b) => b.vent),
     geom = town.geometry
   let indices,
     lifted = -1
@@ -446,40 +715,54 @@ function landmarks(root, town, buildings, first, reshape) {
     const shown = built.filter((v, id) => v && id !== lifted),
       size = shown.reduce((n, v) => n + v.pos.length, 0),
       pos = new Float32Array(size),
-      rgb = new Float32Array(size)
+      rgb = new Uint8Array((size / 3) * 4),
+      nor = new Int8Array((size / 3) * 4)
     let n = 0
     for (const v of shown) {
       pos.set(v.pos, n)
-      rgb.set(v.rgb, n)
+      rgb.set(v.rgb, (n / 3) * 4)
+      nor.set(v.nor, (n / 3) * 4)
       n += v.pos.length
     }
     mesh.geometry.dispose()
     const g = (mesh.geometry = new T.BufferGeometry())
     g.setAttribute('position', new T.BufferAttribute(pos, 3))
-    g.setAttribute('color', new T.BufferAttribute(rgb, 3))
+    g.setAttribute('color', new T.BufferAttribute(rgb, 4, true))
+    g.setAttribute('nor', new T.BufferAttribute(nor, 4, true))
     mesh.visible = size > 0
   }
   return {
     mesh,
+    // Says which of them have changed.
     develop(s) {
-      let changed = false
+      const changed = []
       for (const b of buildings) {
         const q = s?.sites[b.id],
-          key = q?.owned && q.sector >= 0 ? q.sector + '/' + q.rank : ''
+          key =
+            q?.owned && q.sector >= 0 ? q.sector + '/' + q.rank : b.plot && !b.absent ? [b.x, b.y].join() : ''
         if ((built[b.id]?.key || '') === key) continue
-        changed = true
+        changed.push(b)
         if (key) {
           const batch = new Batch()
-          raiseLandmark(batch, b, q.sector, q.rank)
-          built[b.id] = { key, pos: new Float32Array(batch.pos), rgb: new Float32Array(batch.rgb) }
+          batch.own = b.id + 1
+          if (q.sector >= 0) raiseLandmark(batch, b, q.sector, q.rank)
+          else cabin(batch, b)
+          built[b.id] = {
+            key,
+            pos: new Float32Array(batch.pos),
+            rgb: new Uint8Array(batch.rgb),
+            nor: new Int8Array(batch.nor),
+          }
         } else built[b.id] = null
-        b.height = key ? stature(q.sector) : heights[b.id]
+        b.height = key && q.sector >= 0 ? stature(q.sector) : heights[b.id]
+        b.vent = !key ? vents[b.id] : q.sector >= 0 ? chimney(b, q.sector) : vent(b)
         house(b.id)
         reshape(b.id, built[b.id])
       }
-      if (!changed) return
+      if (!changed.length) return changed
       geom.userData.version = (geom.userData.version || 0) + 1
       gather()
+      return changed
     },
     // Take the roof off one of them to look inside, or put it back with -1.
     lift(id) {
@@ -501,9 +784,9 @@ function growing() {
   function add(kind, x, y, r, tall, draw) {
     const key = spots.length,
       from = batch.pos.length / 3
-    draw(batch, false)
+    draw(batch, false, x, y)
     const mid = batch.pos.length / 3
-    draw(batch, true)
+    draw(batch, true, x, y)
     const to = batch.pos.length / 3
     spots.push({ key, kind, x, y, r, tall, from, mid, to })
     while (owner.length < to / 3) owner.push(key)
@@ -587,17 +870,39 @@ function growing() {
           ring,
           show(key) {
             const p = spots[key]
-            ring.visible = !!p
-            if (!p) return
-            ring.position.set((p.x - W / 2) * U, (H / 2 - p.y) * U, 0.002)
-            ring.scale.setScalar((p.r + 0.7) * U)
+            if (p) this.round(p.x, p.y, p.r)
+            else ring.visible = false
+          },
+          round(x, y, r) {
+            ring.visible = true
+            ring.position.set((x - W / 2) * U, (H / 2 - y) * U, 0.002)
+            ring.scale.setScalar((r + 0.7) * U)
           },
         }
       }),
   }
 }
+// Broad leaves are lighter, and one or two have begun to turn.
+const leafy = [0x6f9440, 0x7fa04a, 0x5f8a45, 0x88a24c, 0x6a8c3a, 0xb08a3a, 0x7a9a50]
+const greens = [0x345b42, 0x426b48, 0x597942, 0x3b6445, 0x547440]
+// Somewhere close by for whatever a new road runs over.
+function aside(p, all, clear) {
+  const fits = (x, y) =>
+    clearance(x, y, fresh) > 2.5 + p.r && clearance(x, y) > (p.kind === 'tree' ? 3.7 : 3.3 + p.r)
+  if (clearance(p.x, p.y, fresh) > 2.5 + p.r) return [p.x, p.y]
+  for (let far = 1; far < 16; far += 0.7)
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * Math.PI * 2 + far,
+        x = p.x + far * Math.cos(a),
+        y = p.y + far * Math.sin(a)
+      if (x < 5 || y < 5 || x > VILLAGE.w - 3 || y > VILLAGE.h - 3 || !fits(x, y)) continue
+      if (Math.abs(x - river(y)) < 6.4 + p.r || !clear(x, y, p.r + 1.2)) continue
+      if (all.every((q) => q === p || (q.x - x) ** 2 + (q.y - y) ** 2 > (q.r + p.r + 0.2) ** 2)) return [x, y]
+    }
+  return [p.x, p.y]
+}
 // Everything but the trees, spread evenly and clear of roads, houses and water.
-function scatter(land, clear, oval) {
+function scatter(land, clear) {
   const rand = randomSeed(9127)
   const free = (x, y, r) =>
     x > 5 &&
@@ -610,14 +915,25 @@ function scatter(land, clear, oval) {
     clearance(x, y) > 3.3 + r &&
     clear(x, y, r + 2.2) &&
     land.spots.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 > (p.r + r + 0.35) ** 2)
-  function spread(kind, count, r, tall, draw) {
-    const mine = []
+  for (const [kind, count] of [
+    ['crop', 44],
+    ['rock', 28],
+    ['spring', 26],
+    ['herb', 18],
+    ['scrap', 20],
+    ['metal', 12],
+    ['cloth', 11],
+    ['planks', 16],
+    ['tools', 9],
+  ]) {
+    const mine = [],
+      [r, tall, draw] = looks[kind]
     for (let n = 0; n < count; n++) {
       let best = -1,
         at
       for (let k = 0, tries = 0; k < 12 && tries < 900; tries++) {
-        const x = rand() * W,
-          y = rand() * H
+        const x = rand() * VILLAGE.w,
+          y = rand() * VILLAGE.h
         if (!free(x, y, r)) continue
         k++
         // Nobody should have to go far from a road for any of it.
@@ -630,16 +946,14 @@ function scatter(land, clear, oval) {
       }
       if (!at) continue
       mine.push(at)
-      const [x, y] = at,
-        a = rand() * Math.PI,
+      const a = rand() * Math.PI,
         turn = rand()
-      land.add(kind, x, y, r, tall, (b, spent) => {
+      land.add(kind, ...at, r, tall, (b, spent, x, y) => {
         const c = Math.cos(a),
-          s = Math.sin(a),
-          put = (u, v, z, w, d, h, col, spin = 0) =>
-            b.box(x + u * c - v * s, y + u * s + v * c, z, w, d, h, col, a + spin)
+          s = Math.sin(a)
         draw(
-          put,
+          (u, v, z, w, d, h, col, spin = 0) =>
+            b.box(x + u * c - v * s, y + u * s + v * c, z, w, d, h, col, a + spin),
           spent,
           (u, v, z, r, h, n, col) => b.cone(x + u * c - v * s, y + u * s + v * c, z, r, h, n, col, a),
           turn,
@@ -647,91 +961,6 @@ function scatter(land, clear, oval) {
       })
     }
   }
-  spread('crop', 44, 1.9, 1.6, (box, spent, cone) => {
-    box(0, 0, 0.02, 3.6, 2.8, 0.12, 0x7a5c3a)
-    for (let row = -1; row <= 1; row++)
-      if (spent) box(0, row * 0.85, 0.14, 3.3, 0.3, 0.1, 0x94714a)
-      else {
-        box(0, row * 0.85, 0.12, 3.2, 0.42, 0.5, 0xc2922f)
-        for (let k = -2; k <= 2; k++)
-          cone(k * 0.68, row * 0.85, 0.4, 0.42, 1.15, 4, (k + row) % 2 ? 0xf0cb5c : 0xe0b03f)
-      }
-  })
-  spread('rock', 28, 1.5, 2, (box, spent, cone) => {
-    if (spent) {
-      for (const [u, v] of [
-        [-0.8, 0.3],
-        [0.5, -0.6],
-        [0.9, 0.5],
-        [-0.1, 0.9],
-      ])
-        box(u, v, 0, 0.5, 0.42, 0.25, 0x9a9c96, u)
-      return
-    }
-    cone(-0.3, 0, 0, 1.35, 2.1, 5, 0xa9aba6)
-    cone(0.85, 0.45, 0, 0.85, 1.25, 5, 0x8e918d)
-    cone(0.3, -0.95, 0, 0.7, 0.95, 4, 0xbcbdb6)
-  })
-  spread('spring', 26, 1.4, 0.7, (box, spent) => {
-    box(0, 0, 0.02, 2, 2, 0.16, spent ? 0x8b7450 : 0x3fa9cf, 0.4)
-    if (!spent) box(-0.2, 0.1, 0.18, 0.9, 0.7, 0.03, 0xa6e6f5, 0.9)
-    for (let k = 0; k < 7; k++) {
-      const t = (k / 7) * Math.PI * 2
-      box(Math.cos(t) * 1.2, Math.sin(t) * 1.2, 0, 0.62, 0.5, 0.42, k % 2 ? 0xb8b7ab : 0x9b9b92, t)
-    }
-  })
-  spread('herb', 18, 1.3, 1, (box, spent, cone) => {
-    for (const [u, v, w] of [
-      [-0.6, 0.2, 0.62],
-      [0.5, 0.5, 0.55],
-      [0.25, -0.6, 0.6],
-    ]) {
-      cone(u, v, 0, spent ? w * 0.6 : w, spent ? 0.4 : 0.9, 6, spent ? 0x8b8455 : 0x5b9a4c)
-      if (!spent) box(u, v, 0.62, 0.36, 0.36, 0.36, 0xb679e0, 0.4)
-    }
-  })
-  spread('scrap', 20, 1.6, 1.4, (box, spent) => {
-    box(0, 0, 0.01, 2.6, 2, 0.1, 0x5d5348)
-    if (spent) return box(0.6, 0.3, 0.1, 0.5, 0.3, 0.2, 0x8a5b3c, 0.7)
-    box(-0.5, 0.1, 0.1, 1.2, 0.9, 0.7, 0x9c5a36, 0.3)
-    box(0.55, -0.3, 0.1, 0.9, 1, 0.5, 0x6f7f86, -0.5)
-    box(0.1, 0.4, 0.6, 0.9, 0.5, 0.5, 0xb8743f, 0.9)
-    box(-0.2, -0.3, 0.8, 0.5, 0.5, 0.4, 0x4f6a78, 0.2)
-  })
-  spread('metal', 12, 1.6, 1.8, (box, spent) => {
-    box(0, 0, 0, 2.4, 1.3, 0.35, 0x4a4f52)
-    if (spent) return
-    box(-0.4, 0, 0.35, 1.3, 1.1, 0.9, 0xc2542f)
-    box(0.75, 0, 0.35, 0.7, 0.8, 0.55, 0x8d989c)
-    box(-0.7, 0, 1.25, 0.25, 0.25, 0.6, 0x35393b)
-    for (const u of [-0.9, 0.85]) for (const v of [-0.75, 0.75]) box(u, v, 0, 0.7, 0.25, 0.7, 0x26292b)
-  })
-  spread('cloth', 11, 1.6, 1.7, (box, spent, cone) => {
-    if (spent) {
-      for (const [u, v] of [
-        [-0.9, -0.7],
-        [0.9, -0.7],
-        [0.9, 0.7],
-        [-0.9, 0.7],
-      ])
-        box(u, v, 0, 0.14, 0.14, 0.9, 0x8a6a45)
-      return
-    }
-    cone(0, 0, 0, 1.55, 1.8, 4, 0xe9e2cf)
-    cone(0, 0, 0.9, 0.85, 1, 4, 0xd5694c)
-  })
-  spread('planks', 16, 1.5, 1.2, (box, spent) => {
-    for (const u of [-0.8, 0.8]) box(u, 0, 0, 0.25, 1.5, 0.2, 0x6b4e33)
-    if (spent) return
-    for (let z = 0; z < 4; z++)
-      box(0, 0, 0.2 + z * 0.24, 2.5 - (z % 2) * 0.2, 1.3, 0.22, z % 2 ? 0xe0b67c : 0xc0935a)
-  })
-  spread('tools', 9, 1.1, 1, (box, spent) => {
-    box(0, 0, 0, 1.6, 0.95, 0.6, spent ? 0x5d4630 : 0x2f7fae)
-    if (spent) return box(0, 0.6, 0, 1.6, 0.15, 0.75, 0x5d4630)
-    box(0, 0, 0.6, 1.65, 1, 0.22, 0x55a7d4)
-    box(0, -0.5, 0.35, 0.3, 0.1, 0.3, 0xffd569)
-  })
 }
 
 // Boxes the graphics card shapes by itself: one line of numbers for each, not
@@ -762,32 +991,56 @@ class Blocks {
     g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
     g.setAttribute('face', new T.Float32BufferAttribute(face, 1))
     g.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.02), 0.42)
-    const light = { value: new T.Color(1, 1, 1) }
-    const material = new T.ShaderMaterial({
-      uniforms: { light },
-      side: T.DoubleSide,
-      vertexShader: `
+    const place = `
 attribute vec4 spot,size;
-attribute vec3 tint;
-attribute float face;
-uniform vec3 light;
-varying vec3 col;
-void main(){
+vec3 place(){
   vec2 p=position.xy*size.xy*mix(size.w,1.,position.z);
   float c=cos(spot.w),s=sin(spot.w);
   vec3 at=vec3(spot.xy+vec2(p.x*c-p.y*s,p.y*c+p.x*s),spot.z+position.z*size.z);
-  col=tint*light*(face>3.5?1.:.64+.24*cos(spot.w+face*1.5707963+.5));
-  gl_Position=projectionMatrix*modelViewMatrix*vec4((at.x-${W / 2}.)*${U},(${H / 2}.-at.y)*${U},at.z*${U},1.);
-}`,
-      fragmentShader: `
-varying vec3 col;
+  return vec3((at.x-${W / 2}.)*${U},(${H / 2}.-at.y)*${U},at.z*${U});
+}
+`
+    const material = rig.join(
+      new T.ShaderMaterial({
+        uniforms: { ...rig.uniforms },
+        side: T.DoubleSide,
+        vertexShader:
+          place +
+          `
+attribute vec3 tint;
+attribute float face;
+uniform vec3 sunDir;
+uniform mat4 shadowMat;
+varying vec3 col,lands;
+varying vec4 tone;
+varying vec2 xy;
 void main(){
-  gl_FragColor=vec4(col,1.);
+  vec3 p=place();
+  // A side slopes back when the top is wider or narrower than the foot.
+  float turn=spot.w+(face-1.)*1.5707963,lean=face>3.5?0.:clamp((size.w-1.)*size.x*.5/max(size.z,.01),-3.,3.);
+  vec3 n=face>3.5?vec3(0.,0.,1.):normalize(vec3(cos(turn),-sin(turn),lean));
+  col=tint;
+  xy=vec2(p.x/${U}+${W / 2}.,${H / 2}.-p.y/${U});
+  tone=vec4(dot(n,sunDir),n.z,spot.z+position.z*size.z,0.);
+  lands=(shadowMat*vec4(p+n*(tone.x<0.?-1.:1.)*.18*${U},1.)).xyz;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+}`,
+        fragmentShader:
+          rig.common +
+          `
+varying vec3 col,lands;
+varying vec4 tone;
+varying vec2 xy;
+void main(){
+  vec3 light=mix(landCol,skyCol,tone.y*.5+.5);
+  if(tone.y<.6)light*=mix(.78,1.,smoothstep(0.,1.6,tone.z));
+  light+=sunCol*max(tone.x,0.)*sunny(lands)*overcast(xy)+lamps(xy,tone.z);
+  gl_FragColor=vec4(col*light,1.);
   #include <colorspace_fragment>
 }`,
-    })
-    // Night and day tint this the same way as every other part of the map.
-    material.color = light.value
+      }),
+    )
+    this.depth = blockDepth(place)
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = name
     this.tints = new Map()
@@ -844,6 +1097,99 @@ export function defences(board) {
     if (s) raise(s)
     batch.finish()
   }
+  const shades = [0, 0xa9632d, 0xb2a79a, 0x596971, 0x334356]
+  // What the player has put up in the open field, and what is only planned: pegs
+  // and string until a builder has been.
+  function pieces(s) {
+    for (const [key, p] of Object.entries(s.field?.pieces || {})) {
+      const [x, y] = middle(key),
+        angle = key[0] === 'v' ? Math.PI / 2 : 0,
+        c = Math.cos(angle),
+        a = Math.sin(angle),
+        put = (u, v, z, w, d, h, col, spin = 0, foot = 1) =>
+          batch.box(x + u * c - v * a, y + u * a + v * c, z, w, d, h, col, angle + spin, foot)
+      if (!p.done) {
+        plan(p.kind, put)
+        continue
+      }
+      if (p.kind === 'cabin') continue
+      const tier = p.tier,
+        left = p.hp / toughness(p.kind, tier),
+        col = p.drop ? 0xc96a4a : shades[tier],
+        tall = 1.75 + tier * 0.47
+      if (p.kind === 'wall') {
+        put(0, 0, 0, 4.1, 0.82, 0.5, 0x78695a)
+        for (let k = 0; k < 5; k++) {
+          // It loses its planks one by one as it is beaten down.
+          const gone = left < 0.8 - k * 0.17
+          put(-1.6 + k * 0.8, 0, 0.45, 0.76, 0.48, gone ? 0.5 + (k % 2) * 0.4 : tall + (k % 2 ? 0 : 0.3), col)
+        }
+        put(0, 0, 1.35, 4, 0.64, 0.22, 0x523728)
+        for (const u of [-2, 2]) put(u, 0, 0, 0.7, 0.9, tall + 0.7, 0x584533)
+      } else if (p.kind === 'gate') {
+        const top = 3.4 + tier * 0.4
+        for (const u of [-1.75, 1.75]) put(u, 0, 0, 0.75, 0.95, top, 0x4b3726)
+        put(0, 0, top - 0.5, 4.2, 0.55, 0.5, 0x4b3726)
+        put(0, 0, top, 1.6, 0.7, 0.5, 0xf2c84b)
+        // Both leaves ajar.
+        for (const e of [-1, 1])
+          put(e * 1.15, 0.42, 0.15, 1.1, 0.2, 2.2, tier > 1 ? col : 0x8a6238, -e * 0.75)
+      } else if (p.kind === 'tower') {
+        const top = 5.6 + tier * 0.5
+        for (const u of [-0.95, 0.95])
+          for (const v of [-0.95, 0.95]) put(u, v, 0, 0.36, 0.36, top + 1.9, tier > 1 ? col : 0x7d5b38)
+        put(0, 0, 0, 2.6, 2.6, 0.45, 0x78695a)
+        for (const z of [1.7, 3.6]) put(0, 0, z, 2.1, 2.1, 0.18, 0x523728)
+        put(0, 0, top - 0.3, 3, 3, 0.3, 0x8a6a45)
+        for (const [u, v, w, d] of [
+          [0, 1.35, 3, 0.18],
+          [0, -1.35, 3, 0.18],
+          [1.35, 0, 0.18, 3],
+          [-1.35, 0, 0.18, 3],
+        ])
+          put(u, v, top, w, d, 0.85, col)
+        put(0, 0, top + 1.8, 0.5, 0.5, 1.2, 0xc4553a, Math.PI / 4, 7)
+      } else {
+        // A tent, with its flap facing the field gate.
+        put(0, 0, 0, 3.3, 3.3, 0.1, 0xa98f66)
+        put(
+          0,
+          0,
+          0.1,
+          0.34,
+          0.34,
+          2.5,
+          [0xe9e2cf, 0x7f9c6a, 0xd9a35a, 0x6f8fa0][(key.length * 7 + key.charCodeAt(1)) % 4],
+          0,
+          9,
+        )
+        put(0, 1.28, 0.1, 0.9, 0.25, 1.1, 0x4a3b2c)
+        put(0, 0, 2.5, 0.12, 0.12, 0.6, 0x6f4a2c)
+      }
+    }
+  }
+  function plan(kind, put) {
+    const peg = 0xf4e7b8,
+      tape = 0xffc83d
+    if (kind === 'wall' || kind === 'gate') {
+      for (const u of [-1.9, 1.9]) put(u, 0, 0, 0.28, 0.28, 1.5, peg)
+      put(0, 0, 1.05, 3.8, 0.12, 0.2, tape)
+      if (kind === 'gate') for (const u of [-1.2, 1.2]) put(u, 0, 0, 0.2, 0.2, 2.6, tape)
+      return
+    }
+    const r = { tower: 1.2, tent: 1.6, cabin: 3.5 }[kind]
+    for (const [u, v] of [
+      [-r, -r],
+      [r, -r],
+      [r, r],
+      [-r, r],
+    ])
+      put(u, v, 0, 0.28, 0.28, 1.5, peg)
+    for (const s of [-1, 1]) {
+      put(0, s * r, 1.05, 2 * r, 0.12, 0.2, tape)
+      put(s * r, 0, 1.05, 0.12, 2 * r, 0.2, tape)
+    }
+  }
   function raise(s) {
     for (const {
       pos: [x, y],
@@ -853,7 +1199,9 @@ export function defences(board) {
       batch.box(x, y, 2, 0.65, 2.5, 0.2, 0xffefac)
       batch.box(x, y, 4, 2.55, 2.55, 2, 0xffb532, Math.PI / 4, 0)
     }
-    for (const { ids, line, gates } of s.yards || []) {
+    for (const { ids, line, gates, field: own } of s.yards || []) {
+      // Those in the open field are drawn a piece at a time.
+      if (own) continue
       for (const i of ids)
         for (const j of ids)
           if (i < j) {
@@ -923,10 +1271,11 @@ export function defences(board) {
         batch.box(x, y, 0, 1, 1, 2.6 + s.sites[id].wall * 0.5, 0x584533, angle)
       })
     }
+    pieces(s)
     // Where the walls have been beaten down, only the stumps are left.
     for (const b of board.buildings) {
       const q = s.sites[b.id]
-      if (!q.wall || q.integrity) continue
+      if (!q.wall || q.integrity || b.plot) continue
       const c = Math.cos(b.angle),
         a = Math.sin(b.angle)
       for (let k = 0; k < 18; k++) {
@@ -1002,22 +1351,26 @@ export function defences(board) {
 // Keep the static town batched. Reuse the actual triangles for a lit overlay
 // so the chimney, walls, roof and chapel tower follow every map transform.
 function buildingMarkers(root, town, buildings, first) {
-  const geo = town.geometry.attributes
-  function glow(positions, colours) {
+  const geo = town.geometry.attributes,
+    linear = Array.from({ length: 256 }, (_, n) => (n / 255) ** 2.2)
+  function glow(positions, colours, normals) {
     const model = new T.BufferGeometry()
     model.setAttribute('position', new T.BufferAttribute(positions, 3))
-    // Preserve the pre-shaded faces and dark windows, even at night.
+    // Keep one side darker than another and the windows dark, even at night.
     const shade = new Float32Array(positions.length)
     for (let j = 0; j < shade.length; j += 3) {
-      const intensity = (colours[j] + colours[j + 1] + colours[j + 2]) / 3
+      const k = (j / 3) * 4,
+        side = shadeOf(normals[k] / 127, normals[k + 1] / 127, normals[k + 2] / 127),
+        intensity = (side * (linear[colours[k]] + linear[colours[k + 1]] + linear[colours[k + 2]])) / 3
       shade.fill(Math.min(1.35, 0.12 + Math.sqrt(intensity) * 1.55 + positions[j + 2] * 7), j, j + 3)
     }
     model.setAttribute('color', new T.BufferAttribute(shade, 3))
     return model
   }
   const houses = buildings.map((b, i) => {
-    const range = [(i ? buildings[i - 1].end : first) * 3, b.end * 3]
-    return glow(geo.position.array.subarray(...range), geo.color.array.subarray(...range))
+    const range = [i ? buildings[i - 1].end : first, b.end],
+      part = (name) => geo[name].array.subarray(...range.map((k) => k * geo[name].itemSize))
+    return glow(part('position'), part('color'), part('nor'))
   })
   const shapes = [...houses]
   const rim = new T.PlaneGeometry(1, 1)
@@ -1076,7 +1429,7 @@ function buildingMarkers(root, town, buildings, first) {
     // Something else stands there now, or the old house is back.
     reshape(id, v) {
       if (shapes[id] !== houses[id]) shapes[id].dispose()
-      shapes[id] = v ? glow(v.pos, v.rgb) : houses[id]
+      shapes[id] = v ? glow(v.pos, v.rgb, v.nor) : houses[id]
       for (const m of [selected, ...aim]) if (m.group.visible && m.group.userData.id === id) m.show(id)
     },
     clearHover,
@@ -1164,7 +1517,7 @@ export function interiors(board) {
       }
       for (let k = 0; k < rank; k++) part(-0.48 + k * 0.24, 0.47, 0, 0.15, 0.12, 0.12, 0xffd063)
     })
-    model = batch.finish()
+    model = batch.finish(indoors())
     model.name = 'Facility interior'
     root.add(model)
   }

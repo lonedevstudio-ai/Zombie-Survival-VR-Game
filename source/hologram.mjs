@@ -424,8 +424,19 @@ export function paintSign(c, { now, message, paused, speed, sleeping, bell, rest
   }
   chip(now.night ? 'moon' : 'sun', now.label.replace(' · ', ', '), '', true)
   chip('zombie', now.zombies + (now.zombies === 1 ? ' zombie' : ' zombies'))
-  // The bar at the near edge has the rest.
-  for (const g of now.goods) if (['stone', 'metal'].includes(g.icon)) chip(g.icon, String(g.n), g.tone)
+  // Buildings held, out of the most there can be, in the right-hand corner.
+  const held = now.claimed + '/' + now.most
+  c.font = font(34, true)
+  const corner = w - 40 - width(c, held) - 48
+  drawGlyph(c, 'shelter', corner + 20, 56, 0.86, '#8fd3d3')
+  write(c, held, corner + 48, 68, 34, white, 200, true)
+  rects.push({ row: 'held', x: corner - 14, y: 8, w: w - corner, h: 92 })
+  // The bar at the near edge has the rest. These give way if it gets crowded.
+  for (const g of now.goods)
+    if (['stone', 'metal'].includes(g.icon)) {
+      c.font = font(34)
+      if (x + 48 + width(c, String(g.n)) < corner - 16) chip(g.icon, String(g.n), g.tone)
+    }
   c.fillStyle = '#2f7484'
   c.fillRect(34, 98, w - 68, 2)
   // What to look at next. Pressing it goes there.
@@ -600,4 +611,23 @@ export function paintWatch(c, now, alert) {
     drawGlyph(c, icon, x, 178, 0.86, tone ? color : '#8fd3d3')
     write(c, String(n), x, 232, 34, color, 80, true, 'center')
   })
+}
+
+// The plate behind the switch beside the sign. The lever itself is solid.
+export const SWITCH = { width: 176, height: SIGN.height }
+export function paintSwitch(c, around) {
+  const { width: w, height: h } = SWITCH
+  c.save()
+  c.clearRect(0, 0, w, h)
+  glass(c, w, h, 24)
+  for (const [kind, label, y] of [
+    ['room', 'AR', 50],
+    ['hell', 'VR', h - 24],
+  ])
+    write(c, label, w / 2, y, 36, around === kind ? chosen : muted, 120, true, 'center')
+  plate(c, w / 2 - 21, 66, 42, h - 132, 21)
+  c.fillStyle = '#04141c'
+  c.fill()
+  c.restore()
+  return [{ row: 'world', x: 0, y: 0, w, h }]
 }

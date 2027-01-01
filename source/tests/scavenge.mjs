@@ -1,4 +1,5 @@
 // What buildings hold, how it gets home, and how people are fed.
+import { places, PLOT } from '../zones.mjs'
 import assert from 'node:assert/strict'
 import { loot, likely, holds, nest, typeOf, types, resources, mealsIn, MEAL } from '../economy.mjs'
 import { spec, lock, count, beds, population } from '../rules.mjs'
@@ -17,7 +18,8 @@ Date.now = () => seed
     return n / 200
   }
   const kinds = new Set()
-  for (let id = 0; id < B.length; id++) {
+  // Everything but the cabins people put up for themselves.
+  for (let id = 0; id < PLOT; id++) {
     kinds.add(typeOf(id))
     for (const rooms of [false, true])
       for (let salt = 0; salt < 60; salt++)
@@ -30,7 +32,7 @@ Date.now = () => seed
     for (const k of Object.keys(sample(id, { rooms: true }))) assert(holds(id, k), typeOf(id) + ' ' + k)
     assert.match(likely(id), /^[a-z ,]+ and [a-z ]+$/)
   }
-  assert.deepEqual([...kinds].sort(), [...types].sort())
+  assert.deepEqual([...kinds].sort(), [...types, ...new Set(places.map((p) => p.type))].sort())
   assert(total(1, { size: 78 }) > 1.4 * total(1), 'size')
   assert.deepEqual(sample(4), sample(4))
   assert.notDeepEqual(sample(4), sample(4, { salt: 8 }))

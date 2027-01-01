@@ -24,6 +24,9 @@ import { STEPS_HEARD } from './behaviour.mjs'
 import { WIN, FLOOR, LAST_STAND } from './mindset.mjs'
 import { TABLE, WANTED, load } from './town.mjs'
 import { LIGHT, SHORT, KEEPS, ROT, STAY } from './trade.mjs'
+import { PLOT, PLOTS, zones, places } from './zones.mjs'
+import { SURVIVORS, ZOMBIES } from './layout.mjs'
+import { kinds as pieces, tiers, price, toughness, effort, SLEEPS, WORN } from './field.mjs'
 
 const percent = (n) => +(n * 100).toFixed(2) + '%'
 const sections = []
@@ -47,7 +50,9 @@ const lower = (s) => s[0].toLowerCase() + s.slice(1)
 section(
   'start',
   'Your first days',
-  'Daylight runs from 06:00 to 20:00 and lasts ten minutes at normal speed. Night lasts seven. After dark the streets fill up with zombies, and a few more may roam after every dawn, up to 300.',
+  'Daylight runs from 06:00 to 20:00 and lasts ten minutes at normal speed. Night lasts seven. After dark the streets fill up with zombies, and a few more may roam after every dawn, up to ' +
+    ZOMBIES +
+    '. The more people you have, the more zombies come.',
   [
     card(
       'Make a first base',
@@ -98,6 +103,7 @@ section(
   [
     card('Quest controllers', 'Point with either hand. A dot shows where you are aiming.', [
       ['Trigger', 'Choose what the dot is on. You can also touch it with a fingertip'],
+      ['Hold the trigger', 'With a wall in hand, draws a row of them in the open field'],
       ['Hold still', 'Keep the dot on a roof for 0.6 seconds to open it. Options can turn this off'],
       ['Grip', 'Squeeze near the map to pick it up. Use both hands to resize it'],
       ['Grip on a menu', 'Point at a menu and squeeze to move it'],
@@ -109,7 +115,7 @@ section(
     ]),
     card('Bare hands', 'Put the controllers down and the headset follows your hands instead.', [
       ['Pinch', 'Choose what the dot is on'],
-      ['Fingertip', 'Tap a roof or a button'],
+      ['Fingertip', 'Tap a roof or a button, or draw walls on the open field'],
       ['Fist', 'Close your hand beside the map to pick it up. Use both to resize it'],
       ['Watch', 'Tap your wrist to open the menu'],
     ]),
@@ -126,6 +132,7 @@ section(
     card('Phone', 'Choose any roof to see what you can do there.', [
       ['Drag', 'Move the map'],
       ['Pinch', 'Zoom, and twist to turn it'],
+      ['With a piece in hand', 'One finger puts it down in the open field, and two move the map'],
     ]),
     card('Mouse and keyboard', 'Point at a roof for its name, and click to open it.', [
       ['Drag', 'Move the map. Hold Shift to turn it'],
@@ -259,15 +266,90 @@ section(
   'scavenging',
   'Scavenging',
   'Every building can be searched. A first look takes 6 seconds. Going through every room takes 18 more, finds half as much again, and may turn up something rare. Bigger buildings hold more, and those with zombies in them hold half as much again. Finds stay put for a minute and a half in case you want the building, then free people carry them to your nearest base.',
-  types.map((name) => {
+  [...types, ...new Set(places.map((p) => p.type))].map((name) => {
     const [plain, rare] = finds[name],
-      ids = Array.from({ length: 46 }, (_, id) => id).filter((id) => typeOf(id) === name)
+      hiding = places.filter((p) => p.type === name).reduce((n, p) => n + p.people, 0),
+      ids = Array.from({ length: PLOT }, (_, id) => id).filter((id) => typeOf(id) === name)
     return card(name, '', [
       ['Usually', list(Object.keys(plain).map((k) => (k in hands ? word(k) + 's' : slug(k).toLowerCase())))],
       ['Perhaps', list(rare.map((b) => describe(b)))],
       ['Zombies inside', ids.some(nest) && 'At the start, in all of them'],
+      ['People hiding', hiding && String(hiding)],
     ])
   }),
+)
+section(
+  'country',
+  'Round the village',
+  'The map is more than twice the size of the village. Every place outside it has a signpost. Press one, or choose Buildings, then Places to go, to see what is there and to say how many people should gather there. They fetch whatever you are shortest of, until you tell them to stop.',
+  zones
+    .filter((z) => z.key !== 'field')
+    .map((z) => {
+      const inside = places.filter((p) => p.zone === z.key),
+        people = inside.reduce((n, p) => n + p.people, 0),
+        nests = inside.reduce((n, p) => n + p.nest, 0),
+        sleeps = inside.reduce((n, p) => n + p.beds, 0)
+      return card(z.title, z.says, [
+        ['To gather', list(z.gives.map((k) => kinds[k].many))],
+        ['Buildings', inside.length && list([...new Set(inside.map((p) => p.type))])],
+        ['Zombies indoors', nests && nests + ' to begin with'],
+        [
+          'People hiding',
+          people && people + '. They join you once their building is searched, if there are beds',
+        ],
+        ['Beds', sleeps && sleeps + ', once you hold all of it'],
+      ])
+    }),
+)
+section(
+  'field',
+  'The open field',
+  'South of the village is an empty field, laid out in squares four metres wide. Choose a piece on its page, then press where it should go. Hold and draw for a whole row of walls. A ghost shows where it will stand, green where it fits and red where it does not. Anybody free then fetches the materials from your nearest base and builds it.',
+  [
+    ...Object.entries(pieces).map(([k, v]) =>
+      card(
+        v.title,
+        {
+          wall: 'Stops zombies, once the ring goes all the way round. Until then it is only something to walk round.',
+          gate: 'Your people go through it. Zombies cannot. If you close a ring without one, a piece of it is made into a gate.',
+          tower: 'Goes on a corner. Everybody defending the walls it stands on reaches further.',
+          tent: 'Sleeps ' + SLEEPS + ', as long as there are walls all round it.',
+          cabin:
+            'A building like any other, which counts towards the most you can hold. Give it work, or make it your main settlement. Its walls are the ones you put round it. There is room for ' +
+            PLOTS +
+            '.',
+        }[k],
+        [
+          ['Uses', bag(price(k))],
+          ['Takes', seconds(+effort(k, 1).toFixed(1)) + ', for one builder'],
+        ],
+        'Pieces',
+      ),
+    ),
+    ...tiers.slice(1).map((t, i) =>
+      card(
+        t.title,
+        i ? '' : 'What everything is built in to begin with.',
+        [
+          ['A wall', bag(price('wall', i + 1)) + ', ' + Math.round(toughness('wall', i + 1)) + ' strength'],
+          ['A gate', bag(price('gate', i + 1)) + ', ' + Math.round(toughness('gate', i + 1)) + ' strength'],
+          ['A tower', bag(price('tower', i + 1))],
+          ['Study first', t.study && studies[t.study].label],
+        ],
+        'Strength',
+      ),
+    ),
+    card(
+      'Stronger walls',
+      'Rebuild every wall, on the page for the field, has builders change one piece after another. The old one stands until the new one is ready, so there is never a gap.',
+    ),
+    card(
+      'Mending and moving',
+      'A wall below ' +
+        percent(WORN) +
+        ' of its strength is mended without being asked, and one that has been knocked down is built again. Take away forgets a plan, or takes a finished piece down and gives back half of what it cost. Cabins stay where they are.',
+    ),
+  ],
 )
 section(
   'stores',
@@ -361,7 +443,11 @@ section(
     ),
     card(
       'Groups',
-      'Survivors, then Groups, puts people together. They move, run and shelter as one. When a member has a job, whoever is free goes along, and each helper adds half as much work again.',
+      'Survivors, then Groups, puts people together. Plus and minus there add and remove groups, up to twenty. They move, run and shelter as one. When a member has a job, whoever is free goes along, and each helper adds half as much work again.',
+    ),
+    card(
+      'Scavenging',
+      'Open a survivor or a group and choose Go and scavenge. By day they go through the buildings within 60 metres of your bases, one after another, and carry home what they find once a base has walls. A group does each building together. They keep out of any with zombies inside, and stop when everything close is searched or you give them another order.',
     ),
     card(
       'Who is where',
@@ -412,9 +498,9 @@ section(
     ]),
     card(
       'Gathering',
-      'Trees, rocks, crops and the rest are out on the map. Press one, and somebody free goes to it, works, and carries what they get to your nearest base. Press it again to call them off. Up to ' +
+      'Trees, rocks, crops and the rest are out on the map, in the village and further out. Press one, and somebody free goes to it, works, and carries what they get to your nearest base. Press it again to call them off. Up to ' +
         WANTED +
-        ' can be marked at once. Each is used up, leaves something behind, and grows back in a game day.',
+        ' can be marked at once. Each is used up, leaves something behind, and grows back in a game day. Crops are the exception. Once picked they are gone for good, and traders bring no food, so build a farm before they run out.',
     ),
     ...Object.values(kinds).map((k) =>
       card(
@@ -424,7 +510,7 @@ section(
           ['Gives', k.n + ' ' + k.good.toLowerCase()],
           ['Takes', seconds(k.sec) + ', and the walk there and back'],
           ['Leaves', k.rest],
-          ['Back in', 'One game day'],
+          ['Back in', k.once ? 'Never' : 'One game day'],
         ],
         'On the map',
       ),
@@ -629,7 +715,9 @@ section(
     ),
     card(
       'Settings',
-      'Options, then Families, sets whether there are children at all, how likely they are, how fast they grow up, and how many people can live here, up to 36. Lowering a limit never removes anyone.',
+      'Options, then Families, sets whether there are children at all, how likely they are, how fast they grow up, and how many people can live here, up to ' +
+        SURVIVORS +
+        '. How many you begin with is on the New game page. Lowering a limit never removes anyone.',
     ),
   ],
 )

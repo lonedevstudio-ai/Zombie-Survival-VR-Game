@@ -1,7 +1,11 @@
-import { nodes, edges, exits, distance, CHURCH, SURVIVORS, N, ZOMBIES, randomSeed } from './layout.mjs'
+import { nodes, edges, exits, distance, CHURCH, SURVIVORS, N, ZOMBIES, W, H, randomSeed } from './layout.mjs'
 import { stepMotion, FIELDS as F, DT } from './motion.mjs'
 const L = nodes.length,
-  TOLL = 300
+  TOLL = 300,
+  // How far off a base draws the ones that are wandering, in metres.
+  CALL = 110,
+  // Squares two metres across, for finding who is close by.
+  COLS = W / 2
 export const paths = nodes.map((_, i) =>
   Float64Array.from(nodes, (_, j) => (i === j ? 0 : exits[i].includes(j) ? distance(i, j) : Infinity)),
 )
@@ -11,6 +15,10 @@ for (let k = 0; k < L; k++)
       paths[i][j] = Math.min(paths[i][j], paths[i][k] + paths[k][j])
     }
 const supply = [1, 3, 6, 8, 11, 14, 16, 19, 21, 23, 25, 32, 37]
+// The most anybody turns in a tenth of a second, and the same angle within half a
+// turn either way. Kept just short of it, because whole turns mean something.
+const QUICK = 0.85,
+  wrap = (a) => Math.max(-3.14, Math.min(3.14, Math.atan2(Math.sin(a), Math.cos(a))))
 export const flags = { FORAGE: 0, FLEE: 1, ROAM: 2, HUNT: 3, SOUND: 4 }
 // A zombie runs only while it can see someone. Unseen, it shambles.
 export const SHAMBLE = 0.93,
@@ -30,15 +38,24 @@ export class VillageSim {
     this.bars = new Map()
     // Streets beside occupied bases, and how often a wandering zombie picks one.
     this.beacons = []
-    // Blows, shots and bites since the last picture: kind, x, y.
+    // Blows, shots, bites and deaths since the last picture. Six to each: kind, x,
+    // y, which way, who, and how far.
     this.events = []
+    // The way everybody is drawn facing, which takes a moment to catch up with
+    // the way they have turned.
+    this.turned = new Float32Array(N)
+    // What a survivor is busy with, for the picture. See ACTS in crowd.mjs.
+    this.doing = null
     this.pull = 0
     this.normal = () => Math.sqrt(-2 * Math.log(1 - this.rand())) * Math.cos(2 * Math.PI * this.rand())
     this.data = new Float64Array(F * N)
     // 2 m buckets for local avoidance. One link per agent, no all-pairs zombie scan.
-    this.head = new Int16Array(96 * 64)
+    this.head = new Int16Array(COLS * (H / 2) + 2 * COLS)
     this.next = new Int16Array(N)
     this.neighbors = new Uint16Array(N)
+    this.px = new Float64Array(SURVIVORS)
+    this.py = new Float64Array(SURVIVORS)
+    this.who = new Int32Array(SURVIVORS)
     this.separation = new Float32Array(N * 2)
     this.agents = Array.from({ length: N }, (_, i) => {
       const [a, b] = edges[(i * 13 + 4) % edges.length]
@@ -110,16 +127,29 @@ export class VillageSim {
   toll(a, b, t) {
     return this.bars.get(a * L + b)?.some((at) => at > t) ? TOLL : 0
   }
-  wander() {
+  // Where to shamble off to next, from this street corner. Some head for a base,
+  // but only if there is one close enough to have heard of.
+  wander(from) {
     const near = this.beacons
-    return near.length && this.rand() < this.pull
-      ? near[Math.floor(this.rand() * near.length)]
-      : Math.floor(this.rand() * L)
+    if (near.length && this.rand() < this.pull) {
+      const k = near[Math.floor(this.rand() * near.length)]
+      if (distance(from, k) < CALL) return k
+    }
+    return Math.floor(this.rand() * L)
   }
   // Snapshot the entire population before making decisions to avoid update-order bias.
   plan() {
     const d = this.data,
-      all = this.agents
+      all = this.agents,
+      { px, py, who } = this
+    // Whoever is out in the open, for the zombies to look for.
+    let open = 0
+    for (let t = 0; t < this.people; t++) {
+      if (all[t].safe) continue
+      px[open] = d[t * F]
+      py[open] = d[t * F + 1]
+      who[open++] = t
+    }
     for (let i = 0; i < this.count; i++) {
       const h = all[i],
         j = i * F,
@@ -130,11 +160,13 @@ export class VillageSim {
       }
       let best = friendly ? 16 * 16 : this.see * this.see,
         near = -1
-      for (let t = friendly ? this.people : 0, end = friendly ? this.count : this.people; t < end; t++) {
-        if (all[t].safe) continue
-        const x = d[t * F] - d[j],
-          y = d[t * F + 1] - d[j + 1],
+      for (let n = friendly ? this.people : 0, end = friendly ? this.count : open; n < end; n++) {
+        const t = friendly ? n : who[n]
+        if (friendly && all[t].safe) continue
+        const x = (friendly ? d[t * F] : px[n]) - d[j],
+          y = (friendly ? d[t * F + 1] : py[n]) - d[j + 1],
           r = x * x + y * y
+        if (r >= best) continue
         // A nearby noise or movement in their forward arc can alert a
         // zombie. Neither bypasses solid walls.
         // It keeps its eyes on the person it is already chasing.
@@ -175,7 +207,7 @@ export class VillageSim {
       } else if (h.disperse > this.tick) {
         h.mode = flags.ROAM
         h.speed = 1.45
-        if (h.goal === h.a) h.goal = this.wander()
+        if (h.goal === h.a) h.goal = this.wander(h.a)
       } else if (this.noiseUntil > this.tick && (near < 0 || best > 36)) {
         h.mode = flags.SOUND
         h.goal = this.lure
@@ -193,10 +225,11 @@ export class VillageSim {
         h.speed = SHAMBLE
         // Having lost someone, it shambles on to where it saw them last.
         if (old === flags.HUNT && h.last >= 0) h.goal = h.last
-        else if (old !== h.mode || h.goal < 0 || h.goal === h.a) h.goal = this.wander()
+        else if (old !== h.mode || h.goal < 0 || h.goal === h.a) h.goal = this.wander(h.a)
       }
       if (!friendly) h.speed *= this.zombieSpeed * (h.baseSpeed || 1)
-      if (!friendly && this.ground && this.offRoad(i, h, h.mode === flags.HUNT ? near : -1)) continue
+      const wall = h.mode === flags.ROAM && h.disperse <= this.tick ? h.siege : null
+      if (!friendly && this.ground && this.offRoad(i, h, h.mode === flags.HUNT ? near : -1, wall)) continue
       // Reverse mid-street if a threat or goal moves behind us.
       if (this.tick % 4 === 0 || old !== h.mode) {
         const length = distance(h.a, h.b)
@@ -233,14 +266,15 @@ export class VillageSim {
   }
   // Leave the street to run straight at a visible survivor, then walk back to
   // the nearest street once they are out of sight. Returns false on the road.
-  offRoad(i, h, target) {
+  // `wall` is somewhere to go instead: a stretch of fence it has set its mind on.
+  offRoad(i, h, target, wall) {
     const d = this.data,
       j = i * F,
       map = this.ground,
       p = [d[j], d[j + 1]]
     let to
-    if (target >= 0) {
-      const q = [d[target * F], d[target * F + 1]]
+    if (target >= 0 || wall) {
+      const q = target >= 0 ? [d[target * F], d[target * F + 1]] : wall
       if (map.clear(...p, ...q, true)) {
         h.trail = null
         to = q
@@ -249,7 +283,11 @@ export class VillageSim {
         if (!h.trail?.chase || !h.trail.steps.length || this.tick >= h.trail.until)
           h.trail = { chase: true, steps: map.plan(p, q, []), until: this.tick + 10 + (i % 5) }
         to = h.trail.steps[0]
-        if (!to) return !!h.free && this.hold(j)
+        if (!to) {
+          // There is no way to it.
+          h.siege = null
+          return !!h.free && this.hold(j)
+        }
       }
       h.free = true
     } else {
@@ -268,7 +306,10 @@ export class VillageSim {
       n = Math.hypot(dx, dy)
     if (h.trail?.steps.length && n < 0.5) h.trail.steps.shift()
     // Stop at arm's length instead of standing on the survivor.
-    const pace = target >= 0 && !h.trail ? Math.min(h.speed, Math.max(0.05, (n - 0.8) / DT)) : h.speed
+    const pace =
+      (target >= 0 || wall) && !h.trail
+        ? Math.min(h.speed, Math.max(target >= 0 ? 0.05 : 0, (n - (target >= 0 ? 0.8 : 0.1)) / DT))
+        : h.speed
     d[j + 5] = (dx / Math.max(n, 0.001)) * pace
     d[j + 6] = (dy / Math.max(n, 0.001)) * pace
     d[j + 7] = pace
@@ -312,8 +353,8 @@ export class VillageSim {
       if (this.agents[i].busy) continue
       const x = d[i * F],
         y = d[i * F + 1],
-        b = (x >> 1) + 96 * (y >> 1)
-      for (let row = b - 96; row <= b + 96; row += 96)
+        b = (x >> 1) + COLS * (y >> 1)
+      for (let row = b - COLS; row <= b + COLS; row += COLS)
         for (let k = row - 1; k <= row + 1; k++) {
           for (let j = head[k]; j >= 0; j = next[j]) {
             const dx = x - d[j * F],
@@ -407,13 +448,17 @@ export class VillageSim {
     stepMotion(this.active, this.normal)
     this.commit()
   }
+  event(kind, x, y, angle = 0, who = 0, far = 0) {
+    this.events.push(kind, x, y, angle, who, far)
+  }
   snapshot(people, zombies) {
     let fleeing = 0,
       hunting = 0
     for (let i = 0; i < this.count; i++) {
       const j = i * F,
-        k = i < this.people ? i * 4 : (i - this.people) * 4
-      const out = i < this.people ? people : zombies
+        own = i < this.people,
+        k = own ? i * 4 : (i - this.people) * 4
+      const out = own ? people : zombies
       out[k] = this.data[j]
       out[k + 1] = this.data[j + 1]
       const a = this.agents[i],
@@ -421,9 +466,15 @@ export class VillageSim {
         vy = this.data[j + 3]
       // Whoever stops goes on facing the same way.
       if (vx || vy) a.facing = Math.round(Math.atan2(-vy, vx) * 100) / 100
-      out[k + 2] = a.facing || 0
+      const off = wrap((a.facing || 0) - this.turned[i]),
+        turn = wrap(this.turned[i] + (a.dead || a.riseUntil ? off : Math.max(-QUICK, Math.min(QUICK, off))))
+      this.turned[i] = turn
+      // Whole turns on top of that say what they are doing. They face the same
+      // way for it, so nothing else has to know.
+      const act = a.dead ? 0 : own ? this.doing?.(i) || 0 : a.hold > this.tick ? 1 : a.grip >= 0 ? 2 : 0
+      out[k + 2] = turn + 2 * Math.PI * act
       // 5 is a survivor striking, or a zombie reeling from it.
-      const busy = i < this.people ? a.swing > this.tick : a.stun > this.tick
+      const busy = own ? a.swing > this.tick : a.stun > this.tick
       const now = a.dead
         ? -1
         : a.riseUntil
@@ -433,7 +484,7 @@ export class VillageSim {
             : a.mode
       // Anyone indoors is off the map. Below -1 is what they are doing in there,
       // for when the roof is off.
-      const mode = (out[k + 3] = i < this.people && !a.dead && a.inside >= 0 ? -2 - now : now)
+      const mode = (out[k + 3] = own && !a.dead && a.inside >= 0 ? -2 - now : now)
       if (mode === 1) fleeing++
       if (mode === 3) hunting++
     }

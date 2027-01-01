@@ -1,4 +1,5 @@
 // Controllers, pointing, menus, the sign and the map, one behaviour at a time.
+import { FIT } from '../layout.mjs'
 import assert from 'node:assert/strict'
 import { sheet } from '../rows.mjs'
 import {
@@ -77,6 +78,7 @@ for (const i of [0, 1]) {
   grip.value = 0
   step()
   for (const b of board.buildings) {
+    if (b.absent) continue
     aim(i, roof(b), down())
     step()
     assert(hover.visible && hover.userData.id === b.id, 'hover ' + b.id)
@@ -370,6 +372,8 @@ const info = (more) => ({
     short: 'Day 1 · 09:10',
     people: 5,
     zombies: 5,
+    claimed: 1,
+    most: 5,
     goods: ['wood', 'stone', 'metal', 'food', 'water'].map((icon) => ({ key: icon, icon, n: 9 })),
   },
   alerts: [],
@@ -427,7 +431,9 @@ step()
   }
   after(4)
   assert.deepEqual(after(4), [0, 0], 'nothing new')
-  assert.deepEqual(after(4, {}, { free: 3, armed: 4, claimed: 2 }), [0, 0], 'nothing that is on them')
+  assert.deepEqual(after(4, {}, { free: 3, armed: 4 }), [0, 0], 'nothing that is on them')
+  assert.deepEqual(after(4, {}, { claimed: 2 }), [1, 0], 'the count of buildings')
+  after(4)
   // Totals wait for a pause. A dozen kills in three seconds is one new picture.
   let n = 0
   for (let k = 0; k < 12; k++) n += after(0.25, { log: 'Kill ' + k }, { zombies: 40 - k })[0]
@@ -612,7 +618,7 @@ step(5)
 right.gamepad.axes[2] = 0
 assert(at().q.angleTo(was.q) < 1e-6, 'a worn stick does not drift')
 press(left.gamepad.buttons[4])
-close(root.scale.x, 1)
+close(root.scale.x, FIT)
 console.log('Thumbsticks turn, zoom and slide within reach')
 
 // ------------------------------------------------------- the system menu, sleep

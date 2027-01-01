@@ -1,5 +1,6 @@
 // A headset made of numbers: two controllers or two bare hands, a head, and the
 // real map, menus and pointing code. Nothing is drawn.
+import { W, H, U } from '../layout.mjs'
 import * as T from '../three.mjs'
 import { immersive } from '../xr.mjs'
 import { controllers } from '../controls.mjs'
@@ -152,7 +153,7 @@ export function spot(name, part = null, on = 'Alderwick hologram') {
   )
 }
 export const roof = (b, up = 0) =>
-  root.localToWorld(new V((b.x - 96) * 0.003, (64 - b.y) * 0.003, (b.height * up) / 1000))
+  root.localToWorld(new V((b.x - W / 2) * U, (H / 2 - b.y) * U, (b.height * up * U) / 3))
 export const down = () => new V(0, 0, -1).transformDirection(root.matrixWorld)
 // Native Quest aim: the browser gives a ray that does not depend on the fingers.
 export function aim(i, at, way, away = 0.25) {

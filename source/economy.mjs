@@ -5,25 +5,25 @@ export const levels = {
   // sight: how far a zombie can see. growth: how many more may roam each dawn.
   // gap: ticks before a fallen zombie is replaced on the first day. dusk: ticks
   // for the streets to fill up after dark. armed: people who set out with a weapon.
-  Easy: { people: 5, zombies: 5, speed: 1, damage: 1, sight: 16, growth: 3, gap: 1200, dusk: 3000, armed: 2 },
+  Easy: { people: 5, zombies: 8, speed: 1, damage: 1, sight: 16, growth: 4, gap: 1200, dusk: 3000, armed: 2 },
   Normal: {
     people: 8,
-    zombies: 15,
+    zombies: 24,
     speed: 1,
     damage: 1,
     sight: 18,
-    growth: 5,
+    growth: 7,
     gap: 800,
     dusk: 1800,
     armed: 3,
   },
   Hard: {
     people: 12,
-    zombies: 40,
+    zombies: 50,
     speed: 1.25,
     damage: 1.25,
     sight: 21,
-    growth: 7,
+    growth: 9,
     gap: 400,
     dusk: 3000,
     armed: 5,
@@ -35,44 +35,10 @@ export const refill = (level, night, cap) =>
   Math.round(
     night ? Math.max(12, levels[level].dusk / cap) : (levels[level].gap * levels[level].zombies) / cap,
   )
-export const names = [
-  'Mae',
-  'Arthur',
-  'Jude',
-  'Priya',
-  'Finn',
-  'Nina',
-  'Cal',
-  'Rosa',
-  'Ezra',
-  'Bea',
-  'Tom',
-  'Ada',
-  'Mo',
-  'Kim',
-  'Ash',
-  'Pat',
-  'Lucy',
-  'Lin',
-  'Jay',
-  'Sam',
-  'Eli',
-  'Vic',
-  'Robin',
-  'Ali',
-  'Anya',
-  'Joel',
-  'Ben',
-  'Sky',
-  'Gus',
-  'Mel',
-  'Dan',
-  'Jo',
-  'Leo',
-  'Ian',
-  'Eve',
-  'Kit',
-]
+export const names =
+  'Mae Arthur Jude Priya Finn Nina Cal Rosa Ezra Bea Tom Ada Mo Kim Ash Pat Lucy Lin Jay Sam Eli Vic Robin Ali Anya Joel Ben Sky Gus Mel Dan Jo Leo Ian Eve Kit Zoe Owen Isla Hugo Tara Reed Nora Omar Ivy Seth Lena Kofi Ruth Theo Hana Cole Maya Luis Greta Dev Faye Abel Yara Finch Cleo Ravi Edie Bram Tess Nico Wren Amir Della Ross Suki Otis Lola Jonah Petra Ken Ines Miles Rhea Tariq Fern Alec Mina Cyrus Joan Hector Lara Idris Opal Dean Yuki Boris Kaya Neil Iris Emil Dora Rory Salma Felix Peg Anton Bess Kwame Jess Viktor Alma Dale Noor Curtis Myra Levi Gwen Tomas Elsa Hank Zara Ned Freya Paulo Vera Craig Lila Mateo Hope Ivan Thea Rex Nadia Clive Pearl Sven Asha Gil Marta Duke Sana Barney Willa Rashid Coral Lars Etta Marco Bella Enzo Jade Stan Aisha Ralph June Milo Farah Doug Skye Andre Heidi Roman Lottie Basil Ximena Glen Olga Tyrone Daisy Karim Trudy Axel Carmen Wade Mabel Hiro Selma Ferdy Ruby Conor Nell Jamal Agnes Piers Violet Sergei Dawn Luca Hazel Imran Bonnie Clark Tilda Yusuf Flora Dex Polly Malik Rowan Sylvie Brock Kira Gareth Maud'.split(
+    ' ',
+  )
 const originalResources = [
   'Wood',
   'Stone',
@@ -167,6 +133,7 @@ const oldSectors = [
   },
 ]
 import { populate, facilities, slug } from './catalog.mjs'
+import { places, FIRST, isPlot } from './zones.mjs'
 export const resources = populate(oldSectors, originalResources)
 export const sectors = facilities
 export const defences = [
@@ -188,11 +155,18 @@ export const types = [
   'Lodge',
   'Mill',
 ]
-export const title = (id, site) =>
-  (sectors[site?.sector]?.title || typeOf(id)) + ' ' + String(id + 1).padStart(2, '0')
+// There is only one hospital, so that needs no number. There are nine barns.
+const alone = (id) => places[id - FIRST] && places.filter((p) => p.type === typeOf(id)).length === 1
+export const title = (id, site) => {
+  const work = sectors[site?.sector]?.title
+  if (!work && alone(id)) return typeOf(id)
+  return (work || typeOf(id)) + ' ' + String(id + 1).padStart(2, '0')
+}
 // Which buildings have zombies inside when the game begins, and how many.
-export const nest = (id) => (id > 2 && id % 3 === 0 ? 1 + (id % 4) : 0)
-export const typeOf = (id) => types[id === 0 ? 0 : 1 + ((id - 1) % 9)]
+export const nest = (id) =>
+  id >= FIRST ? places[id - FIRST]?.nest || 0 : id > 2 && id % 3 === 0 ? 1 + (id % 4) : 0
+export const typeOf = (id) =>
+  places[id - FIRST]?.type || (isPlot(id) ? 'Cabin' : types[id === 0 ? 0 : 1 + ((id - 1) % 9)])
 // What is lying about in each kind of building, and what might turn up when
 // someone goes through every room.
 export const finds = {
@@ -212,6 +186,79 @@ export const finds = {
     [{ Weapons: 1, Ammo: 6 }, { Armour: 1 }, { Melee: 2, Rations: 4 }],
   ],
   Mill: [{ Planks: 6, Metal: 5, Stone: 6, Charcoal: 4 }, [{ Steel: 3 }, { Tools: 4 }, { Gunpowder: 5 }]],
+  // Out in the country. The big ones hold several times this.
+  'Ranger station': [
+    { Herbs: 4, Cloth: 4, Medicine: 2, Rations: 2 },
+    [{ Weapons: 1, Ammo: 6 }, { Bandages: 4 }, { Notes: 6 }],
+  ],
+  Sawmill: [{ Wood: 14, Planks: 8, Tools: 1 }, [{ FineTools: 1 }, { Panels: 3, Nails: 8 }, { Fuel: 6 }]],
+  'Hunting cabin': [{ Melee: 2, Ammo: 6, Cloth: 3, Food: 4 }, [{ Weapons: 1, Ammo: 6 }, { Armour: 1 }]],
+  'Fire lookout': [{ Notes: 4, Water: 4, Food: 3 }, [{ Circuits: 4 }, { Gear: 1 }]],
+  Hospital: [
+    { Medicine: 5, Bandages: 6, Medkits: 2, Cloth: 4, Disinfectant: 2 },
+    [{ SurgicalKits: 3 }, { Antibiotics: 5 }, { Beds: 4, Treatments: 1 }],
+  ],
+  'Police station': [
+    { Ammo: 12, Weapons: 1, Melee: 2 },
+    [
+      { Weapons: 2, Ammo: 10 },
+      { Armour: 3, Ammo: 6 },
+      { HeavyArmour: 1, Mods: 1 },
+    ],
+  ],
+  'Office tower': [
+    { Notes: 5, Circuits: 2, Cloth: 3, Water: 3 },
+    [{ Data: 3 }, { Circuits: 6 }, { Beds: 2 }],
+  ],
+  'City flats': [
+    { Cloth: 5, Food: 5, Water: 4, Medicine: 1, Scrap: 3 },
+    [{ Beds: 3 }, { Medkits: 2 }, { Melee: 2 }, { Rations: 6 }],
+  ],
+  Supermarket: [
+    { Food: 12, Water: 9, Rations: 3, Crates: 1 },
+    [{ Rations: 10 }, { Medicine: 5 }, { Crates: 3 }],
+  ],
+  Shops: [{ Cloth: 6, Food: 4, Scrap: 3, Tools: 1 }, [{ Armour: 1 }, { FineTools: 2 }, { Medicine: 4 }]],
+  'City hall': [{ Notes: 8, Cloth: 4, Water: 3 }, [{ Data: 4 }, { Circuits: 5 }, { Relays: 1 }]],
+  'Petrol station': [{ Fuel: 9, Food: 3, Water: 3, Tools: 1 }, [{ Fuel: 14 }, { Parts: 5 }]],
+  'Fire station': [
+    { Water: 5, Cloth: 3, Tools: 2, Medkits: 1, Melee: 1 },
+    [{ Armour: 2 }, { Melee: 3 }, { Parts: 4 }],
+  ],
+  'Half-built tower': [
+    { Stone: 7, Planks: 6, Metal: 5, Tools: 1 },
+    [{ Steel: 3 }, { Fittings: 4, Nails: 8 }, { Panels: 4 }],
+  ],
+  'Site office': [{ Notes: 5, Water: 3, Tools: 2 }, [{ Circuits: 3 }, { FineTools: 2 }]],
+  'Tool store': [{ Nails: 6, Tools: 4, Fittings: 2 }, [{ FineTools: 2 }, { WallKits: 2 }, { RepairKits: 4 }]],
+  Farmstead: [{ Food: 10, Water: 5, Herbs: 3, Cloth: 3 }, [{ PlantBeds: 4 }, { Rations: 8 }, { Melee: 2 }]],
+  'Great barn': [{ Food: 12, Wood: 8, Planks: 4 }, [{ PlantBeds: 6 }, { Fuel: 8 }, { Tools: 4 }]],
+  Greenhouse: [{ Food: 8, Herbs: 6, Water: 5 }, [{ PlantBeds: 6 }, { Herbs: 10 }]],
+  'Quarry works': [{ Stone: 16, Metal: 4, Scrap: 4 }, [{ Steel: 2 }, { Gunpowder: 8 }, { Parts: 5 }]],
+  'Quarry office': [{ Gunpowder: 4, Notes: 3, Tools: 2 }, [{ Gunpowder: 10 }, { Medkits: 2 }]],
+  Boathouse: [{ Planks: 4, Cloth: 4, Fuel: 2, Tools: 1 }, [{ Filters: 3 }, { Fuel: 8 }]],
+  'Fishing hut': [{ Food: 6, Water: 5, Cloth: 2 }, [{ Filters: 2 }, { Rations: 5 }]],
+  'Flooded cottage': [
+    { Cloth: 4, Scrap: 3, Medicine: 2 },
+    [{ Notes: 8 }, { Medicine: 5 }, { Weapons: 1, Ammo: 4 }],
+  ],
+  // Put up by the player, and empty.
+  Cabin: [{ Wood: 1 }, [{ Wood: 1 }]],
+}
+// What stands in each place when a game begins.
+export function untouched(id, size = 27) {
+  const p = places[id - FIRST]
+  if (isPlot(id)) return { sector: -1, wall: 0, threat: 0, looted: true, stripped: true, absent: true }
+  if (!p) return { sector: -1, wall: 0, threat: nest(id) }
+  // Big places have room for more, and somewhere to sleep once they are yours.
+  return {
+    sector: -1,
+    wall: 0,
+    threat: p.nest,
+    extra: Math.round(size * 0.7),
+    sleeps: p.beds,
+    people: p.people,
+  }
 }
 // Broken furniture and loose stone, enough to make a start on a barricade.
 const rubble = { Wood: 4, Stone: 3 }
@@ -271,7 +318,9 @@ export const mealsIn = (stock) => (stock.Food || 0) + 2 * (stock.Rations || 0)
 export const JOIN = 18
 export function neighbours(buildings) {
   return buildings.map((b) =>
-    buildings.filter((q) => b !== q && Math.hypot(b.x - q.x, b.y - q.y) <= JOIN).map((q) => q.id),
+    buildings
+      .filter((q) => b !== q && !b.plot && !q.plot && Math.hypot(b.x - q.x, b.y - q.y) <= JOIN)
+      .map((q) => q.id),
   )
 }
 export function forts(sites, near) {
@@ -307,9 +356,15 @@ export function legacyOffset(t) {
     t
   )
 }
-export function populationLimit(level, t, offset = 0) {
-  return Math.min(ZOMBIES, levels[level].zombies + levels[level].growth * Math.floor((t + offset) / cycle))
+export function populationLimit(level, t, offset = 0, drawn = 0) {
+  return Math.min(
+    ZOMBIES,
+    levels[level].zombies + levels[level].growth * Math.floor((t + offset) / cycle) + drawn,
+  )
 }
+// A big settlement is louder, and draws more of them in from outside. Counted
+// each dawn.
+export const drawn = (people) => Math.floor(Math.max(0, people - 12) / 2)
 // Monotonic minutes since the first 06:00. Daylight and night have different rates.
 export function gameMinutes(t, offset = 0) {
   const elapsed = t + offset,

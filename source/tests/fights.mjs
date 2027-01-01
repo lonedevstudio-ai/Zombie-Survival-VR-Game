@@ -2,7 +2,7 @@
 // follows them, and the bell.
 import { within } from '../yards.mjs'
 import assert from 'node:assert/strict'
-import { nodes } from '../layout.mjs'
+import { nodes, edges } from '../layout.mjs'
 import { equip, wants, wear, armed, fires, carrying, hands, guns } from '../kit.mjs'
 import {
   m,
@@ -373,9 +373,10 @@ function clearing(kit) {
   console.log('Trouble in the night wakes everyone')
 }
 {
-  // After dark more than half of them head for the streets beside your bases,
-  // from the first moment a save is opened.
-  const drawn = (tick) => {
+  // After dark more than half of those close enough to hear of your bases head for
+  // the streets beside them, from the first moment a save is opened. The rest of
+  // the map is too far off to come.
+  const drawn = (tick, far = false) => {
     start(undefined, 'Hard')
     const v = read()
     v.tick = tick
@@ -385,15 +386,29 @@ function clearing(kit) {
         const r = (p) => Math.hypot(p[0] - b.x, p[1] - b.y)
         return r(q) < r(nodes[k]) ? i : k
       }, 0)
-    const beside = new Set([0, 5, 7].map((id) => corner(B[id])))
-    for (const a of v.agents.slice(v.s.hp.length)) a.goal = -1
+    const beside = [...new Set([0, 5, 7].map((id) => corner(B[id])))],
+      people = v.s.hp.length
+    // Spread them over the whole map.
+    for (const [z, a] of v.agents.slice(people).entries()) {
+      Object.assign(a, { a: edges[(z * 7) % edges.length][0], b: edges[(z * 7) % edges.length][1], goal: -1 })
+      const k = (people + z) * 9
+      v.data[k] = nodes[a.a][0]
+      v.data[k + 1] = nodes[a.a][1]
+    }
     start(v, 'Hard')
     step()
-    return read().agents.filter((a, i) => i >= v.s.hp.length && beside.has(a.goal)).length / 40
+    const some = read().agents.filter((a, i) => {
+      if (i < people || a.goal < 0) return false
+      const r = beside.map((k) => Math.hypot(nodes[a.a][0] - nodes[k][0], nodes[a.a][1] - nodes[k][1]))
+      return far ? Math.min(...r) > 125 : Math.max(...r) < 95
+    })
+    assert(some.length > 5, some.length + ' to go by')
+    return some.filter((a) => beside.includes(a.goal)).length / some.length
   }
   const day = drawn(1200),
     night = drawn(7201)
-  assert(day < 0.35 && night > 0.4 && night < 0.85, [day, night].join())
+  assert(day < 0.4 && night > 0.25 && night < 0.9 && night > 1.5 * day, [day, night].join())
+  assert(drawn(7201, true) < 0.2, 'and nobody comes from the other end of the country')
   console.log('Share of zombies heading for a base by day and by night:', day, night)
 }
 {

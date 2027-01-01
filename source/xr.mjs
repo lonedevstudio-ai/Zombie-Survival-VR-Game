@@ -1,6 +1,7 @@
 // The headset: a menu on glass, a sign above the map, a name tag over the roof
 // you point at, and a watch. Every surface uses the same dot, touch and press.
 import { SPOT } from './harvest.mjs'
+import { W, H, U } from './layout.mjs'
 import * as T from './three.mjs'
 import { fingerLaser } from './laser.mjs'
 import {
@@ -12,6 +13,7 @@ import {
   paintBar,
   paintGlance,
   paintTip,
+  paintSwitch,
   SIGN,
   TAG,
   WIDE,
@@ -19,6 +21,7 @@ import {
   BAR,
   GLANCE,
   TIP,
+  SWITCH,
 } from './hologram.mjs'
 import { drawReadout } from './readout.mjs'
 import { press, visible } from './rows.mjs'
@@ -31,7 +34,10 @@ const NEAR = 0.45,
   // A list and what was chosen from it stand like an open book.
   FOLD = 0.34,
   // How long the dot rests on something before a tip says what it is.
-  TIP_WAIT = 750
+  TIP_WAIT = 750,
+  // The lever stands out this far, and leans this much either way.
+  LEVER = 0.024,
+  LEAN = 0.62
 export function immersive(scene, board, ui) {
   const v = () => new T.Vector3(),
     p = v(),
@@ -97,6 +103,14 @@ export function immersive(scene, board, ui) {
       GLANCE.height,
       113,
     ),
+    flip = pane(
+      'World switch',
+      (0.4 * SWITCH.width) / SIGN.width,
+      (0.4 * SWITCH.height) / SIGN.width,
+      SWITCH.width,
+      SWITCH.height,
+      108,
+    ),
     tip = pane('Tip', 0.25, (0.25 * TIP.height) / TIP.width, TIP.width, TIP.height, 126),
     tag = pane('Name tag', 0.16, (0.16 * TAG.height) / TAG.width, TAG.width, TAG.height, 112),
     readout = pane('Alignment reference', 0.4, 0.4, 1024, 1024, 110),
@@ -116,7 +130,19 @@ export function immersive(scene, board, ui) {
   document.body?.appendChild(sheet)
   const sheets = [panel, detail]
   for (const s of sheets) Object.assign(s, { want: null, shown: null, page: 0, key: '', at: -Infinity })
-  const surfaces = [panel, detail, sign, feed, bar],
+  // A real lever, up for the player's own room and down for the wasteland.
+  const lever = new T.Group()
+  lever.name = 'World lever'
+  const solid = (geometry, color, z) => {
+    const m = new T.Mesh(geometry, new T.MeshLambertMaterial({ color }))
+    m.position.z = z
+    lever.add(m)
+    return m
+  }
+  solid(new T.CylinderGeometry(0.0028, 0.0036, LEVER, 12), 0xb9c7cc, LEVER / 2).rotation.x = Math.PI / 2
+  solid(new T.SphereGeometry(0.0078, 18, 12), 0xffb648, LEVER)
+  flip.mesh.add(lever)
+  const surfaces = [panel, detail, sign, flip, feed, bar],
     lasers = ['Left', 'Right'].map((side) => fingerLaser(scene, board, surfaces, side))
   // The watch
   const mount = new T.Group(),
@@ -141,6 +167,8 @@ export function immersive(scene, board, ui) {
     over: '',
     resting: true,
     held: null,
+    pen: '',
+    finger: v(),
     tap: -1,
     tapped: 0,
     spot: v(),
@@ -161,6 +189,9 @@ export function immersive(scene, board, ui) {
     feedAt = -Infinity,
     signTotals = '',
     signAt = -Infinity,
+    flipKey = '',
+    lean = null,
+    pushed = null,
     message = null,
     spoken = null,
     tagKey = '',
@@ -268,7 +299,7 @@ export function immersive(scene, board, ui) {
     // Compare only what is on the sign. News shows straight away. Totals that
     // creep up and down all the time can wait, because each new picture of the
     // sign costs part of a frame.
-    const { short, night, zombies, goods } = info.now,
+    const { short, night, zombies, goods, claimed, most } = info.now,
       // The latest line of the diary changes as often as any number.
       diary = message.text === info.log,
       totals = JSON.stringify([
@@ -284,6 +315,8 @@ export function immersive(scene, board, ui) {
         info.paused,
         info.speed,
         info.sleeping,
+        claimed,
+        most,
         Math.ceil(info.bell / 10),
         Math.ceil((info.rest || 0) / 100),
       ])
@@ -494,10 +527,10 @@ export function immersive(scene, board, ui) {
     moved = false,
     chosen = false
   const EDGES = [
-    [0, 0.205],
-    [0, -0.205],
-    [0.301, 0],
-    [-0.301, 0],
+    [0, (H * U) / 2 + 0.013],
+    [0, (-H * U) / 2 - 0.013],
+    [(W * U) / 2 + 0.013, 0],
+    [(-W * U) / 2 - 0.013, 0],
   ]
   // The sign stands behind whichever edge of the map is farthest up the view.
   function farEdge() {
@@ -546,6 +579,12 @@ export function immersive(scene, board, ui) {
     m.quaternion.copy(turn)
     m.scale.setScalar(S)
     m.updateMatrixWorld()
+    flip.mesh.position
+      .copy(p)
+      .add(q.set(((sign.width + flip.width) / 2 + 0.005) * S, 0, 0).applyQuaternion(turn))
+    flip.mesh.quaternion.copy(turn)
+    flip.mesh.scale.setScalar(S)
+    flip.mesh.updateMatrixWorld()
     const part = feed.height / (FEED.row * FEED.most),
       f = feed.mesh
     f.position
@@ -555,10 +594,48 @@ export function immersive(scene, board, ui) {
     f.scale.set(S, S * part, S)
     f.updateMatrixWorld()
   }
-  function nameTag(id) {
-    const about = id >= 0 ? ui.describe?.(id) : null
+  // The knob goes where a finger pushes it. Past the middle, the world changes.
+  const finger = v()
+  function workSwitch(hands, world, dt) {
+    if (flipKey !== world) {
+      flipKey = world
+      flip.rects = paintSwitch(flip.c, world)
+      flip.tex.needsUpdate = true
+    }
+    const side = world === 'room' ? 1 : -1,
+      knob = (a) => LEVER * Math.sin(a * LEAN)
+    lean ??= side
+    const reach = (a) => {
+      if (!a.tracked || a.grip > 0.32 || a.carrying) return false
+      flip.mesh.worldToLocal(a.hand.indexTip(finger))
+      return Math.abs(finger.x) < 0.024 && finger.z > -0.012 && finger.z < LEVER + 0.014
+    }
+    if (pushed) {
+      const y = reach(hands[pushed.k]) ? finger.y + pushed.off : NaN
+      if (!(Math.abs(y) < 0.045)) pushed = null
+      else lean = T.MathUtils.clamp(y / knob(1), -1, 1)
+    }
+    if (!pushed)
+      hands.forEach((a, k) => {
+        if (pushed || !reach(a)) return
+        const off = knob(lean) - finger.y
+        if (Math.abs(off) < 0.013) pushed = { k, off }
+      })
+    if (pushed) {
+      handsState[pushed.k].seen = true
+      if (lean * side < -0.3) {
+        hands[pushed.k].buzz?.(0.6, 30)
+        ui.cue('press')
+        ui.world()
+      }
+    } else lean += (side - lean) * (1 - Math.exp(-dt * 16))
+    lever.rotation.x = -lean * LEAN
+    lever.updateMatrixWorld()
+  }
+  function nameTag(id, given) {
+    const about = given || (id >= 0 ? ui.describe?.(id) : null)
     tag.mesh.visible = !!about
-    tagFor = id
+    tagFor = given ? -1 : id
     if (!about) return
     const next = about.title + about.line + about.rank + about.tip + about.tone
     if (next !== tagKey) {
@@ -568,9 +645,7 @@ export function immersive(scene, board, ui) {
     }
     const b = about.at || (id < SPOT ? board.buildings[id] : board.spots[id - SPOT]),
       m = tag.mesh
-    board.root.localToWorld(
-      m.position.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, (b.height ?? b.tall) * 0.003),
-    )
+    board.root.localToWorld(m.position.set((b.x - W / 2) * U, (H / 2 - b.y) * U, (b.height ?? b.tall) * U))
     const d = m.position.distanceTo(eye)
     faceEye(m.position, m.quaternion)
     m.scale.setScalar(T.MathUtils.clamp(d * 1.75, 0.55, 2.4))
@@ -618,9 +693,11 @@ export function immersive(scene, board, ui) {
     eager = clock + 500
     if (glass === sign) {
       if (rect.row === 'message') message?.go && ui.visit(message.go)
+      else if (rect.row === 'held') ui.visit({ page: 'sites' })
       else ui[rect.row]()
       return
     }
+    if (glass === flip) return ui.world()
     if (glass === feed) return ui.visit(rect.row)
     if (glass === bar) return ui.visit(rect.row.go)
     if (rect.row === 'earlier' || rect.row === 'later') return turnPage(rect.row === 'later' ? 1 : -1, glass)
@@ -745,6 +822,37 @@ export function immersive(scene, board, ui) {
     }
     return false
   }
+  // One hand at a time puts pieces down. The trigger or a pinch does it from
+  // anywhere, and so does a fingertip pressed on the field itself.
+  const under = v()
+  // Says whether this hand has anything to do with it. Outside the field it is
+  // free to press whatever it points at.
+  function drawWith(k, a, point, tip, pointing) {
+    const st = handsState[k]
+    // The finger has to come down on the table. The table coming up to meet a
+    // still finger is not a press.
+    const high = board.root.worldToLocal(under.copy(st.finger)).z,
+      low = board.root.worldToLocal(under.copy(tip)).z,
+      flat = pointing && low < (st.pen === 'finger' ? 0.007 : 0.0035) && low > -0.02,
+      dab = flat && high >= 0.0035,
+      at = flat ? ui.toMap(tip) : point ? ui.toMap(point) : null
+    st.finger.copy(tip)
+    if (handsState[1 - k].pen) return true
+    if (st.pen) {
+      if (st.pen === 'finger' ? !flat : !a.trigger) {
+        if (ui.brush.end()) a.buzz?.(0.6, 30)
+        st.pen = ''
+      } else if (at) ui.brush.move(...at)
+      return true
+    }
+    if (!at) return false
+    if ((a.click || dab) && ui.brush.begin(...at)) {
+      st.pen = dab ? 'finger' : 'trigger'
+      a.buzz?.(0.35, 18)
+      return true
+    }
+    return ui.brush.hover(...at)
+  }
   function frame(hands, view, frame, space, count, now, index, dt = 0.014) {
     hidePointers()
     clock = now
@@ -776,6 +884,11 @@ export function immersive(scene, board, ui) {
       paintAlerts()
       placeSign()
     } else feed.mesh.visible = false
+    flip.mesh.visible = sign.mesh.visible && !!g.world
+    if (flip.mesh.visible) workSwitch(hands, g.world, dt)
+    else {
+      pushed = lean = null
+    }
     tip.mesh.visible = false
     if (tapped) {
       ui.cue('press')
@@ -786,10 +899,11 @@ export function immersive(scene, board, ui) {
     let chosen = null,
       priority = 0,
       hovering = -1,
+      given = null,
       asked = null
     // With one building's menu open, any other roof is still one press away.
     const open = panel.mesh.visible,
-      roofs = g.live && (!open || g.mode === 'building')
+      roofs = g.live && (!open || g.mode === 'building' || g.laying)
     for (let k = 0; k < 2; k++) {
       const a = hands[k],
         st = handsState[k],
@@ -798,6 +912,8 @@ export function immersive(scene, board, ui) {
       laser.aim = null
       // One hand can hold the map while the other works a menu.
       if (!a.tracked || (open ? a.holding : count) || a.carrying || (!open && !g.live)) {
+        if (st.pen) ui.brush.end(false)
+        st.pen = ''
         st.id = st.tap = -1
         st.seen = true
         rest(st)
@@ -819,6 +935,18 @@ export function immersive(scene, board, ui) {
       )
       laser.over = glass
       laser.aim = point
+      // Something is in hand to put down in the open field.
+      if (g.laying && (!glass || st.pen) && drawWith(k, a, glass ? null : point, tip, a.grip < 0.32)) {
+        given = ui.brush.words()
+        st.id = st.tap = -1
+        st.over = ''
+        rest(st)
+        continue
+      }
+      if (st.pen) {
+        ui.brush.end(false)
+        st.pen = ''
+      }
       // The map can also slide into a still finger, which is not a choice.
       const poke = touch && !st.seen && !a.trigger && !a.steering
       if (!near) st.seen = false
@@ -894,7 +1022,7 @@ export function immersive(scene, board, ui) {
         priority = rank
       }
     }
-    nameTag(hovering)
+    nameTag(hovering, given)
     showTip(asked)
     if (!chosen) return
     for (const st of handsState) {
@@ -920,12 +1048,15 @@ export function immersive(scene, board, ui) {
     turnPage,
     aim: (i) => lasers[i].aim,
     sharpness: (scale) => (sharp = scale),
+    // The map is about to be moved for the player, so keep it clear of the menu.
+    unpin: () => (chosen = false),
     hidePointers: releasePointers,
     get tag() {
       return tagFor
     },
     clear() {
-      for (const s of [panel, detail, readout, sign, feed, bar, glance, tip, tag]) s.mesh.visible = false
+      for (const s of [panel, detail, readout, sign, flip, feed, bar, glance, tip, tag])
+        s.mesh.visible = false
       stage.position.y = 0
       for (const s of sheets) Object.assign(s, { shown: null, key: '', at: -Infinity })
       signNews = signTotals = feedNews = barKey = barTones = glanceKey = ''

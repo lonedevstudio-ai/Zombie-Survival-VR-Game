@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { buildBoard } from '../board.mjs'
 import { RUN } from '../sim.mjs'
 import { levels, populationLimit, refill } from '../economy.mjs'
+import { ZOMBIES } from '../layout.mjs'
 global.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {} }) }) }
 const buildings = buildBoard().buildings
 let m, step
@@ -71,7 +72,7 @@ for (const [level, { people, zombies, growth, dusk: fills }] of Object.entries(l
   msgSave()
   assert.equal(m.s.alive, zombies + 2)
   for (let d = 0; d < 80; d++)
-    assert.equal(populationLimit(level, d * DAY), Math.min(300, zombies + growth * d))
+    assert.equal(populationLimit(level, d * DAY), Math.min(ZOMBIES, zombies + growth * d))
   // After dark the streets are full again within a few minutes, however many fell.
   const dusk = save()
   dusk.tick = NIGHT
@@ -95,15 +96,15 @@ v.s.hp.fill(0)
 for (const a of v.agents.slice(0, v.s.hp.length)) Object.assign(a, { dead: true, safe: true, busy: true })
 start('Hard', v)
 for (let n = 0; n < 10100; n++) step()
-assert.equal(m.s.alive, 300)
-assert.equal(m.count, 300)
+assert.equal(m.s.alive, ZOMBIES)
+assert.equal(m.count, ZOMBIES)
 assert(m.frame.zombies.every(Number.isFinite))
 const max = save()
 max.agents[12].dead = max.agents[12].busy = max.agents[12].safe = true
 start('Hard', max)
-assert.equal(m.s.alive, 299)
+assert.equal(m.s.alive, ZOMBIES - 1)
 for (let n = 0; n < 60; n++) step()
 msgSave()
-assert.equal(m.s.alive, 300)
-assert.equal(m.count, 300)
+assert.equal(m.s.alive, ZOMBIES)
+assert.equal(m.count, ZOMBIES)
 console.log('300 cap and refill passed')

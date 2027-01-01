@@ -1,6 +1,8 @@
 // Village metres, matching layout.mjs and the painted board. A coarse graph
 // keeps searches cheap. A separate half-metre mask checks each actual segment.
-import { W, H, nodes, edges, river } from './layout.mjs'
+import { W, H, nodes, edges } from './layout.mjs'
+import { wet, solids } from './zones.mjs'
+import { GAP } from './field.mjs'
 const cols = W / 2,
   rows = H / 2,
   N = cols * rows
@@ -8,6 +10,8 @@ const x = (i) => 1 + 2 * (i % cols),
   y = (i) => 1 + 2 * Math.floor(i / cols)
 const idx = (x, y) => Math.floor(x * 2) + Math.floor(y * 2) * W * 2
 const sq = (x, y) => x * x + y * y
+// What the cells of a rock face are marked with, in place of a building.
+const ROCK = 60000
 export const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
 let cache
 export function terrain(buildings, trees = []) {
@@ -15,14 +19,15 @@ export function terrain(buildings, trees = []) {
   if (cache?.key === key) return cache
   const walls = new Uint16Array(4 * W * H),
     blocked = new Uint8Array(walls.length),
+    // The building in or right beside each cell.
+    house = new Uint16Array(walls.length),
     // Fences: 1 stops everybody, and 2 is a gate, which only stops zombies.
     barred = new Uint8Array(walls.length)
   for (let j = 0; j < H * 2; j++) {
     const py = (j + 0.5) / 2
     for (let i = 0; i < W * 2; i++) {
       const px = (i + 0.5) / 2
-      if (Math.abs(px - river(py)) < 5.1 && Math.abs(py - 34) > 1.55 && Math.abs(py - 91) > 1.55)
-        blocked[i + j * W * 2] = 1
+      if (wet(px, py)) blocked[i + j * W * 2] = 1
     }
   }
   function box(b) {
@@ -35,11 +40,15 @@ export function terrain(buildings, trees = []) {
           dy = (j + 0.5) / 2 - b.y
         const u = Math.abs(dx * c + dy * s) - b.w * 0.5,
           v = Math.abs(-dx * s + dy * c) - b.h * 0.5
-        if (u < 0.38 && v < 0.38) blocked[i + W * 2 * j] = 1
-        if (u <= 0 && v <= 0) walls[i + W * 2 * j] = b.id + 1
+        if (u < 0.38 && v < 0.38) {
+          blocked[i + W * 2 * j] = 1
+          if (b.id !== ROCK) house[i + W * 2 * j] = b.id + 1
+        }
+        if (u <= 0 && v <= 0 && !b.low) walls[i + W * 2 * j] = b.id + 1
       }
   }
-  buildings.forEach(box)
+  buildings.forEach((b) => b.absent || box(b))
+  for (const [x, y, w, h, angle, tall] of solids) box({ id: ROCK, x, y, w, h, angle, low: !tall })
   box({ id: 0, x: 74, y: 51, w: 4.4, h: 5, angle: 0 })
   for (const [a, b] of trees)
     for (let j = -2; j <= 2; j++)
@@ -48,6 +57,17 @@ export function terrain(buildings, trees = []) {
           v = Math.floor(b * 2) + j
         if (sq((u + 0.5) / 2 - a, (v + 0.5) / 2 - b) < 0.68 ** 2) blocked[u + W * 2 * v] = 1
       }
+  // Which building a place is inside, or -1. Asked for everybody on every tick.
+  function within(x, y) {
+    const id = house[idx(x, y)] - 1
+    if (id < 0) return -1
+    const b = buildings[id],
+      c = Math.cos(b.angle),
+      s = Math.sin(b.angle),
+      dx = x - b.x,
+      dy = y - b.y
+    return Math.abs(dx * c + dy * s) < b.w / 2 && Math.abs(dy * c - dx * s) < b.h / 2 ? id : -1
+  }
   function sight(ax, ay, bx, by, ignore = -1) {
     const n = Math.ceil(2.5 * Math.max(Math.abs(bx - ax), Math.abs(by - ay)))
     const dx = (bx - ax) / n,
@@ -101,27 +121,31 @@ export function terrain(buildings, trees = []) {
     every = null,
     cut = []
   const middle = (g) => [g.x, g.y]
-  function mark(yard) {
-    yard.line.forEach((a, i) => {
-      const b = yard.line[(i + 1) % yard.line.length],
-        len = distance(a, b),
-        ways = yard.gates.filter((g) => g.side === i)
-      for (let n = 0; n <= len * 5; n++) {
-        const t = n / (len * 5),
-          p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-          way = ways.some((g) => distance(p, middle(g)) < g.wide / 2)
-        // Two cells thick, or somebody could slip through on the slant.
-        for (const [u, v] of [
-          [0, 0],
-          [0.5, 0],
-          [0, 0.5],
-        ]) {
-          const k = idx(p[0] + u, p[1] + v)
-          barred[k] = way ? 2 : barred[k] || 1
-        }
+  function strip(a, b, ways) {
+    const len = distance(a, b)
+    for (let n = 0; n <= len * 5; n++) {
+      const t = n / (len * 5),
+        p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+        way = ways.some((g) => distance(p, middle(g)) < g.wide / 2)
+      // Two cells thick, or somebody could slip through on the slant.
+      for (const [u, v] of [
+        [0, 0],
+        [0.5, 0],
+        [0, 0.5],
+      ]) {
+        const k = idx(p[0] + u, p[1] + v)
+        barred[k] = way ? 2 : barred[k] || 1
       }
-    })
+    }
   }
+  const mark = (yard) =>
+    yard.line.forEach((a, i) =>
+      strip(
+        a,
+        yard.line[(i + 1) % yard.line.length],
+        yard.gates.filter((g) => g.side === i),
+      ),
+    )
   function relink() {
     for (const k of cut) links[k] = [...base[k]]
     const close = new Set()
@@ -144,16 +168,23 @@ export function terrain(buildings, trees = []) {
     return seen
   }
   // `more` turns a place on a fence into a gate. One is added wherever trees or
-  // houses would otherwise leave part of a yard with no way out.
-  function fence(yards, more) {
+  // houses would otherwise leave part of a yard with no way out. `runs` are the
+  // walls in the open field, which stand whether or not they join up.
+  function fence(yards, more, runs = []) {
     base ??= links.map((l) => [...l])
     every ??= doors.map((v) => [...v])
     front ??= every.flat().map((p) => nearest(p))
     for (let tries = 0; ; tries++) {
       barred.fill(0)
-      yards.forEach(mark)
+      for (const v of yards) if (!v.field) mark(v)
+      // Gates last, so that the end of the next wall never blocks one.
+      for (const { line, gate } of [...runs].sort((a, b) => a.gate - b.gate))
+        strip(
+          ...line,
+          gate ? [{ x: (line[0][0] + line[1][0]) / 2, y: (line[0][1] + line[1][1]) / 2, wide: GAP }] : [],
+        )
       relink()
-      if (!yards.length || tries > 24) {
+      if ((!yards.length && !runs.length) || tries > 24) {
         open = null
         every.forEach((v, i) => (doors[i] = [...v]))
         return
@@ -208,13 +239,45 @@ export function terrain(buildings, trees = []) {
         }
     return winner
   }
-  const doors = buildings.map((b) => {
+  const entrances = (b) => {
+    if (b.absent) return []
     const s = Math.sin(b.angle),
       c = Math.cos(b.angle)
     const options = [-1, 1].map((sign) => [b.x - sign * s * (b.h / 2 + 1), b.y + sign * c * (b.h / 2 + 1)])
     const ok = options.filter((p) => !blocked[idx(...p)])
     return ok.length ? ok : [points[nearest([b.x, b.y])]]
-  })
+  }
+  const doors = buildings.map(entrances)
+  // A cabin has gone up in the open field. Call `fence` again afterwards, which
+  // works out everything that depends on the ways round it.
+  function build(b) {
+    // The next game starts with nothing there.
+    cache = null
+    barred.fill(0)
+    open = null
+    base ??= links.map((l) => [...l])
+    every ??= doors.map((v) => [...v])
+    for (const k of cut) links[k] = [...base[k]]
+    cut = []
+    box(b)
+    const far = Math.hypot(b.w, b.h) / 2 + 5,
+      from = (v) => Math.max(0, Math.floor((v - far) / 2)),
+      to = (v, most) => Math.min(most - 1, Math.ceil((v + far) / 2))
+    for (let j = from(b.y); j <= to(b.y, rows); j++)
+      for (let i = from(b.x); i <= to(b.x, cols); i++) {
+        const k = i + j * cols
+        for (const n of [...base[k]]) {
+          if (clear(x(k), y(k), x(n), y(n))) continue
+          base[k] = base[k].filter((m) => m !== n)
+          base[n] = base[n].filter((m) => m !== k)
+          links[n] = [...base[n]]
+        }
+        links[k] = [...base[k]]
+      }
+    every[b.id] = entrances(b)
+    doors[b.id] = [...every[b.id]]
+    front = null
+  }
   // Reuse the priority queue and sparse scratch arrays across survivors.
   const cost = new Float64Array(N),
     parent = new Int32Array(N),
@@ -347,7 +410,9 @@ export function terrain(buildings, trees = []) {
     clear,
     shut,
     fence,
+    build,
     sight,
+    within,
     danger,
     blocked,
     idx,

@@ -17,7 +17,7 @@ function build() {
   fs.symlinkSync(modules, path.join(dir, 'node_modules'), 'dir')
   fs.appendFileSync(
     path.join(dir, 'main.mjs'),
-    '\nglobalThis.lab = { T, scene, root, board, grab, hands, head, renderer, prefs, surroundings, get s() { return s }, get mode() { return mode }, get id() { return id }, get tick() { return tick }, get running() { return running }, get paused() { return paused } }\n',
+    '\nglobalThis.lab = { T, scene, root, board, grab, hands, head, renderer, prefs, surroundings, paint, mgr, get s() { return s }, get mode() { return mode }, get id() { return id }, get tick() { return tick }, get running() { return running }, get paused() { return paused } }\n',
   )
   execFileSync(process.execPath, ['build.mjs', 'game.html'], { cwd: dir, stdio: 'inherit' })
   return dir
@@ -161,7 +161,7 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
         const b = lab.board.buildings[id]
         lab.root.updateWorldMatrix(true, false)
         return lab.root
-          .localToWorld(new lab.T.Vector3((b.x - 96) * 0.003, (64 - b.y) * 0.003, b.height * 0.0016))
+          .localToWorld(new lab.T.Vector3((b.x - 144) * 0.003, (96 - b.y) * 0.003, b.height * 0.0016))
           .toArray()
       }, id),
     onMap: (x, y) =>
@@ -243,6 +243,89 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await q.tap('right', 'b-button')
     await wait(1100)
     assert.equal((await q.look()).mode, '')
+    // The little house on the sign counts buildings, and opens the list of them.
+    assert(await q.spot('held', null, 'Map sign'))
+    await q.press('held', { on: 'Map sign' })
+    assert(await q.spot('Buildings'))
+    await q.tap('right', 'b-button')
+    await q.tap('right', 'b-button')
+    assert.equal((await q.look()).mode, '')
+    // The switch beside it swaps VR for the player's own room and back.
+    {
+      const world = () =>
+        q.p.evaluate(() => ({
+          kind: lab.surroundings.kind,
+          part: lab.surroundings.part,
+          seen: lab.surroundings.group.visible,
+          vr: lab.renderer.xr.isPresenting,
+        }))
+      const settled = (part) => q.until((part) => lab.surroundings.part === part, part)
+      assert.deepEqual(await world(), { kind: 'hell', part: 1, seen: true, vr: true })
+      const at = await q.spot('world', null, 'World switch')
+      assert(at, 'the switch is there')
+      // It melts rather than jumps.
+      await q.p.evaluate(() => {
+        lab.seen = new Set()
+        const look = () => (lab.seen.add(lab.surroundings.part), requestAnimationFrame(look))
+        look()
+      })
+      await q.press('world', { on: 'World switch' })
+      assert.equal((await world()).kind, 'room')
+      await settled(0)
+      assert((await q.p.evaluate(() => lab.seen.size)) > 4, 'in steps')
+      await wait(100)
+      assert.deepEqual(await world(), { kind: 'room', part: 0, seen: false, vr: true })
+      // And by hand: put a finger on the knob and push it down.
+      const knob = (y, z = 0) =>
+        q.p.evaluate(
+          ([y, z]) => {
+            const m = lab.scene.getObjectByName('World switch')
+            m.updateWorldMatrix(true, false)
+            return m.localToWorld(new lab.T.Vector3(0, y, 0.024 + z)).toArray()
+          },
+          [y, z],
+        )
+      await q.reach('right', await knob(0.014, 0.05), 'indexTip', 2)
+      await q.reach('right', await knob(0.014), 'indexTip', 1)
+      for (const y of [0.008, 0.002, -0.004, -0.01, -0.014])
+        await q.reach('right', await knob(y), 'indexTip', 1)
+      assert.equal((await world()).kind, 'hell', 'flicked with a finger')
+      await wait(300)
+      assert.equal((await world()).kind, 'hell', 'once')
+      await q.reach('right', await knob(-0.014, 0.08), 'indexTip', 2)
+      await q.rest()
+      await settled(1)
+      assert.equal((await q.look()).mode, '')
+    }
+    // Plus makes groups, minus takes them away, and one press sends somebody scavenging.
+    await q.tap('right', 'b-button')
+    await q.press('Groups')
+    const groups = () => q.p.evaluate(() => lab.s.groups.length)
+    for (const n of [1, 2]) {
+      await q.press('Number of groups', { part: 'more' })
+      await q.until((n) => lab.s.groups.length === n, n)
+    }
+    assert(await q.spot('Group 2'))
+    await q.press('Number of groups', { part: 'less' })
+    await q.until(() => lab.s.groups.length === 1)
+    assert.equal(await groups(), 1)
+    await q.press('Number of groups', { part: 'less' })
+    await q.until(() => !lab.s.groups.length)
+    await q.tap('right', 'b-button')
+    await q.press(
+      await q.p.evaluate(() =>
+        lab.scene
+          .getObjectByName('Alderwick hologram')
+          .userData.rects.map((r) => r.row.label || '')
+          .find((l) => /, .* I/.test(l)),
+      ),
+    )
+    await q.press('Go and scavenge')
+    await q.until(() => lab.s.crew.some((c) => c.forage))
+    assert(await q.spot('Stop scavenging'))
+    await q.press('Stop scavenging')
+    await q.until(() => !lab.s.crew.some((c) => c.forage))
+    while ((await q.look()).mode) await q.tap('right', 'b-button')
     // The tabs go straight from one page to another.
     await q.press('Menu', { on: 'Map sign' }).catch(() => q.press('menu', { on: 'Map sign' }))
     for (const [tab, seen] of [
@@ -269,7 +352,7 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
       await q.p.evaluate(
         (p) =>
           lab.root
-            .localToWorld(new lab.T.Vector3((p.x - 96) * 0.003, (64 - p.y) * 0.003, p.tall * 0.0012))
+            .localToWorld(new lab.T.Vector3((p.x - 144) * 0.003, (96 - p.y) * 0.003, p.tall * 0.0012))
             .toArray(),
         spot,
       ),
@@ -293,7 +376,7 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     )
     await q.press(who, { on: 'Alderwick hologram' })
     await wait(300)
-    assert(await q.find('Post to a building', null, 'Details'), 'their page is on the right')
+    assert(await q.find('Go and scavenge', null, 'Details'), 'their page is on the right')
     const after = await q.find('Survivors', null, 'Alderwick hologram')
     assert(
       list.every((v, k) => Math.abs(v - after[k]) < 0.01),
@@ -301,7 +384,7 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     )
     await q.press('Stores', { on: 'Alderwick hologram' })
     await wait(300)
-    assert.equal(await q.find('Post to a building', null, 'Details'), null)
+    assert.equal(await q.find('Go and scavenge', null, 'Details'), null)
     await q.press('close')
     assert.equal((await q.look()).mode, '')
     console.log('Controllers: tabs, a list beside its details, and a tree chopped down on the map')
@@ -338,12 +421,12 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await q.set('right', 'squeeze', 0)
     await q.rest()
     await q.tap('left', 'x-button')
-    assert.equal((await q.look()).scale, 1)
+    assert.equal((await q.look()).scale, 0.8)
     await q.stick('right', 0, -1)
     await wait(500)
     await q.stick('right', 0, 0)
     now = await q.look()
-    assert(now.scale > 1.2 && now.mode === '')
+    assert(now.scale > 1 && now.mode === '')
     await q.tap('left', 'x-button')
     console.log('Controllers: carry, resize, thumbsticks and recentre')
 
@@ -393,6 +476,84 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await q.rest()
     await q.tap('left', 'x-button')
     console.log('Controllers: the map and its menu move together and stay put')
+
+    // The signpost at the open field opens its page. A piece in hand goes where
+    // the dot is, and holding on draws a row.
+    {
+      const place = (x, y, z = 0) =>
+          q.p.evaluate(
+            ([x, y, z]) => (
+              lab.root.updateWorldMatrix(true, false),
+              lab.root.localToWorld(new lab.T.Vector3((x - 144) * 0.003, (96 - y) * 0.003, z)).toArray()
+            ),
+            [x, y, z],
+          ),
+        pieces = () => q.p.evaluate(() => Object.keys(lab.s.field.pieces).sort().join(' ')),
+        above = [0.05, 1.35, -0.1]
+      await q.aim('right', await place(62, 132.4, 0.006), above)
+      await wait(250)
+      assert(
+        await q.p.evaluate(() => lab.scene.getObjectByName('Right spot hover').visible),
+        'a ring round it',
+      )
+      await q.tap('right', 'trigger')
+      assert.equal(await q.p.evaluate(() => lab.mgr.top()), 'field')
+      const far = (await q.look()).scale
+      await q.press('Bring it closer')
+      await wait(1500)
+      now = await q.look()
+      assert(now.scale > far * 1.5 && !now.held, 'the map comes closer: ' + now.scale)
+      await q.press('Wall')
+      assert.equal(await q.p.evaluate(() => lab.paint.kind), 'wall')
+      await q.aim('right', await place(32, 158), above)
+      await wait(250)
+      assert(await q.p.evaluate(() => lab.scene.getObjectByName('Fits').visible), 'a green ghost')
+      await q.tap('right', 'trigger')
+      await q.until(() => Object.keys(lab.s.field.pieces).length === 1)
+      assert.equal(await pieces(), 'h6,6')
+      await q.aim('right', await place(30, 166), above)
+      await wait(150)
+      await q.set('right', 'trigger', 1)
+      await wait(200)
+      for (const x of [35, 40, 46]) {
+        await q.aim('right', await place(x, 166.3), above)
+        await wait(100)
+      }
+      await q.set('right', 'trigger', 0)
+      await q.until(() => Object.keys(lab.s.field.pieces).length === 5)
+      assert.equal(await pieces(), 'h6,6 h6,8 h7,8 h8,8 h9,8')
+      // A fingertip on the table does the same.
+      await q.reach('right', await place(30, 174, 0.03), 'indexTip', 2)
+      for (const x of [30, 33, 36, 38]) await q.reach('right', await place(x, 174, 0.001), 'indexTip', 1)
+      await q.reach('right', await place(38, 174, 0.03), 'indexTip', 2)
+      await q.until(() => Object.keys(lab.s.field.pieces).length === 7)
+      assert.equal(await pieces(), 'h6,10 h6,6 h6,8 h7,10 h7,8 h8,8 h9,8')
+      await q.rest()
+      await q.press('Take away')
+      await q.aim('right', await place(32, 158), above)
+      await wait(200)
+      await q.tap('right', 'trigger')
+      await q.until(() => !lab.s.field.pieces['h6,6'])
+      // Leaving the page puts it away, and X puts the map back.
+      await q.tap('right', 'b-button')
+      assert.equal(await q.p.evaluate(() => lab.paint.kind), '')
+      assert(!(await q.p.evaluate(() => lab.scene.getObjectByName('Field squares').visible)))
+      while ((await q.look()).mode) await q.tap('right', 'b-button')
+      await q.rest()
+      await q.tap('left', 'x-button')
+      assert.equal((await q.look()).scale, 0.8)
+      // The quarry's page sends people there.
+      await q.aim('right', await place(262.5, 133, 0.006), [0.2, 1.35, -0.1])
+      await wait(250)
+      await q.tap('right', 'trigger')
+      await q.press('People gathering here', { part: 'more' })
+      await q.until(() => lab.s.crews.quarry === 1)
+      await q.press('People gathering here', { part: 'less' })
+      await q.until(() => !lab.s.crews.quarry)
+      while ((await q.look()).mode) await q.tap('right', 'b-button')
+      await q.rest()
+      console.log('Controllers: a signpost, the field up close, and walls drawn by dot and by finger')
+    }
 
     // The system menu stops the clock. Saves keep coming while playing.
     await q.p.evaluate(() => quest.updateVisibilityState('visible-blurred'))
@@ -511,7 +672,7 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
     await q.press('Around you', { part: 1 })
     assert(await around(), 'the hellscape comes up in AR')
     await q.press('Around you', { part: 0 })
-    assert(!(await around()), 'and goes again')
+    await q.until(() => !lab.surroundings.group.visible)
     await q.tap('right', 'b-button')
     await q.tap('right', 'b-button')
     // Touch the button instead of pointing at it.

@@ -26,6 +26,7 @@ import {
   likely,
   mealsIn,
   fed,
+  shortage,
 } from './economy.mjs'
 import { armed, carrying, hands, guns, armour } from './kit.mjs'
 import { fresh, outlook } from './mindset.mjs'
@@ -47,6 +48,7 @@ import {
   incoming,
   beds,
   population,
+  afield,
   groupOf,
   unwell,
   boost,
@@ -62,9 +64,11 @@ import {
 import { nextStep, warnings, status, profile, plural, fighters, minutesOf } from './advice.mjs'
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
 import { sheet } from './rows.mjs'
-import { kindOf } from './harvest.mjs'
+import { kindsOf, grown, kinds as yields } from './harvest.mjs'
+import { zones, zoneOf, zoneAt, isPlot } from './zones.mjs'
+import { kinds, tiers, price, strong, toughness, shopping } from './field.mjs'
 import { worth, scarcity, spoils, cooling, danger, riskName, LIGHT, KEEPS } from './trade.mjs'
-import { load } from './town.mjs'
+import { load, GROUPS } from './town.mjs'
 
 const priorities = [
   [1, 'Low'],
@@ -144,10 +148,21 @@ const tabs = [
 const essentials = ['Food', 'Water', 'Medicine', 'Wood', 'Stone', 'Metal']
 
 // Pages that are lists. A headset keeps one open beside whatever was chosen from it.
-export const lists = new Set(['crew', 'total', 'sites', 'routes', 'research', 'groups', 'arms', 'history'])
+export const lists = new Set([
+  'crew',
+  'people',
+  'total',
+  'sites',
+  'routes',
+  'research',
+  'groups',
+  'arms',
+  'history',
+  'places',
+])
 // Which tab each kind of trouble is found under.
 const tabOf = (a) =>
-  a.who !== undefined || a.page === 'arms'
+  a.who !== undefined || a.page === 'arms' || a.page === 'people'
     ? 'crew'
     : a.id !== undefined
       ? 'sites'
@@ -155,7 +170,10 @@ const tabOf = (a) =>
         ? 'total'
         : ''
 
-export function management({ refresh, select, go, send, tab }) {
+// Past this many, people are sorted into a few short lists instead of a long one.
+const MANY = 24
+// `lay` picks up a piece to put down in the open field, or puts it away.
+export function management({ refresh, select, go, send, tab, lay = () => {}, focus = () => {} }) {
   let stack = []
   // From a building, a tab starts the settlement pages afresh.
   tab ??= (pages) => {
@@ -174,7 +192,7 @@ export function management({ refresh, select, go, send, tab }) {
     refresh(true)
     return true
   }
-  function render({ s, id, mode, tick, near, buildings, health, xr }) {
+  function render({ s, id, mode, tick, near, buildings, health, xr, spots = [], laying = {} }) {
     const view = stack.at(-1) || { page: mode, data: {} },
       { page, data } = view
     const q = s.sites[id],
@@ -203,7 +221,7 @@ export function management({ refresh, select, go, send, tab }) {
     // Go straight to whatever a warning or a suggestion is about.
     const jump = (a) => {
       if (a.who !== undefined) return open('person', { who: a.who })
-      if (a.id === undefined) return a.page && open(a.page)
+      if (a.id === undefined) return a.page && open(a.page, { ...a.data })
       select(a.id)
       if (a.page) open(a.page)
     }
@@ -283,10 +301,12 @@ export function management({ refresh, select, go, send, tab }) {
         doing = unwell(s, i)
           ? health(i)
           : !j
-            ? 'Free'
+            ? s.crew[i].forage
+              ? 'Scavenging'
+              : 'Free'
             : j.op === 'standby'
               ? 'On station at ' + here(j.id)
-              : j.op === 'gather'
+              : afield(j)
                 ? j.label
                 : j.op === 'trade'
                   ? j.cargo
@@ -301,6 +321,10 @@ export function management({ refresh, select, go, send, tab }) {
         .filter(Boolean)
         .join(' and ')
         .replace(/^./, (a) => a.toUpperCase())
+    const roll = (g) =>
+      g.members.length > 6
+        ? plural(g.members.length, 'survivor')
+        : g.members.map((i) => names[i]).join(', ') || 'Nobody in it yet'
     const tone = (hp) => (hp > 70 ? 'good' : hp > 35 ? 'warn' : 'bad')
     const member = (i) =>
       link(
@@ -315,6 +339,46 @@ export function management({ refresh, select, go, send, tab }) {
         },
         { who: i },
       )
+    const alive = s.hp.flatMap((hp, i) => (hp ? [i] : [])),
+      many = alive.length > MANY
+    // Whoever needs something comes first, then who could be given a job.
+    const poorly = (i) => s.hp[i] <= 50 || !!s.care[i] || !!cravings(i),
+      engaged = (i) => !!s.jobs[i] && !['standby', 'equip'].includes(s.jobs[i].op),
+      away = (i) => s.crew[i].forage || s.jobs[i]?.op === 'gather' || s.jobs[i]?.op === 'raise'
+    const sorts = {
+      trouble: ['Need attention', 'medical', 'Hurt, bitten, hungry or thirsty', poorly],
+      free: ['Free', 'people', 'Ready for a job', (i) => !poorly(i) && !engaged(i) && !away(i)],
+      field: [
+        'Out in the country',
+        'hand',
+        'Gathering, building or scavenging',
+        (i) => !poorly(i) && away(i),
+      ],
+      guard: ['On guard', 'shield', 'Watching the walls', (i) => !poorly(i) && s.jobs[i]?.op === 'guard'],
+      work: [
+        'At work',
+        'craft',
+        'At a base, or carrying goods',
+        (i) => !poorly(i) && engaged(i) && !away(i) && s.jobs[i].op !== 'guard',
+      ],
+      bare: ['No weapon', 'weapon', 'Nothing to defend themselves with', (i) => !armed(s.crew[i].kit)],
+      all: ['Everybody', 'people', 'By name', () => true],
+    }
+    const parts = ['trouble', 'free', 'field', 'guard', 'work'].map((key) => {
+      const [label, icon, sub, fits] = sorts[key]
+      return { key, label, icon, sub, list: alive.filter(fits) }
+    })
+    // What a place still has to give, most plentiful first.
+    const bounty = (key) => {
+      const n = {}
+      for (const p of spots)
+        if (zoneAt(p.x, p.y).key === key && grown(s, p.key, tick)) n[p.kind] = (n[p.kind] || 0) + 1
+      const list = Object.entries(n)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([k, v]) => (v === 1 ? '1 ' + yields[k].title.toLowerCase() : v + ' ' + yields[k].many))
+      return list.join(', ')
+    }
     // The village works this out for its routes. Before there is one, from the map.
     const peril = (r) =>
       r.risk ??
@@ -368,6 +432,12 @@ export function management({ refresh, select, go, send, tab }) {
         some.forEach(draw)
       }
     }
+    // Bring one of the places round the village into view.
+    const show = (key) =>
+      ui.act(xr ? 'Bring it closer' : 'Show it on the map', () => focus(key), {
+        icon: 'locate',
+        sub: xr ? 'Big enough to work on. X puts the map back' : '',
+      })
     switch (page) {
       case 'overview': {
         const now = status(s, tick),
@@ -539,7 +609,7 @@ export function management({ refresh, select, go, send, tab }) {
         if (lens === 'work' && owned.length)
           desc = owned.length + ' of ' + mostBuildings(s) + ' buildings held.'
         const others = s.sites.flatMap((v, k) =>
-          !v.owned && (busy(s, k) || v.looted || v.queue.length || k === s.cache) ? [k] : [],
+          !v.owned && !v.absent && (busy(s, k) || v.looted || v.queue.length || k === s.cache) ? [k] : [],
         )
         const home = owned.includes(s.hub) ? s.hub : -1
         if (home >= 0) ui.head('Main settlement')
@@ -576,7 +646,176 @@ export function management({ refresh, select, go, send, tab }) {
           ui.head('Not yours yet')
           for (const i of others) place(i)
         }
+        if (lens === 'work') {
+          ui.head('Further out')
+          tile('Open field', 'field', { icon: 'site', sub: 'Build a base of your own' })
+          tile('Places to go', 'places', { icon: 'map', sub: 'Forest, quarry, city and more' })
+        }
         if (!owned.length) foot = 'Choose any roof on the map to search it or take it over.'
+        break
+      }
+      // Everywhere outside the village, and who has been set to gather there.
+      case 'places': {
+        h = 'Places to go'
+        icon = 'map'
+        desc =
+          'Each has its own things to gather and buildings to search. The signposts on the map open these too.'
+        for (const z of zones)
+          link(
+            z.title,
+            z.key === 'field' ? 'field' : 'zone',
+            {
+              icon: z.icon,
+              tag: s.crews?.[z.key] ? plural(s.crews[z.key], 'gatherer') : '',
+              sub: z.key === 'field' ? z.says : bounty(z.key) || z.says,
+              tip: z.says,
+            },
+            { key: z.key },
+          )
+        break
+      }
+      case 'zone': {
+        const z = zoneOf[data.key],
+          mine = spots.filter((p) => zoneAt(p.x, p.y).key === z.key)
+        h = z.title
+        icon = z.icon
+        desc = z.says
+        show(z.key)
+        const n = s.crews?.[z.key] || 0,
+          at = s.jobs.filter((j) => j?.op === 'gather' && zoneAt(...j.at).key === z.key).length
+        ui.dial(
+          'People gathering here',
+          n,
+          [0, 1, 2, 3, 5, 8, 12, 16, 20, 30, 40],
+          (v) => act('crew', { zone: z.key, n: v }),
+          {
+            icon: 'hand',
+            sub: n
+              ? at + ' there now. They fetch what you are shortest of'
+              : 'They keep at it until you say stop',
+          },
+        )
+        const tally = {}
+        for (const p of mine) tally[p.kind] = (tally[p.kind] || 0) + 1
+        const kindsHere = Object.keys(tally).sort((a, b) => tally[b] - tally[a])
+        if (kindsHere.length) ui.head('What is there')
+        for (const k of kindsHere) {
+          const all = mine.filter((p) => p.kind === k),
+            up = all.filter((p) => grown(s, p.key, tick)).length,
+            v = yields[k]
+          ui.stat(v.title, {
+            icon: goodIcon(v.good),
+            tag: up + ' of ' + all.length,
+            sub: v.n + ' ' + slug(v.good).toLowerCase() + ' each' + (v.once ? ', for good' : ''),
+            fill: up / all.length,
+            tone: v.once && !up ? 'bad' : '',
+          })
+        }
+        const inside = s.sites.flatMap((v, i) =>
+          !v.absent && buildings[i] && zoneAt(buildings[i].x, buildings[i].y).key === z.key ? [i] : [],
+        )
+        if (inside.length && inside.length < 40) {
+          ui.head('Buildings')
+          for (const i of inside) place(i)
+        }
+        break
+      }
+      // A base of the player's own, put up a piece at a time.
+      case 'field': {
+        const { pieces = {} } = s.field || {},
+          all = Object.values(pieces),
+          up = all.filter((p) => p.done && !p.drop).length,
+          own = (s.yards || []).filter((v) => v.field),
+          { jobs: todo, goods } = shopping(s.field),
+          short = shortage(s.stock, goods),
+          kind = laying.kind
+        h = 'Open field'
+        icon = 'site'
+        desc = !all.length
+          ? 'Choose a piece, then point at the field and press. Hold and draw to put up a whole row of walls.'
+          : own.length
+            ? 'The walls are closed. ' +
+              (own.some((v) => v.ids.length)
+                ? 'What is inside is safe.'
+                : 'Put a cabin inside to live there.')
+            : 'The walls have to go all the way round before they keep anything out.'
+        for (const [k, v] of Object.entries(kinds)) {
+          const on = kind === k,
+            tier = strong(k) ? laying.tier || 1 : 1
+          ui.tile(v.title, () => lay(on ? '' : k), {
+            icon: v.icon,
+            style: on ? 'primary' : '',
+            sub: on ? 'In your hand' : describe(price(k, tier)),
+          })
+        }
+        ui.tile('Take away', () => lay(kind === 'away' ? '' : 'away'), {
+          icon: 'trash',
+          style: kind === 'away' ? 'primary' : '',
+          sub: kind === 'away' ? 'Press what should go' : 'Plans or finished pieces',
+        })
+        show('field')
+        if (kind && kind !== 'away') ui.note(kinds[kind].sub + '.', { icon: 'locate' })
+        const best = tiers.findLastIndex((t) => t && (!t.study || s.learned[t.study]))
+        if (best > 1 && (!kind || strong(kind)))
+          ui.pick(
+            'Build walls in',
+            tiers.flatMap((t, i) => (t && i <= best ? [[i, t.title]] : [])),
+            laying.tier || 1,
+            (n) => lay(kind || '', n),
+          )
+        if (todo)
+          ui.stat(plural(todo, 'piece') + ' to see to', {
+            icon: 'clock',
+            style: 'wide',
+            sub: Object.keys(goods).length
+              ? 'Needs ' +
+                describe(goods) +
+                (Object.keys(short).length ? '. Short of ' + describe(short) : '')
+              : 'Builders go when they are free',
+            tone: Object.keys(short).length ? 'warn' : '',
+          })
+        const walls = all.filter((p) => strong(p.kind) && p.done)
+        if (walls.length) {
+          const left = walls.reduce((n, p) => n + p.hp, 0),
+            whole = walls.reduce((n, p) => n + toughness(p.kind, p.tier), 0)
+          ui.stat('Walls', {
+            icon: 'wall',
+            style: 'wide',
+            fill: left / whole,
+            tone: left / whole > 0.6 ? 'good' : left / whole > 0.3 ? 'warn' : 'bad',
+            sub:
+              up +
+              ' of ' +
+              all.length +
+              ' pieces up. ' +
+              (own.length ? plural(own.length, 'walled area') : 'Not closed yet'),
+          })
+          const next = Math.min(...walls.map((p) => p.want?.[1] ?? p.tier)) + 1
+          if (tiers[next]) {
+            const open = !tiers[next].study || s.learned[tiers[next].study]
+            ui.act(
+              'Rebuild every wall in ' + tiers[next].title.toLowerCase(),
+              () => act('strengthen', { tier: next }),
+              {
+                icon: open ? 'wall' : 'lock',
+                off: !open,
+                sub: open
+                  ? describe(price('wall', next)) + ' for each piece. The old wall stands until it is done'
+                  : 'Study ' + studies[tiers[next].study].label + ' first',
+              },
+            )
+          }
+        }
+        const homes = s.sites.flatMap((v, i) => (isPlot(i) && !v.absent ? [i] : []))
+        if (homes.length) ui.head('Cabins')
+        for (const i of homes) place(i)
+        if (s.field?.beds) ui.stat('Tents', { icon: 'bed', style: 'wide', sub: 'They sleep ' + s.field.beds })
+        const plans = Object.keys(pieces).filter((k) => !pieces[k].done)
+        if (plans.length)
+          ui.act('Clear every plan', () => act('unplace', { keys: plans }), {
+            icon: 'close',
+            sub: plural(plans.length, 'piece') + ' not started',
+          })
         break
       }
       case 'outbreak': {
@@ -836,8 +1075,7 @@ export function management({ refresh, select, go, send, tab }) {
       case 'crew': {
         h = 'Survivors'
         icon = 'people'
-        const alive = s.hp.flatMap((hp, i) => (hp ? [i] : [])),
-          lost = s.hp.flatMap((hp, i) => (hp ? [] : [i]))
+        const lost = s.hp.flatMap((hp, i) => (hp ? [] : [i]))
         desc = plural(alive.length, 'survivor') + ', ' + plural(beds(s), 'bed') + '.'
         tile('Groups', 'groups', {
           icon: 'people',
@@ -847,19 +1085,55 @@ export function management({ refresh, select, go, send, tab }) {
           icon: 'weapon',
           sub: fighters(s).length + ' of ' + alive.length + ' armed',
         })
-        // Whoever needs something comes first, then who could be given a job.
-        const trouble = (i) => s.hp[i] <= 50 || s.care[i] || cravings(i),
-          busy = (i) => s.jobs[i] && !['standby', 'equip'].includes(s.jobs[i].op)
-        for (const [label, list] of [
-          ['Need attention', alive.filter(trouble)],
-          ['Free', alive.filter((i) => !trouble(i) && !busy(i))],
-          ['At work', alive.filter((i) => !trouble(i) && busy(i))],
-        ]) {
-          if (list.length) ui.head(label)
-          list.forEach(member)
-        }
+        if (many) {
+          for (const { key, label, icon, sub, list } of parts)
+            if (list.length) tile(label, 'people', { icon, sub, tag: String(list.length) }, { show: key })
+          ui.head('By trade')
+          for (const role of professions) {
+            const n = alive.filter((i) => s.crew[i].role === role).length
+            if (n) tile(role, 'people', { icon: 'school', tag: String(n) }, { role })
+          }
+          link('Everybody, by name', 'people', { icon: 'people' }, { show: 'all' })
+        } else
+          for (const { label, list } of parts) {
+            if (list.length) ui.head(label)
+            list.forEach(member)
+          }
         if (lost.length) ui.head('Lost')
-        for (const i of lost) ui.note(names[i] + ', ' + s.crew[i].role)
+        for (const i of lost.slice(0, 40)) ui.note(names[i] + ', ' + s.crew[i].role)
+        break
+      }
+      // One of those lists: who is free, say, or every farmer.
+      case 'people': {
+        const [label, mark, , fits] = sorts[data.show] || [
+            data.role,
+            'school',
+            '',
+            (i) => s.crew[i].role === data.role,
+          ],
+          byName = (a, b) => (names[a] < names[b] ? -1 : 1),
+          list = alive.filter(
+            (i) => fits(i) && (!data.span || (names[i] >= data.span[0] && names[i] <= data.span[1])),
+          )
+        h = data.span ? data.span.join(' to ') : label
+        icon = mark
+        desc = plural(list.length, 'survivor') + '.'
+        if (list.length > 1)
+          link('Give them all an order', 'orders', { icon: 'next' }, { crew: list, name: h })
+        // By name, and in parts if there would be pages of them. A short list of
+        // people in trouble has the worst off first.
+        list.sort(byName)
+        if (list.length > 2 * MANY && !data.span) {
+          const size = Math.ceil(list.length / Math.ceil(list.length / 16))
+          for (let k = 0; k < list.length; k += size) {
+            const some = list.slice(k, k + size),
+              span = [names[some[0]], names[some.at(-1)]]
+            tile(span.join(' to '), 'people', { icon: mark, tag: String(some.length) }, { ...data, span })
+          }
+          break
+        }
+        if (data.show === 'trouble') list.sort((a, b) => s.hp[a] - s.hp[b])
+        list.forEach(member)
         break
       }
       case 'groups': {
@@ -867,19 +1141,19 @@ export function management({ refresh, select, go, send, tab }) {
         icon = 'people'
         desc = 'A group sticks together. Whoever is free goes with a member who has a job, and helps.'
         const groups = s.groups || []
-        link('New group', 'group', { icon: 'plus' }, { key: 1 + Math.max(0, ...groups.map((g) => g.key)) })
+        ui.dial(
+          'Number of groups',
+          groups.length,
+          Array.from({ length: GROUPS + 1 }, (_, n) => n),
+          (n) => act('groups', { n }),
+          { icon: 'people', sub: 'Plus and minus, up to ' + GROUPS },
+        )
         for (const g of groups)
-          link(
-            'Group ' + g.key,
-            'group',
-            { icon: 'people', sub: g.members.map((i) => names[i]).join(', ') },
-            { key: g.key },
-          )
+          link('Group ' + g.key, 'group', { icon: 'people', sub: roll(g) }, { key: g.key })
         break
       }
       // Everybody at a glance, for giving an order in two presses.
       case 'quick': {
-        const alive = s.hp.flatMap((hp, i) => (hp ? [i] : []))
         h = 'Orders'
         icon = 'people'
         lit = alive
@@ -890,15 +1164,19 @@ export function management({ refresh, select, go, send, tab }) {
           { crew: alive, all: true },
         )
         for (const g of s.groups || [])
-          tile(
-            'Group ' + g.key,
-            'orders',
-            { icon: 'people', sub: g.members.map((i) => names[i]).join(', ') },
-            { key: g.key },
-          )
-        if (!s.groups?.length)
-          tile('Make a group', 'group', { icon: 'plus', sub: 'Keep people together' }, { key: 1 })
+          tile('Group ' + g.key, 'orders', { icon: 'people', sub: roll(g) }, { key: g.key })
+        tile(s.groups?.length ? 'Add or remove groups' : 'Make a group', 'groups', {
+          icon: 'plus',
+          sub: 'Keep people together',
+        })
         ui.head('Survivors')
+        if (many) {
+          for (const { label, icon, list } of parts)
+            if (list.length)
+              tile(label, 'orders', { icon, tag: String(list.length) }, { crew: list, name: label })
+          link('Somebody by name', 'people', { icon: 'people' }, { show: 'all' })
+          break
+        }
         for (const i of alive)
           tile(
             names[i],
@@ -916,27 +1194,30 @@ export function management({ refresh, select, go, send, tab }) {
       case 'orders': {
         const g = s.groups?.find((g) => g.key === data.key),
           crew = (data.all ? s.hp.map((_, i) => i) : g?.members || data.crew || []).filter((i) => s.hp[i]),
-          one = crew.length === 1 && !g && !data.all ? crew[0] : -1
-        h = one >= 0 ? names[one] : data.all ? 'Everyone' : 'Group ' + data.key
+          one = crew.length === 1 && !g && !data.all && !data.name ? crew[0] : -1
+        h = one >= 0 ? names[one] : data.all ? 'Everyone' : data.name || 'Group ' + data.key
         icon = 'people'
         lit = crew
         if (one >= 0) who = one
         if (!crew.length) {
           // Whoever this was about has died, or left the group.
           if (data.crew?.length === 1) h = names[data.crew[0]]
-          desc = data.crew ? 'They are gone.' : 'Nobody is left.'
+          desc = data.crew ? 'They are gone.' : g ? 'Nobody is in it yet.' : 'Nobody is left.'
+          if (g) link('Choose who is in it', 'group', { icon: 'plus' }, { key: g.key })
           break
         }
         desc =
           one >= 0
             ? [cravings(one), work(one)].filter(Boolean).join('. ') + '.'
-            : crew.map((i) => names[i]).join(', ') + '. They are lit up on the map.'
+            : (crew.length > 12 ? plural(crew.length, 'survivor') : crew.map((i) => names[i]).join(', ')) +
+              '. They are lit up on the map.'
         for (const [what, label, icon, sub] of [
           ['home', 'Go home', 'star', 'And stay in until told'],
           ['hide', 'Take cover', 'shelter', 'In the nearest building'],
           ['guard', 'Stand guard', 'shield', 'At the nearest base'],
           ['eat', 'Eat and drink', 'food', 'From the nearest stores'],
           ['arm', 'Get a weapon', 'weapon', 'The best to be had'],
+          ['scavenge', 'Go and scavenge', 'scavenge', 'The buildings close by'],
           ['free', 'Back to work', 'next', 'Free for any job'],
         ])
           ui.tile(label, () => act('tell', { crew, what }), { icon, sub })
@@ -951,16 +1232,49 @@ export function management({ refresh, select, go, send, tab }) {
         icon = 'people'
         desc = 'Choose who is in it.'
         lit = s.groups?.find((g) => g.key === data.key)?.members || []
-        if (lit.length) link('Give them an order', 'orders', { icon: 'next' }, { key: data.key })
-        s.hp.forEach((hp, i) => {
-          if (!hp) return
-          const g = groupOf(s, i),
-            mine = g?.key === data.key
-          ui.toggle(names[i], mine, () => act('group', { who: i, key: mine ? null : data.key }), {
-            icon: 'people',
-            sub: g && !mine ? 'In group ' + g.key : work(i),
+        if (lit.length)
+          ui.act('Go and scavenge', () => act('tell', { crew: lit, what: 'scavenge' }), {
+            icon: 'scavenge',
+            sub: 'Together, through the buildings close by',
           })
-        })
+        if (lit.length) link('Give them an order', 'orders', { icon: 'next' }, { key: data.key })
+        {
+          const choose = (i) => {
+            const g = groupOf(s, i),
+              mine = g?.key === data.key
+            ui.toggle(names[i], mine, () => act('group', { who: i, key: mine ? null : data.key }), {
+              icon: 'people',
+              sub: g && !mine ? 'In group ' + g.key : work(i),
+            })
+          }
+          if (!many) alive.forEach(choose)
+          else {
+            // Nobody wants to go through two hundred names to fill a group.
+            const loose = parts[1].list.filter((i) => !groupOf(s, i)),
+              fit = [...loose].sort((a, b) => armed(s.crew[b].kit) - armed(s.crew[a].kit))
+            if (loose.length) ui.head('Add free people')
+            for (const n of [1, 5, 10, 25])
+              if (loose.length >= n)
+                ui.tile('Add ' + n, () => act('group', { crew: fit.slice(0, n), key: data.key }), {
+                  icon: 'plus',
+                  sub: n === 1 ? names[fit[0]] : 'Armed people first',
+                })
+            if (lit.length) {
+              ui.head('In it now')
+              lit.forEach(choose)
+              ui.act('Take everybody out', () => act('group', { crew: lit, key: null }), { icon: 'minus' })
+            }
+          }
+        }
+        if (s.groups?.some((g) => g.key === data.key))
+          ui.act(
+            'Remove this group',
+            () => {
+              act('disband', { key: data.key })
+              back()
+            },
+            { icon: 'close', sub: lit.length ? 'They stay in the village, on their own' : 'Nobody is in it' },
+          )
         break
       case 'person': {
         const i = data.who,
@@ -1025,6 +1339,24 @@ export function management({ refresh, select, go, send, tab }) {
             icon: 'map',
             sub: c.known?.map(here).join(', ') || 'None yet. They learn a base by seeing it.',
           })
+          if (c.forage)
+            ui.act('Stop scavenging', () => act('tell', { crew: [i], what: 'free' }), {
+              icon: 'back',
+              sub: 'They go through the buildings close by, one after another',
+            })
+          else {
+            const g = groupOf(s, i)
+            ui.act('Go and scavenge', () => act('tell', { crew: [i], what: 'scavenge' }), {
+              icon: 'scavenge',
+              sub: 'Through the buildings close by, one after another, until told to stop',
+            })
+            if (g?.members.length > 1)
+              ui.act(
+                'Scavenge with group ' + g.key,
+                () => act('tell', { crew: g.members, what: 'scavenge' }),
+                { icon: 'people', sub: roll(g) },
+              )
+          }
           link(
             'Give an order',
             'orders',
@@ -1090,10 +1422,11 @@ export function management({ refresh, select, go, send, tab }) {
         desc =
           (f ? 'Best for this building first. ' : '') +
           'Anyone in the middle of a job has to be called back first.'
-        const order = s.crew.map((c, i) => [c, i])
+        const order = s.crew.map((c, i) => [c, i]).filter(([c, i]) => s.hp[i] && c.home !== id)
         if (f) order.sort((a, b) => boost(s, id, b[1]) - boost(s, id, a[1]))
-        order.forEach(([c, i]) => {
-          if (!s.hp[i] || c.home === id) return
+        // With a crowd to choose from, those who could start now come first.
+        if (many) order.sort((a, b) => engaged(a[1]) - engaged(b[1]))
+        order.slice(0, 30).forEach(([c, i]) => {
           const occupied = (s.jobs[i] && s.jobs[i].op !== 'standby') || unwell(s, i)
           ui.act(names[i] + ', ' + c.role, () => act('assign', { who: i }, true), {
             icon: 'people',
@@ -1124,9 +1457,13 @@ export function management({ refresh, select, go, send, tab }) {
         desc =
           defend(q) +
           '.' +
-          (near[id].length
-            ? ' Neighbours: ' + near[id].map(here).join(', ') + '.'
-            : ' No close neighbours to join up with.')
+          (isPlot(id)
+            ? ' They are the ones round it in the open field.'
+            : near[id].length
+              ? ' Neighbours: ' + near[id].map(here).join(', ') + '.'
+              : ' No close neighbours to join up with.')
+        if (isPlot(id))
+          link('Walls in the field', 'field', { icon: 'wall', sub: 'Put up, strengthen or take away' })
         job('repair', { style: 'primary' })
         job('wall')
         if (f) job('upgrade')
@@ -1568,8 +1905,8 @@ export function management({ refresh, select, go, send, tab }) {
           place(i, '', { tag: String(s.sites[i].local[data.good]), fill: undefined, tone: '' })
         // Then every way to get more: make it, gather it, or go looking.
         const ways = sectors.flatMap((v) => v.recipes.flatMap((r) => (r.out[data.good] ? [[v, r]] : [])))
-        const hand = kindOf(data.good)
-        if (ways.length || hand) ui.head('How to get more')
+        const hand = kindsOf(data.good)
+        if (ways.length || hand.length) ui.head('How to get more')
         for (const [v, r] of ways) {
           const i = owned.find((i) => s.sites[i].sector === v.id && s.sites[i].rank >= r.rank),
             any = owned.find((i) => s.sites[i].sector === v.id)
@@ -1592,12 +1929,28 @@ export function management({ refresh, select, go, send, tab }) {
               extra,
             )
         }
-        if (hand)
-          ui.stat(hand.title + ' on the map', {
-            icon: 'hand',
-            style: 'wide',
-            sub: 'Press one and somebody free fetches ' + hand.n + '. It grows back in a day',
-          })
+        // Every kind of thing on the map that gives it, and where most of them are.
+        for (const k of hand) {
+          const v = yields[k],
+            up = spots.filter((p) => p.kind === k && grown(s, p.key, tick)),
+            at = {}
+          for (const p of up) {
+            const z = zoneAt(p.x, p.y).key
+            at[z] = (at[z] || 0) + 1
+          }
+          const [most] = Object.keys(at).sort((a, b) => at[b] - at[a]),
+            extra = {
+              icon: 'hand',
+              ...(spots.length ? { tag: up.length + ' left' } : {}),
+              sub:
+                'Press one and somebody free fetches ' +
+                v.n +
+                (v.once ? '. Once picked it is gone for good' : '. It grows back in a day') +
+                (most ? '. Most are ' + zoneOf[most].where : ''),
+            }
+          if (most && most !== 'field') link(v.title + ' on the map', 'zone', extra, { key: most })
+          else ui.stat(v.title + ' on the map', { ...extra, style: 'wide' })
+        }
         const unseen = s.sites
           .flatMap((v, i) => {
             const n = v.owned || (v.looted && v.stripped) ? 0 : holds(i, data.good)
@@ -1626,7 +1979,6 @@ export function management({ refresh, select, go, send, tab }) {
       case 'arms': {
         h = 'Weapons and armour'
         icon = 'weapon'
-        const alive = s.hp.flatMap((hp, i) => (hp ? [i] : []))
         const mind = s.mind || fresh(),
           mood = outlook(mind)
         desc = fighters(s).length + ' of ' + alive.length + ' have a weapon.'
@@ -1650,6 +2002,18 @@ export function management({ refresh, select, go, send, tab }) {
           if (s.stock[k] || k === 'Melee' || (k === 'Ammo' && s.crew.some((c) => c.kit?.gun)))
             tile(slug(k), 'locations', { icon: goodIcon(k), tag: String(s.stock[k] || 0) }, { good: k })
         ui.head('Who has what')
+        if (many) {
+          const bare = alive.filter(sorts.bare[3])
+          if (bare.length)
+            tile(
+              'No weapon',
+              'people',
+              { icon: 'weapon', tag: String(bare.length), tone: 'warn' },
+              { show: 'bare' },
+            )
+          link('Everybody, by name', 'people', { icon: 'people' }, { show: 'all' })
+          break
+        }
         for (const i of alive)
           link(
             names[i],
@@ -1870,7 +2234,7 @@ export function management({ refresh, select, go, send, tab }) {
               'Group ' + g.key,
               r.escort === g.key,
               () => act('escort', { key: r.key, group: r.escort === g.key ? null : g.key }),
-              { icon: 'people', sub: g.members.map((i) => names[i]).join(', ') },
+              { icon: 'people', sub: roll(g) },
             )
         } else ui.note('Put people in a group, and it can walk with the courier.', { icon: 'people' })
         ui.pick('Priority', priorities, r.priority, (priority) =>
@@ -1956,9 +2320,12 @@ export function management({ refresh, select, go, send, tab }) {
         h = 'Choose a courier'
         icon = 'people'
         ui.act('Whoever is free', () => ((data.r.who = -1), back()), { icon: 'check' })
-        s.crew.forEach((c, i) => {
-          if (s.hp[i]) ui.act(names[i], () => ((data.r.who = i), back()), { icon: 'people', sub: work(i) })
-        })
+        ;[...alive]
+          .sort((a, b) => skill(s.crew[b], 'Supply runner') - skill(s.crew[a], 'Supply runner'))
+          .slice(0, 30)
+          .forEach((i) => {
+            ui.act(names[i], () => ((data.r.who = i), back()), { icon: 'people', sub: work(i) })
+          })
         break
       case 'endpoint':
         h = data.from ? 'Collect from' : 'Deliver to'
@@ -2087,5 +2454,5 @@ export function management({ refresh, select, go, send, tab }) {
     for (const t of view.tabs || []) t.fn = first(t.fn)
     return view
   }
-  return { render, beside, back, reset, open, pages: () => stack }
+  return { render, beside, back, reset, open, pages: () => stack, top: () => stack.at(-1)?.page }
 }

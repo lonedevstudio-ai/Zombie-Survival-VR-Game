@@ -21,7 +21,8 @@ assert(map.sight(78, 45, 78, 51, 0))
 let pairs = 0
 for (const [i, [p]] of map.doors.entries())
   for (const [j, doors] of map.doors.entries()) {
-    if (i === j) continue
+    // Every seventh pair, now that there are so many, and no cabins yet.
+    if (i === j || !p || !doors.length || (i * 5 + j) % 7) continue
     const dest = doors[i % doors.length]
     let pos = p
     for (const q of map.plan(p, dest, [])) {

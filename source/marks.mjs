@@ -4,13 +4,23 @@ import * as T from './three.mjs'
 import { W, H, U, SURVIVORS } from './layout.mjs'
 import { wallHP } from './rules.mjs'
 import { fed } from './economy.mjs'
-import { WANTED } from './town.mjs'
 import { drawGlyph } from './glyphs.mjs'
+import { middle } from './field.mjs'
 
 const local = (x, y) => [(x - W / 2) * U, (H / 2 - y) * U]
 const PULSE = 2600,
   LINGER = 6000
-const MAX = 60
+// Bars and badges grow with the map until it fills the table, and hardly at all
+// after that, or up close they would cover whoever they belong to.
+const sized = `float size=length(modelMatrix[0].xyz);size=min(size,.9+.28*size);`
+const MAX = SURVIVORS,
+  // Flags, tags over trees, and rings on the ground, at the very most.
+  MARKED = 420,
+  RINGS = SURVIVORS + 12,
+  // Up to this many people all have their bars showing. So does everybody once
+  // the map is this big.
+  CROWD = 24,
+  CLOSE = 1.6
 // Little bars that always face the player, whichever way the map is turned.
 // The ones over people read the same two poses as the bodies on the graphics
 // card, so they move as smoothly as the crowd and cost nothing per frame.
@@ -60,7 +70,7 @@ void main(){
   at=vec2(position.x+.5,position.y+.5);
   vec3 p=place();
   vec4 v=modelViewMatrix*vec4(vec3(p.x-${W / 2}.0,${H / 2}.0-p.y,p.z)*${U},1.);
-  float size=length(modelMatrix[0].xyz);
+  ${sized}
   v.xy+=(position.xy*vec2(${people ? '.0142,.0036' : '.021,.0034'})+vec2(0.,${people ? '.0092' : lift}))*size;
   // Slide towards the eye without moving on screen, so roofs and trees never
   // hide a bar but a hand held over the map does.
@@ -105,24 +115,28 @@ void main(){
   return { mesh, fill, spot, need }
 }
 // How many people are inside each building, as a number over its roof.
-const MOST = 36
+const MOST = SURVIVORS,
+  ACROSS = 15,
+  DOWN = Math.ceil(MOST / ACROSS)
 function counters(count) {
   const canvas = document.createElement('canvas'),
     atlas = new T.CanvasTexture(canvas)
   atlas.colorSpace = T.SRGBColorSpace
-  canvas.width = canvas.height = 384
+  canvas.width = ACROSS * 64
+  canvas.height = DOWN * 64
   const c = canvas.getContext('2d')
   c.textAlign = 'center'
   c.textBaseline = 'middle'
   c.font = 'bold 34px sans-serif'
   for (let n = 1; n <= MOST; n++) {
-    const x = ((n - 1) % 6) * 64 + 32,
-      y = Math.floor((n - 1) / 6) * 64 + 32
+    const x = ((n - 1) % ACROSS) * 64 + 32,
+      y = Math.floor((n - 1) / ACROSS) * 64 + 32
     c.fillStyle = '#10201f'
     c.beginPath()
     c.arc(x, y, 30, 0, Math.PI * 2)
     c.fill()
     c.fillStyle = '#40ffde'
+    c.font = n < 100 ? 'bold 34px sans-serif' : 'bold 27px sans-serif'
     c.fillText(String(n), x, y + 2)
   }
   const g = new T.InstancedBufferGeometry(),
@@ -148,9 +162,9 @@ attribute float n;
 varying vec2 at;
 void main(){
   float k=n-1.;
-  at=(vec2(mod(k,6.),5.-floor(k/6.))+position.xy+.5)/6.;
+  at=(vec2(mod(k,${ACROSS}.),${DOWN - 1}.-floor(k/${ACROSS}.))+position.xy+.5)/vec2(${ACROSS}.,${DOWN}.);
   vec4 v=modelViewMatrix*vec4(vec3(spot.x-${W / 2}.0,${H / 2}.0-spot.y,spot.z)*${U},1.);
-  float size=length(modelMatrix[0].xyz);
+  ${sized}
   // Above the bars for work and walls.
   v.xy+=(position.xy*.0125+vec2(0.,.0172))*size;
   if(projectionMatrix[2][3]<0.)v.xyz*=1.-.032*size/length(v.xyz);
@@ -229,7 +243,7 @@ void main(){
   vec2 xy=poseA.w<0.||poseB.w<0.?now.xy:mix(poseA.xy,poseB.xy,mixB);
   at=vec2((kind-1.+position.x+.5)/4.,position.y+.5);
   vec4 v=modelViewMatrix*vec4(vec3(xy.x-${W / 2}.0,${H / 2}.0-xy.y,4.8)*${U},1.);
-  float size=length(modelMatrix[0].xyz);
+  ${sized}
   v.xy+=(position.xy*.0096+vec2(0.,.0172))*size;
   if(projectionMatrix[2][3]<0.)v.xyz*=1.-.032*size/length(v.xyz);
   else v.z+=.032*size;
@@ -284,11 +298,7 @@ export function movingMarks({ root, buildings, spots }) {
   const matrix = new T.Matrix4(),
     tint = new T.Color()
   // A small flag on any building that is being searched or taken over.
-  const flags = new T.InstancedMesh(
-      new T.BoxGeometry(1, 1, 1),
-      new T.MeshBasicMaterial(),
-      buildings.length * 2 + WANTED + 6,
-    ),
+  const flags = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshBasicMaterial(), MARKED),
     work = bars('Work', MAX)
   const rings = new T.InstancedMesh(
       new T.RingGeometry(0.74, 1, 40),
@@ -299,7 +309,7 @@ export function movingMarks({ root, buildings, spots }) {
         blending: T.AdditiveBlending,
         toneMapped: false,
       }),
-      60,
+      RINGS,
     ),
     // A shaft of light down onto whoever has been picked out.
     beams = new T.InstancedMesh(
@@ -348,10 +358,28 @@ export function movingMarks({ root, buildings, spots }) {
     over = null
   }
   let hunger = [],
-    wants = []
+    wants = [],
+    shows = [],
+    news = null,
+    close = false
   function health(s, tick) {
+    news = [s, tick]
     hunger = s.crew.map((c) => [fed(c.meal, tick), fed(c.drink, tick)])
     wants = s.hp.map((_, i) => badge(s, i, tick))
+    // Two hundred sets of bars would hide the streets. With a crowd, only those
+    // in some kind of trouble have them until the map is brought up close.
+    const crowd = !close && s.hp.filter(Boolean).length > CROWD,
+      chosen = new Set(performance.now() < until ? picked : [])
+    shows = s.hp.map(
+      (hp, i) =>
+        !crowd ||
+        chosen.has(i) ||
+        hp <= 70 ||
+        !!s.care[i] ||
+        Math.min(...hunger[i]) < 0.35 ||
+        !!s.jobs[i]?.cargo,
+    )
+    if (crowd) wants = wants.map((n, i) => (n === 4 && !chosen.has(i) ? 0 : n))
     if (!lives) return
     wants.forEach((n, i) => over.kind.setX(i, n))
     over.kind.needsUpdate = true
@@ -361,15 +389,27 @@ export function movingMarks({ root, buildings, spots }) {
     s.hp.forEach((hp, i) => {
       const j = s.jobs[i],
         tone = s.care[i]?.arrived ? 3 : hp > 70 ? 0 : hp > 35 ? 1 : 2
-      lives.fill.setXYZ(i, hp / 100, tone, j?.op === 'trade' ? (j.cargo ? 2 : j.vehicle ? 1 : 0) : 0)
+      lives.fill.setXYZ(
+        i,
+        shows[i] ? hp / 100 : 0,
+        tone,
+        j?.op === 'trade' ? (j.cargo ? 2 : j.vehicle ? 1 : 0) : 0,
+      )
     })
     lives.mesh.geometry.instanceCount = s.hp.length
     lives.fill.needsUpdate = true
+  }
+  // What a builder in the open field is working on.
+  const piece = ({ keys: [key] }) => {
+    if (!key) return null
+    const [x, y] = middle(key)
+    return { x, y, tall: 6 }
   }
   function jobs(s) {
     let n = 0
     flags.count = 0
     function block(x, y, z, w, h, d, color) {
+      if (flags.count >= MARKED) return
       const i = flags.count++
       const [u, v] = local(x, y)
       flags.setMatrixAt(i, matrix.makeScale(w * U, h * U, d * U).setPosition(u, v, z * U))
@@ -378,14 +418,16 @@ export function movingMarks({ root, buildings, spots }) {
     const flagged = new Set()
     for (const j of s.jobs) {
       if (!j || j.op === 'trade') continue
-      const b = j.op === 'gather' ? spots[j.spot] : buildings[j.id]
-      if (j.op !== 'gather' && !s.sites[j.id].owned && !flagged.has(j.id)) {
+      const out = j.op === 'gather' || j.op === 'raise',
+        b = j.op === 'gather' ? spots[j.spot] : j.op === 'raise' ? piece(j) : buildings[j.id]
+      if (!b) continue
+      if (!out && !s.sites[j.id].owned && !flagged.has(j.id)) {
         flagged.add(j.id)
         block(b.x, b.y, b.height + 1.5, 0.32, 0.32, 5, 0x463d31)
         block(b.x + 1.1, b.y, b.height + 3.2, 2, 0.45, 1.5, 0xffb933)
       }
       if (!j.total || !(j.arrived || j.evacuated) || n >= MAX) continue
-      work.spot.setXYZ(n, b.x, b.y, j.op === 'gather' ? b.tall : b.height + 4)
+      work.spot.setXYZ(n, b.x, b.y, out ? b.tall : b.height + 4)
       work.fill.setXYZ(
         n++,
         Math.min(1, Math.max(0.02, j.done / j.total)),
@@ -455,6 +497,8 @@ export function movingMarks({ root, buildings, spots }) {
     return out
   }
   return {
+    // A ring spreading out from somewhere, for a scream or a bell.
+    pulse: (x, y, color) => pulse({ x, y }, color),
     attach(crowd) {
       detach()
       lives = bars('Health', SURVIVORS, crowd.people)
@@ -471,7 +515,7 @@ export function movingMarks({ root, buildings, spots }) {
       indoors = []
       picked = []
       beams.count = 0
-      people = before = null
+      people = before = news = null
       pulses = []
     },
     move: (positions) => (people = positions),
@@ -500,10 +544,14 @@ export function movingMarks({ root, buildings, spots }) {
     // that they can still be found.
     follow(list) {
       if (list.length) {
+        if (until === Infinity && list.join() === picked.join()) return
         picked = list
         until = Infinity
       } else if (until === Infinity) until = performance.now() + LINGER
+      else return
+      if (news) health(...news)
     },
+    shows: (i) => shows[i] !== false,
     picked: () => (performance.now() < until ? picked : []),
     rings: visible,
     inside: () => indoors,
@@ -528,12 +576,16 @@ export function movingMarks({ root, buildings, spots }) {
     badge: (i) => badges[wants[i] - 1],
     draw(clock, shown) {
       if (lives) lives.mesh.visible = over.mesh.visible = shown
+      if (root.scale.x > CLOSE !== close) {
+        close = !close
+        if (news) health(...news)
+      }
       flags.visible = work.mesh.visible = heads.mesh.visible = walls.mesh.visible = shown
       const list = shown ? visible(clock) : []
-      rings.count = Math.min(60, list.length)
+      rings.count = Math.min(RINGS, list.length)
       beams.count = 0
       if (!list.length) return
-      list.slice(0, 60).forEach((p, i) => {
+      list.slice(0, RINGS).forEach((p, i) => {
         const [x, y] = local(p.x, p.y)
         if (p.who !== undefined)
           beams.setMatrixAt(beams.count++, matrix.makeScale(1.5 * U, 1.5 * U, 26 * U).setPosition(x, y, 0))

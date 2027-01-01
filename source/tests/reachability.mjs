@@ -1,6 +1,7 @@
 // Monotone closure of production, research and expansion. No seed of advanced goods.
 import assert from 'node:assert/strict'
 import { sectors, resources, initial } from '../economy.mjs'
+import { SURVIVORS, ZOMBIES } from '../layout.mjs'
 import { studies, branches, professions, installations } from '../catalog.mjs'
 import { nextCosts, benchCosts, field, cap, needs, spec, room, skill } from '../rules.mjs'
 import { m, step, order, advance, start, fixture, site, until, read, buildings } from './harness.mjs'
@@ -87,7 +88,7 @@ assert(m.s.sites[0].local.Wood < had, 'the first building paid for the second')
 console.log('Opening play from field supplies, room clearing, first specialist, physical second-site wall')
 const stress = fixture()
 stress.tick = 100 * 10200
-stress.s.settings.family.capacity = 36
+stress.s.settings.family.capacity = 60
 for (let i = 0; i < 46; i++) {
   const q = site(stress, i, i % 13, 3, { Food: 15, Water: 15, Wood: 10, Metal: 3, Fuel: 4, Cloth: 8 })
   q.queue.push({ op: 'recipe0', repeat: true, priority: 2, key: ++stress.s.serial })
@@ -98,22 +99,26 @@ for (let i = 0; i < 46; i++) {
 }
 start(stress)
 advance(9001)
-assert.equal(m.count, 300)
+assert.equal(m.count, ZOMBIES)
 let temp = read()
 console.log('People after recruiting', temp.s.hp.length)
-for (let i = temp.s.hp.length; i < 36; i++) {
+for (let i = temp.s.hp.length; i < SURVIVORS; i++) {
   temp.data.splice(i * 9, 0, ...temp.data.slice(0, 9))
   temp.agents.splice(i, 0, structuredClone(temp.agents[0]))
   temp.s.hp.push(100)
   temp.s.care.push(null)
   temp.s.jobs.push(null)
-  temp.s.crew.push({ ...structuredClone(temp.s.crew[0]), uid: 50 + i, home: i })
+  temp.s.crew.push({ ...structuredClone(temp.s.crew[0]), uid: 50 + i, home: i < 46 ? i : -1 })
 }
 start(temp)
 let begin = performance.now()
 advance(1200)
 console.log(
-  '46 occupied sites, 36 people and 300 zombies · mean host simulation milliseconds',
+  '46 occupied sites, ' +
+    SURVIVORS +
+    ' people and ' +
+    ZOMBIES +
+    ' zombies · mean host simulation milliseconds',
   ((performance.now() - begin) / 1200).toFixed(2),
 )
 assert(m.frame.people.every(Number.isFinite) && m.frame.zombies.every(Number.isFinite))
@@ -121,5 +126,5 @@ for (const [i, q] of m.s.sites.entries()) {
   assert(room(m.s, i) >= 0, 'overflow at ' + i)
   assert(Object.values(q.local).every((v) => v >= 0 && Number.isInteger(v)))
 }
-assert.equal(m.people, 36)
+assert.equal(m.people, SURVIVORS)
 console.log('stress save chars', JSON.stringify(read()).length)

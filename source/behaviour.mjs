@@ -1,4 +1,4 @@
-import { nodes, W, H } from './layout.mjs'
+import { nodes, W, H, ZOMBIES } from './layout.mjs'
 import { daytime, names, levels, BITE_DAMAGE } from './economy.mjs'
 import {
   protectedSite,
@@ -112,6 +112,22 @@ export function behaviour(sim, s, B, trees, road) {
     const door = house(p, z)
     return !door || distance(p, door.goal) > 8
   }
+  // Every zombie that is up, once a tick. They do not move while people do.
+  const crowd = { at: -1, list: [], xs: new Float64Array(ZOMBIES), ys: new Float64Array(ZOMBIES) }
+  function about() {
+    if (crowd.at === sim.tick && crowd.people === sim.people) return crowd
+    crowd.at = sim.tick
+    crowd.people = sim.people
+    crowd.list.length = 0
+    for (let z = sim.people; z < sim.count; z++) {
+      const enemy = sim.agents[z]
+      if (enemy.dead || enemy.riseUntil) continue
+      const n = crowd.list.push(z) - 1
+      crowd.xs[n] = d[z * 9]
+      crowd.ys[n] = d[z * 9 + 1]
+    }
+    return crowd
+  }
   function observe(i, p, a, c) {
     const now = sim.tick
     c.known ??= []
@@ -136,23 +152,25 @@ export function behaviour(sim, s, B, trees, road) {
     let danger = false,
       closing = false,
       foes = 0
-    for (let z = sim.people; z < sim.count; z++) {
-      const enemy = sim.agents[z]
-      if (enemy.dead || enemy.riseUntil) continue
-      // Nobody at work behind a fence minds what is on the other side of it.
-      if (j && a.yard >= 0 && enemy.yard !== a.yard) continue
-      const k = z * 9,
-        x = d[k],
-        y = d[k + 1],
+    const { list, xs, ys } = about()
+    for (let n = 0; n < list.length; n++) {
+      const x = xs[n],
+        y = ys[n],
         dx = p[0] - x,
         dy = p[1] - y,
-        r = sq(dx, dy)
+        r = dx * dx + dy * dy
+      if (r > 34 * 34) continue
+      const z = list[n],
+        k = z * 9,
+        enemy = sim.agents[z]
+      // Nobody at work behind a fence minds what is on the other side of it.
+      if (j && a.yard >= 0 && enemy.yard !== a.yard) continue
       // Indoors they can only listen for one right outside.
       if (a.escape?.indoors) {
         if (r < (now - a.escape.until > 200 ? 5 : 8) ** 2) danger = closing = true
         continue
       }
-      if (r > 34 * 34 || !map.sight(...p, x, y)) continue
+      if (!map.sight(...p, x, y)) continue
       const vx = d[k + 2],
         vy = d[k + 3],
         speed = Math.hypot(vx, vy)
@@ -267,7 +285,8 @@ export function behaviour(sim, s, B, trees, road) {
   function house(p, z, exclude = -1) {
     let out = null
     for (const b of B) {
-      if (b.id === exclude || sites[b.id].threat || Math.hypot(b.x - p[0], b.y - p[1]) > 32) continue
+      if (b.absent || b.id === exclude || sites[b.id].threat || Math.hypot(b.x - p[0], b.y - p[1]) > 32)
+        continue
       for (const goal of map.doors[b.id]) {
         const r = distance(p, goal)
         if (z.some((e) => Math.hypot(e.x - goal[0], e.y - goal[1]) < 5 + r * 0.62)) continue
@@ -752,5 +771,5 @@ export function behaviour(sim, s, B, trees, road) {
     if (j) j.pos = p
     return true
   }
-  return { path, walk, medical, map, prepare }
+  return { path, walk, medical, map, prepare, stir: () => (crowd.at = -1) }
 }

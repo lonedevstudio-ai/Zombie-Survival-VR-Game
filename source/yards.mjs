@@ -2,6 +2,7 @@
 // are, and what is inside. Worked out by the village, drawn by the page.
 import { W, H, nodes, edges, river } from './layout.mjs'
 import { forts } from './economy.mjs'
+import { isPlot } from './zones.mjs'
 const ROOM = 5.2,
   TIGHT = 1.6,
   // How wide a gate is, and the least fence there must be either side of one.
@@ -200,7 +201,8 @@ function gates(line) {
 }
 export function yards(sites, near, B) {
   let groups = forts(
-    sites.map((q) => ({ wall: q.wall && q.integrity > 0 })),
+    // Cabins in the open field are inside walls of the player's own.
+    sites.map((q, id) => ({ wall: q.wall && q.integrity > 0 && !isPlot(id) })),
     near,
   ).map((ids) => ({ ids, ...outline(ids, B) }))
   // Two yards that would run into each other become one.
@@ -234,6 +236,31 @@ export function yards(sites, near, B) {
         : ids.reduce((k, n) => (span([B[n].x, B[n].y], [x, y]) < span([B[k].x, B[k].y], [x, y]) ? n : k)),
     ]),
     gates: gates(line),
+    box: bounds(line),
   }))
 }
-export const yardAt = (list, x, y) => (list ? list.findIndex((v) => within(v.line, x, y)) : -1)
+// Asked for everybody on the map every tick, so most are ruled out by a box.
+export function yardAt(list, x, y) {
+  if (list)
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i],
+        b = (v.box ??= bounds(v.line))
+      if (x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && within(v.line, x, y)) return i
+    }
+  return -1
+}
+export function bounds(line) {
+  const out = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const [x, y] of line) {
+    out[0] = Math.min(out[0], x)
+    out[1] = Math.min(out[1], y)
+    out[2] = Math.max(out[2], x)
+    out[3] = Math.max(out[3], y)
+  }
+  return out
+}
+// Whether a place could be this close to a fence.
+export function closeTo(v, x, y, far) {
+  const b = (v.box ??= bounds(v.line))
+  return x >= b[0] - far && y >= b[1] - far && x <= b[2] + far && y <= b[3] + far
+}

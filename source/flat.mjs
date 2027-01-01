@@ -4,6 +4,9 @@ import { wallHP } from './rules.mjs'
 import * as T from './three.mjs'
 import { W, H, U } from './layout.mjs'
 import { drawGlyph } from './glyphs.mjs'
+import { middle } from './field.mjs'
+import { field, signs } from './zones.mjs'
+import { shadeOf } from './light.mjs'
 
 export function makeRenderer(useMap) {
   if (!useMap) {
@@ -55,7 +58,7 @@ function atlas(geometry, base) {
   canvas.width = W * 8
   canvas.height = H * 8
   const ctx = canvas.getContext('2d')
-  const { position: p, color } = geometry.attributes,
+  const { position: p, color, nor } = geometry.attributes,
     order = geometry.index,
     at = (i) => (order ? order.getX(i) : i)
   if (!p) return canvas
@@ -71,7 +74,18 @@ function atlas(geometry, base) {
     for (const j of three) xy.push(8 * (p.getX(j) / U + W / 2), 8 * (H / 2 - p.getY(j) / U))
     const [x, y, u, v, m, n] = xy
     if (Math.abs((x - u) * (y - n) - (x - m) * (y - v)) < 0.02) continue
-    rows.push([z, xy, '#' + tint.fromBufferAttribute(color, three[0]).getHexString()])
+    const side = [nor.getX(three[0]), nor.getY(three[0]), nor.getZ(three[0])],
+      // Seen from above, whichever way round it was drawn.
+      lit = shadeOf(...side.map((v) => (side[2] < 0 ? -v : v)))
+    rows.push([
+      z,
+      xy,
+      '#' +
+        tint
+          .setRGB(color.getX(three[0]), color.getY(three[0]), color.getZ(three[0]), T.SRGBColorSpace)
+          .multiplyScalar(lit)
+          .getHexString(),
+    ])
   }
   rows.sort((a, b) => a[0] - b[0])
   ctx.lineWidth = 0.62
@@ -115,7 +129,7 @@ function plan({ mesh, boxes }) {
   }
   return fence
 }
-function paintMap(c, camera, board, s, crowd, walls, light, marks) {
+function paintMap(c, camera, board, s, crowd, walls, light, marks, paint) {
   const { width: w, height: h } = c.canvas,
     { root, town, surface, buildings } = board
   const unit = (w * camera.zoom) / (camera.right - camera.left)
@@ -145,21 +159,46 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
   }
   rect('#996e44', -1, -1, W + 2, H + 2)
   rect('#ffda96', -0.55, -0.55, W + 1.1, H + 1.1)
-  c.drawImage(atlas(town.geometry, surface.material.map.image), 0, 0, W, H)
+  c.drawImage(atlas(town.geometry, surface.userData.picture), 0, 0, W, H)
   c.drawImage(atlas(board.land.geometry), 0, 0, W, H)
+  c.drawImage(atlas(board.scenery.geometry), 0, 0, W, H)
   if (board.works.visible) c.drawImage(atlas(board.works.geometry), 0, 0, W, H)
   if (walls.mesh.visible) c.drawImage(plan(walls), 0, 0, W, H)
+  // The signposts, which have their words on a separate picture.
+  c.font = 'bold 1.15px sans-serif'
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  for (const { title, sign } of signs) {
+    const [x, y] = sign
+    rect('#3b2e22', x - 5.2, y - 0.95, 10.4, 1.9)
+    rect('#f4e4bf', x - 5, y - 0.75, 10, 1.5)
+    c.fillStyle = '#2c2a22'
+    c.fillText(title.toUpperCase(), x, y + 0.08, 9.4)
+  }
+  // Whatever is being put down in the open field, and the squares it goes on.
+  if (paint?.on()) {
+    for (let j = 0; j <= field.rows; j++)
+      for (let i = 0; i <= field.cols; i++) {
+        const [x, y] = [field.x + i * field.cell, field.y + j * field.cell]
+        rect('#fff4c4aa', x - 0.45, y - 0.09, 0.9, 0.18)
+        rect('#fff4c4aa', x - 0.09, y - 0.45, 0.18, 0.9)
+      }
+    for (const [x, y, w, d, ok] of paint.ghosts)
+      rect(ok ? '#46ffb0a0' : '#ff5a48a0', x - w / 2, y - d / 2, w, d)
+  }
   c.fillStyle = 'rgba(14,28,68,' + Math.max(0, (1 - light.r) * 0.74) + ')'
   c.fillRect(0, 0, W, H)
   if (light.b < 0.7 && light.r > 0.45) rect('rgba(255,138,54,.12)', 0, 0, W, H)
   const room = root.getObjectByName('Facility interior')
-  const busyAt = new Set(s?.jobs.map((j) => (j && !['trade', 'gather'].includes(j.op) ? j.id : -1)))
+  const busyAt = new Set(s?.jobs.map((j) => (j && !['trade', 'gather', 'raise'].includes(j.op) ? j.id : -1)))
   for (const b of buildings) {
+    if (b.absent) continue
     const q = s?.sites[b.id]
     c.save()
     c.translate(b.x, b.y)
     c.rotate(b.angle)
-    if (light.r < 0.42) for (const x of [-0.32, 0.32]) rect('#ffcd76', b.w * x - 0.35, b.h * 0.52, 0.7, 0.45)
+    if (light.r < 0.42 && s?.inside?.[b.id])
+      for (const x of [-0.32, 0.32]) rect('#ffcd76', b.w * x - 0.35, b.h * 0.52, 0.7, 0.45)
     if (q?.owned) {
       rect('#1a433d', -b.w * 0.48, -b.h * 0.64, b.w * 0.96, 0.72)
       // As long as the walls are strong.
@@ -208,7 +247,13 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
   if (s && crowd?.frames[crowd.slot]) {
     for (const j of s.jobs)
       if ((j?.arrived || j?.evacuated) && j.total) {
-        const b = j.op === 'gather' ? { ...board.spots[j.spot], h: 3 } : buildings[j.id]
+        const [x, y] = j.op === 'raise' && j.keys[0] ? middle(j.keys[0]) : [],
+          b =
+            j.op === 'gather'
+              ? { ...board.spots[j.spot], h: 3 }
+              : j.op === 'raise'
+                ? { x, y, h: 4 }
+                : buildings[j.id]
         rect('#172429', b.x - 3.5, b.y - b.h * 0.55 - 1.8, 7, 0.75)
         rect(
           j.evacuated ? '#ff6644' : '#ffc05a',
@@ -218,6 +263,23 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
           0.75,
         )
       }
+    // Whoever has just been killed, for as long as they lie there.
+    for (const { batch } of crowd.dead) {
+      if (!batch.mesh.visible) continue
+      const at = batch.buffers[0].array
+      batch.died.array.forEach((when, i) => {
+        const left = 1 - (crowd.phase - when) / 9
+        if (!when || left <= 0 || left > 1) return
+        c.globalAlpha = Math.min(1, left * 2) * 0.8
+        disc(
+          batch.geometry === crowd.dead[1].batch.geometry ? '#2f8f82' : '#7a3a2e',
+          at[i * 4],
+          at[i * 4 + 1],
+          0.8,
+        )
+        c.globalAlpha = 1
+      })
+    }
     for (const batch of [crowd.zombies, crowd.people]) {
       if (!batch.mesh.visible) continue
       const people = batch === crowd.people
@@ -242,7 +304,7 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks) {
           const held = batch.held.array[i]
           if (held) rect(held > 1 ? '#1b2226' : '#e6c184', x + 0.35, y - 0.95, 0.32, 1.5)
           if (j?.cargo) rect('#ffc650', x + 0.5, y - 0.5, j.vehicle ? 2 : 1, 1)
-          if (!room) {
+          if (!room && (marks?.shows(i) ?? true)) {
             const [food, water] = marks?.needs(i) || [1, 1]
             for (const [y0, h, back, front, full] of [
               [2.75, 0.55, '#4b272b', col, s.hp[i] / 100],

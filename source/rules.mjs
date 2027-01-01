@@ -21,6 +21,9 @@ import {
   folded,
 } from './catalog.mjs'
 import { fresh } from './mindset.mjs'
+import { SURVIVORS } from './layout.mjs'
+import { isPlot } from './zones.mjs'
+import { blank, number } from './field.mjs'
 export const count = (bag) => Object.values(bag).reduce((a, b) => a + b, 0)
 export function credit(bag, goods, sign = 1) {
   for (const [k, n] of Object.entries(goods)) bag[k] = (bag[k] || 0) + n * sign
@@ -74,7 +77,7 @@ export const wallHP = (q) =>
 // Perimeter crews are on the exposed side, even during upgrades.
 export const perimeterJob = (j) => j?.op === 'wall' || j?.op === 'repair' || !!j?.op?.startsWith('fit:')
 // Out on the land, away from any building.
-export const afield = (j) => j?.op === 'gather'
+export const afield = (j) => j?.op === 'gather' || j?.op === 'raise'
 export const outdoors = (j) => perimeterJob(j) || afield(j)
 export const protectedSite = (q) => q.wall && q.integrity > 0
 // The main settlement, while its walls are up. Everything else is an outpost.
@@ -102,7 +105,7 @@ export const charter = {
     title: 'Living quarters',
     icon: 'bed',
     names: ['Shared rooms', 'Loft beds', 'Family rooms', 'A full house'],
-    gives: (n) => n * 2 + ' more beds',
+    gives: (n) => n * ROOMS + ' more beds',
     extra: 'Cloth',
   },
   craft: {
@@ -112,6 +115,13 @@ export const charter = {
     gives: (n) => 'All work ' + n * 6 + '% faster',
     extra: 'Scrap',
   },
+}
+// Why there cannot be another cabin in the open field, or nothing if there can.
+export const crowded = (s) => {
+  const planned = Object.values(s.field.pieces).filter((p) => p.kind === 'cabin' && !p.done).length
+  return holding(s) + planned >= mostBuildings(s) || number(s.field) < 0
+    ? 'You can hold ' + mostBuildings(s) + ' buildings. Study Expansion at the main settlement for more'
+    : ''
 }
 // The most buildings that can be held at each stage of Expansion.
 export const limits = [5, 7, 9, 11, 13]
@@ -131,19 +141,33 @@ export const LEARNED = 0.05
 // Better sights and longer reach, from the first three weapon studies.
 export const arms = (s) => Math.min(3, studied(s, 'equipment'))
 const list = (a) => a.join(' and ')
+// How many one building sleeps. A Barracks holds far more as it is improved, and
+// the big places out in the country came with rooms of their own.
+export const sleeping = (q) =>
+  (q.sector === 6 ? 5 * q.rank + 4 * q.bench[0] - 5 : 0) +
+  (q.beds || 0) +
+  (q.residence ? 2 : 0) +
+  (q.owned ? q.sleeps || 0 : 0)
+// What each stage of Living quarters adds.
+export const ROOMS = 4
+// How many beds there is floor space for. Six in a cottage, and many in a hall.
+export const bunks = (q) => Math.max(3, Math.round((q.size || 27) / 6))
 export const beds = (s) =>
   s.initialPeople +
   3 +
-  2 * (s.charter?.quarters || 0) +
-  s.sites.reduce(
-    (n, q) => n + (q.sector === 6 ? 2 + q.rank + q.bench[0] : 0) + (q.beds || 0) + (q.residence ? 2 : 0),
-    0,
-  )
+  ROOMS * (s.charter?.quarters || 0) +
+  s.sites.reduce((n, q) => n + sleeping(q), 0) +
+  (s.field?.beds || 0)
+// How many answer the radio, or come back with a rescue party. A better mast
+// reaches further.
+export const arriving = (a, q) => (a === 'recruit' ? Math.max(1, q.rank) : 2 * Math.max(1, q.rank - 2))
 // Waiting about, or only fetching a weapon: ready for a real job.
 export const idle = (j) => !j || j.op === 'standby' || j.op === 'equip'
 export const population = (s) => s.hp.filter(Boolean).length
 export const busy = (s, id) =>
-  s.jobs.find((j) => j?.id === id && !['trade', 'post', 'guard', 'standby', 'equip', 'gather'].includes(j.op))
+  s.jobs.find(
+    (j) => j?.id === id && !['trade', 'post', 'guard', 'standby', 'equip', 'gather', 'raise'].includes(j.op),
+  )
 export const field = [
   ['Collect timber', { Wood: 5 }],
   ['Gather stone', { Stone: 4 }],
@@ -180,7 +204,9 @@ export const benchCosts = [
 ]
 export function spec(s, id, op) {
   const q = s.sites[id]
-  if (!q || typeof op !== 'string') return
+  // Nothing can be done to a cabin nobody has built. Its walls are put up a piece
+  // at a time, and mended without being asked.
+  if (!q || q.absent || typeof op !== 'string' || (isPlot(id) && ['wall', 'repair'].includes(op))) return
   const f = sectors[q.sector],
     n = q.rank + 1
   const job = (label, cost = {}, out = {}, sec = 10, role = 'Builder', level = 1, tech = [], extra = {}) => ({
@@ -293,7 +319,7 @@ export function spec(s, id, op) {
     return job('Build a schoolroom', { Planks: 3, Notes: 3 }, {}, 20, 'Researcher', 1, [], {
       info: 'Children grow up more skilled',
     })
-  if (op === 'bed' && (q.beds || 0) < 3)
+  if (op === 'bed' && (q.beds || 0) < bunks(q))
     return job('Install a bed', { Beds: 1 }, {}, 6, 'Builder', 1, [], { info: 'Room for one more' })
   if (op === 'crate' && (q.extra || 0) < 200) return job('Add storage for 40 more', { Crates: 1 }, {}, 6)
   if (op.startsWith('fit:')) {
@@ -409,9 +435,9 @@ export function lock(s, id, op, r = spec(s, id, op)) {
   if (r.key && s.jobs.some((j) => j?.op === op)) return 'Someone is already studying this'
   if (a === 'rescue' && !s.signals) return 'Detect a distress signal first'
   if (a === 'recruit' || a === 'rescue') {
-    const need = a === 'recruit' ? 1 : 2
-    const reserved = (s.young?.length || 0) + (s.pregnancies?.length || 0)
-    if (population(s) + need + reserved > (s.settings?.family.capacity || 36))
+    const need = a === 'recruit' ? 1 : 2,
+      reserved = (s.young?.length || 0) + (s.pregnancies?.length || 0)
+    if (population(s) + need + reserved > (s.settings?.family.capacity || SURVIVORS))
       return 'Population limit reached. See Family settings'
     if (population(s) + need + reserved > beds(s)) return 'Not enough beds. Install some or build a Barracks'
   }
@@ -504,6 +530,9 @@ export function migrate(s) {
   s.hub ??= -1
   s.rules ??= {}
   s.trader ??= null
+  // The open field, and how many people are to keep gathering in each place.
+  s.field ??= blank()
+  s.crews ??= {}
   s.charter = { expand: 0, fences: 0, quarters: 0, craft: 0, ...s.charter }
   s.habits = { ...HABITS, ...s.habits }
   s.cut ??= {}

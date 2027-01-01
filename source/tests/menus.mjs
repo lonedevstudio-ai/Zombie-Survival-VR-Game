@@ -2,7 +2,7 @@
 // sense, every button must do something, and the village must accept each order.
 import { explain } from '../tips.mjs'
 import assert from 'node:assert/strict'
-import { m, step, start, advance, fixture, read, site, msg, buildings } from './harness.mjs'
+import { m, step, start, advance, fixture, read, site, msg, buildings, spots, trees } from './harness.mjs'
 import { management } from '../management.mjs'
 import { screens } from '../screens.mjs'
 import { neighbours, sectors, names } from '../economy.mjs'
@@ -12,6 +12,8 @@ import { spans, visible } from '../rows.mjs'
 import { pages } from '../hologram.mjs'
 import { neutral } from '../laser.mjs'
 import { vault } from '../saves.mjs'
+import { toughness } from '../field.mjs'
+import { PLOT } from '../zones.mjs'
 
 const near = neighbours(buildings),
   canvas = { measureText: (t) => ({ width: t.length * 15 }) }
@@ -72,10 +74,16 @@ function check(screen, where) {
 
 // ------------------------------------------------------------ settlement menus
 const orders = new Map()
-function crawl(state, xr, label) {
+// With a crowd, `few` is how many of them to open. One is much like another.
+function crawl(state, xr, label, few = Infinity) {
   const seen = new Set()
-  let mode, id, at
+  let mode, id, at, laying, shown
   const mgr = management({
+    // What is in hand is part of the page.
+    lay(kind, tier) {
+      laying = { kind, tier }
+    },
+    focus: (key) => (shown = key),
     refresh() {},
     select(i) {
       mode = 'building'
@@ -89,14 +97,29 @@ function crawl(state, xr, label) {
   })
   const tick = state.tick
   const render = () =>
-    mgr.render({ s: state.s, id, mode, tick, near, buildings, health: () => 'Healthy', xr })
+    mgr.render({
+      s: state.s,
+      id,
+      mode,
+      tick,
+      near,
+      buildings,
+      health: () => 'Healthy',
+      xr,
+      spots,
+      laying,
+    })
   // A page is known by how it was reached: a start, then a stack of pages.
   const queue = [{ mode: 'overview', id: -1, stack: [] }]
-  for (const b of buildings) queue.push({ mode: 'building', id: b.id, stack: [] })
+  queue.push({ mode: 'quick', id: -1, stack: [] })
+  // The tabs along the top.
+  for (const page of ['crew', 'total', 'routes', 'sites'])
+    queue.push({ mode: 'overview', id: -1, stack: [{ page, data: {} }] })
+  state.s.sites.forEach((q, id) => q.absent || queue.push({ mode: 'building', id, stack: [] }))
   while (queue.length) {
     at = queue.shift()
     const visit = () => {
-      ;({ mode, id } = at)
+      ;({ mode, id, laying = {} } = at)
       mgr.reset(structuredClone(at.stack))
     }
     visit()
@@ -118,19 +141,25 @@ function crawl(state, xr, label) {
                 : live[part]
         if (!fn || (part === 'fn' && live.kind === 'step')) continue
         fn()
-        if (!['overview', 'building'].includes(mode)) continue
+        if (!['overview', 'building', 'quick'].includes(mode)) continue
         const stack = mgr.pages(),
           top = stack.at(-1)
         // Going round in circles is allowed for people, not for this test.
-        const { op, who, good, key: item, k, n: bench, branch, lens, from } = top?.data || {}
-        const key = JSON.stringify([mode, id, top?.page, op, who, good, item, k, bench, branch, lens, from])
+        const { op, who, good, key: item, k, n: bench, branch, lens, from } = top?.data || {},
+          { show, span, role, crew, name } = top?.data || {}
+        if (who >= few || (crew?.length === 1 && crew[0] >= few)) continue
+        const key = JSON.stringify([
+          ...[mode, id, top?.page, op, who, good, item, k, bench, branch, lens, from],
+          ...[show, span, role, name, crew?.length, laying.kind, laying.tier],
+        ])
         if (stack.length > 6 || seen.has(key)) continue
         seen.add(key)
-        queue.push({ mode, id, stack: structuredClone(stack) })
+        queue.push({ mode, id, stack: structuredClone(stack), laying })
         if (seen.size > 40000) throw Error('Menus never end')
       }
     }
   }
+  assert(shown, label + ' never shows a place on the map')
   return seen.size
 }
 // A new village, a grown one with every kind of workplace, and one in trouble.
@@ -177,9 +206,46 @@ w.s.drops = [{ key: 77, pos: [40, 40], good: 'Wood', cargo: 3, to: 8, t: 0 }]
 start(w)
 advance(30)
 const trouble = { s: structuredClone(m.s), tick: 5700 }
-for (const [label, state] of Object.entries({ fresh, grown, trouble }))
+// Two hundred people, some of them in trouble, and a base in the open field.
+msg({
+  start: true,
+  active: true,
+  level: 'Hard',
+  buildings,
+  trees,
+  spots,
+  settings: { ...defaults(), start: { people: 200 } },
+})
+const z = read()
+z.s.hp = z.s.hp.map((hp, i) => (i % 9 === 4 ? 30 : i % 11 === 5 ? 55 : hp))
+for (let i = 0; i < 200; i += 13) z.s.care[i] = { infected: true, treating: true }
+for (const k of [2, 3]) z.s.learned['construction' + k] = true
+z.s.charter.expand = 4
+z.s.crews = { quarry: 5, forest: 12 }
+z.s.groups = [
+  { key: 1, members: Array.from({ length: 25 }, (_, i) => i) },
+  { key: 2, members: [40, 41] },
+]
+site(z, 0, 0, 2, { Food: 300, Water: 300, Wood: 60, Stone: 40, Cloth: 20 })
+z.s.hub = 0
+const put = (keys, kind, more = {}) => {
+  for (const key of keys)
+    z.s.field.pieces[key] = { kind, tier: 1, hp: toughness(kind, 1), done: true, ...more }
+}
+put(['h3,3', 'h4,3', 'h5,3', 'h3,6', 'h5,6', 'v3,3', 'v3,4', 'v3,5', 'v6,3', 'v6,4', 'v6,5'], 'wall')
+put(['h4,6'], 'gate', { want: ['gate', 2] })
+put(['t3,3'], 'tower', { hp: 20 })
+put(['c5,5'], 'tent')
+put(['b3,4'], 'cabin', { site: PLOT })
+put(['h9,9', 'h10,9'], 'wall', { done: false, hp: 0 })
+Object.assign(z.s.sites[PLOT], { absent: false, owned: true, sleeps: 4, local: { Food: 5 } })
+start(z)
+advance(20)
+assert(m.s.yards.some((v) => v.field) && m.s.hp.length === 200)
+const crowd = { s: structuredClone(m.s), tick: m.tick }
+for (const [label, state] of Object.entries({ fresh, grown, trouble, crowd }))
   for (const xr of [false, true]) {
-    const n = crawl(state, xr, label + (xr ? ' headset' : ''))
+    const n = crawl(state, xr, label + (xr ? ' headset' : ''), label === 'crowd' ? 3 : Infinity)
     assert(n > 200, label + ' only ' + n)
     console.log(label.padEnd(8), xr ? 'headset' : 'page   ', n, 'menus')
   }
@@ -313,7 +379,10 @@ for (const filled of [0, 1, 5])
               assert(went.length + done.length > n, mode + ' ' + r.label + ' does nothing')
           }
       }
-      for (const lesson of ['start', 'zombies', 'supplies', 'controllers', 'hands', 'screen']) {
+      for (const lesson of [
+        ...['start', 'zombies', 'country', 'field', 'groups', 'weapons', 'mindset', 'scavenging'],
+        ...['gathering', 'supplies', 'controllers', 'hands', 'screen'],
+      ]) {
         game.lesson = lesson
         const screen = render('lesson')
         check(screen, 'lesson ' + lesson)

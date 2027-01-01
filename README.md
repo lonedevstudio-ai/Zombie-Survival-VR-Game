@@ -21,6 +21,7 @@ Open the first link in the Quest Browser. Choose **Enter VR** to play in the hel
 | Control | What it does |
 | --- | --- |
 | Trigger | Choose what the dot is on. Touching it with a fingertip works too |
+| Hold the trigger | With a wall in hand, draw a row of them in the open field |
 | Hold still on a roof | Opens the building after 0.6 seconds |
 | Grip | Pick up the map. Use both hands to resize it. Point at a menu and squeeze to move that |
 | Right stick | Turn and zoom the map, or turn the pages of a menu |
@@ -60,7 +61,7 @@ People who go into a building leave the map, and a number over the roof shows ho
 
 ## Gathering and building
 
-Wood, stone, food, water and the rest are out on the map. Press a tree, rock, crop or spring and somebody free goes to fetch it. Press again to call them off. A tree leaves a stump, and everything grows back in a game day.
+Wood, stone, food, water and the rest are out on the map. Press a tree, rock, crop or spring and somebody free goes to fetch it. Press again to call them off. A tree leaves a stump, and grows back in a game day like almost everything else. Crops do not. Once every patch is picked, and the buildings have been searched, the only food is what you farm.
 
 Give a building a job and the old house comes down. In its place goes a farm with a barn and silo, a forge with a tall chimney, a water plant with tanks and a tower, or whichever of the thirteen it is.
 
@@ -78,7 +79,35 @@ Press **Y**, on the left controller or the keyboard, for orders. Choose everyone
 
 The same colours are used everywhere: red for danger, amber for low, green for fine, and pale blue for what is chosen. In the headset a bar along the map always shows people, food, water, wood and ammo, turning your wrist shows the main numbers, and lists stay open beside whatever you pick from them. Rest the dot or the mouse on anything to be told what it is.
 
+The sign over the map shows how many buildings you have out of the most you can hold, beside a small house. Press it for the list. The switch next to it swaps between VR and your own room at any time. Flick the lever with a finger, or point at it and pull the trigger.
+
+Open a survivor or a group and choose **Go and scavenge** to have them search the buildings close by, one after another. Plus and minus on the Groups page make and remove groups. With a crowd, **Add 5**, **Add 10** and **Add 25** fill one quickly.
+
 **Settlement** has five tabs along the top: Home, Survivors, Stores, Routes and Buildings.
+
+## The country outside
+
+The village is less than half the map. Round it are a building site, a forest, a quarry, farmland, a hospital, a police station, a flooded marsh and a mini city, and each is good for something different. The building site has girders, bricks, planks and tools. Fuel, coal, sulfur, medicine, ammo and wiring are only found out there.
+
+Every place has a signpost. Press it, or choose **Buildings**, then **Places to go**, to see what is there and to choose how many people gather there. They fetch whatever you are shortest of until you tell them to stop.
+
+People are hiding in some of the buildings. Search one, and they join you as soon as there are beds.
+
+A village can have up to 200 survivors, and the more there are, the more zombies come. Choose how many you begin with on the **New game** page, and the most there can be under **Options**, then **Families**. Past two dozen, the Survivors page sorts them into short lists: who needs help, who is free, who is out, on guard or at work, and each trade.
+
+## A base of your own
+
+South of the village is an open field with nothing on it. Press its signpost and choose a piece:
+
+- **Walls** cost two wood each. Press for one, or hold and draw a row. They keep zombies out once they go all the way round.
+- **Gates** let your people through and keep zombies out.
+- **Watchtowers** go on corners, and let the people behind the walls reach further.
+- **Tents** sleep four each, inside the walls.
+- **Cabins** are buildings like any other. Give one some work, or make it your main settlement.
+
+A ghost shows where a piece will stand, green where it fits and red where it does not. Anybody free fetches the materials and builds it, and mends it when it is worn. Construction research adds stone, steel and bastion walls, and **Rebuild every wall** changes them over one at a time without leaving a gap. **Take away** removes a plan, or a finished piece for half of what it cost.
+
+In a headset, **Bring it closer** moves the field in front of you at a size to work on.
 
 ## Trade
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { m, step, start, order, advance, fixture, read, site, until, msg, enabled } from './harness.mjs'
 import { modifiers, atTime, lifeStage, initialise, populationTick, suitability } from '../chronicle.mjs'
-import { gameMinutes, daytime } from '../economy.mjs'
+import { gameMinutes, daytime, levels } from '../economy.mjs'
 import { VillageSim } from '../sim.mjs'
 assert.deepEqual(
   [0, 5999, 6000, 10200].map((t) => Math.floor(gameMinutes(t))),
@@ -23,8 +23,9 @@ for (const day of [0, 1, 2, 9, 19, 20, 40]) {
   assert(Math.abs(r.attack - 15 * x) < 0.0001)
   start(w)
   step()
-  assert(Math.abs(m.pace[0] - 0.7 * x) < 1e-6)
+  assert(Math.abs(m.s.evolution.speed - x) < 1e-6)
   const o = read().agents[5]
+  assert.equal(o.baseSpeed, 0.7)
   assert.equal(o.maxHP, r.maxHP)
   assert.equal(o.hp, r.hp)
   if (day === 20) {
@@ -61,9 +62,9 @@ step()
 assert.equal(m.tick, 10200)
 assert(!m.s.sleeping)
 assert.equal(m.s.evolution.days, 1)
-assert.equal(m.s.limit, 8)
+assert.equal(m.s.limit, levels.Easy.zombies + levels.Easy.growth)
 read()
-assert.equal(m.s.alive, 6)
+assert.equal(m.s.alive, levels.Easy.zombies + 1)
 assert.equal(read().agents.at(-1).maxHP, 105)
 until(() => m.s.jobs[2]?.arrived)
 assert(!suitability(m.s, 5))

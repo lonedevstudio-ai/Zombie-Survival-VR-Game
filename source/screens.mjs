@@ -56,12 +56,52 @@ const lessons = {
       ['Ring the bell', 'It draws them to the chapel for 18 seconds. Then it needs a minute to rest.'],
     ],
   ],
+  country: [
+    'The country outside',
+    'map',
+    'There is more beyond the village, and each place is good for something else.',
+    [
+      ['Building site', 'Girders, bricks, planks and tools, round a tower nobody finished.'],
+      ['Forest and quarry', 'Plenty of wood and stone, with coal and sulfur in the rock.'],
+      ['Farmland', 'The last big harvest. Once it is picked, food only comes from your own farms.'],
+      ['Hospital and police station', 'Medicine, weapons and ammo, and a lot of zombies indoors.'],
+      ['Marsh and mini city', 'Clean water and reeds. Scrap, wiring, and beds for a great many people.'],
+      ['Send people there', 'Press a signpost on the map, and choose how many gather there.'],
+      [
+        'Somebody may be in there',
+        'People are hiding in some buildings. Search one, and they join you if you have beds.',
+      ],
+    ],
+    'Buildings, then Places to go, lists them all.',
+  ],
+  field: [
+    'A base of your own',
+    'site',
+    'The open field is empty, so that you can build what you like on it.',
+    [
+      [
+        'Put up walls',
+        'Press the Open field signpost and choose Wall. Press for one, or hold and draw a row.',
+      ],
+      ['Close the ring', 'Walls keep zombies out once they go all the way round. Leave a gate to use.'],
+      ['Move in', 'A cabin is a building like any other. It can be your main settlement.'],
+      [
+        'Tents and towers',
+        'Tents inside the walls sleep four each. Towers let the people behind them reach further.',
+      ],
+      ['Stronger walls', 'Wood to begin with. Construction research adds stone, steel and bastions.'],
+      ['Change your mind', 'Take away removes a plan. A finished piece gives back half of what it cost.'],
+      ['Who builds it', 'Anybody free, with materials from your nearest base. They mend it too.'],
+    ],
+  ],
   groups: [
     'Groups and buildings',
     'people',
     'Put people together under Survivors, then Groups.',
     [
       ['Sticking together', 'A group moves, runs and shelters as one.'],
+      ['Making more', 'Plus and minus on the Groups page add and remove groups, up to twenty.'],
+      ['Scavenging', 'Tell one person or a group. They search building after building close by.'],
       ['Working together', 'Give one of them a job, and whoever is free goes along and helps.'],
       ['Going inside', 'People indoors leave the map. The number over the roof is how many are in there.'],
       ['How the walls are doing', 'The bar under the number. Green is sound, then amber, then red.'],
@@ -119,9 +159,12 @@ const lessons = {
     [
       ['Press one', 'Somebody free goes, and brings back what they get. Press again to call them off.'],
       ['It is used up', 'A tree leaves a stump. Point at it to see how long until it is back.'],
-      ['It grows back', 'Everything returns after one game day, which is 17 minutes.'],
+      [
+        'It grows back',
+        'After one game day, which is 17 minutes. Crops never do, so build a farm before they run out.',
+      ],
       ['It is out in the open', 'Armed people with nothing to do go along to keep watch.'],
-      ['What there is', 'Wood, stone, food, herbs, water, scrap, metal, cloth, planks and tools.'],
+      ['Further out', 'Fuel, coal, sulfur, medicine, ammo and wiring are only found outside the village.'],
     ],
   ],
   supplies: [
@@ -145,6 +188,7 @@ const lessons = {
       ['Choose', 'Pull the trigger, or touch with a fingertip', 'Trigger'],
       ['Pick up the map', 'Squeeze near it. Use both hands to resize', 'Grip'],
       ['Gather', 'Point at a tree, rock or crop and pull', 'Trigger'],
+      ['Build in the open field', 'Choose a piece, then pull. Hold to draw a row', 'Trigger'],
       ['Turn and zoom the map', 'Turns a page when a menu is open', 'Right stick'],
       ['Slide the map', '', 'Left stick'],
       ['Ring the bell', '', 'A'],
@@ -159,6 +203,7 @@ const lessons = {
     'Put the controllers down and the headset follows your hands.',
     [
       ['Choose', 'Point and pinch, or touch with a fingertip', 'Pinch'],
+      ['Build in the open field', 'Choose a piece, then draw on the table with a finger', 'Touch'],
       ['Pick up the map', 'Close your hand near it. Use both to resize', 'Fist'],
       ['Open the menu', 'Touch your watch, or the sign above the map', 'Watch'],
     ],
@@ -169,7 +214,8 @@ const lessons = {
     'Choose any roof to see what you can do there.',
     [
       ['Gather', 'Choose a tree, rock, crop or spring'],
-      ['Move the map', 'Drag it'],
+      ['Build in the open field', 'Choose a piece, then press, or hold and draw a row'],
+      ['Move the map', 'Drag it, or use two fingers while you have a piece in hand'],
       ['Zoom', 'Pinch, or scroll the wheel'],
       ['Turn the map', 'Hold Shift and drag, or use two fingers'],
       ['Pause', '', 'Space'],
@@ -207,7 +253,8 @@ export function screens(game) {
         if (last || saves.keys.some(saves.summary)) page('Load game', 'load', { icon: 'save' })
         page('Options', 'options', { icon: 'options' })
         page('How to play', 'guide', { icon: 'book' })
-        if (game.presenting) ui.act(game.mixed ? 'Leave AR' : 'Leave VR', game.leave, { icon: 'exit' })
+        if (game.presenting)
+          ui.act(game.mixed && game.around === 'room' ? 'Leave AR' : 'Leave VR', game.leave, { icon: 'exit' })
         if (!game.headset) foot = 'To play in VR, open this page in the browser on a Meta Quest.'
         break
       }
@@ -220,11 +267,23 @@ export function screens(game) {
           break
         }
         desc = 'How hard should it be?'
+        const party = game.scenario.start
         for (const [level, v] of Object.entries(levels))
           ui.act(level, () => game.start(level, slot), {
             icon: { Easy: 'farm', Normal: 'shield', Hard: 'zombie' }[level],
-            sub: v.people + ' survivors, ' + v.zombies + ' zombies. ' + about[level],
+            sub: (party.people || v.people) + ' survivors, ' + v.zombies + ' zombies. ' + about[level],
           })
+        ui.dial(
+          'Survivors to begin with',
+          party.people,
+          [0, 10, 20, 30, 40, 60, 80, 100, 125, 150, 175, 200],
+          (n) => game.setScenario(party, 'people', n),
+          {
+            icon: 'people',
+            text: party.people ? String(party.people) : 'Usual',
+            sub: 'More of them need more food, and draw more zombies',
+          },
+        )
         break
       }
       case 'load':
@@ -297,7 +356,7 @@ export function screens(game) {
         page('How to play', 'guide', { icon: 'book' })
         ui.act('Save now', game.save, { icon: 'save' })
         if (game.presenting)
-          ui.act(game.mixed ? 'Leave AR' : 'Leave VR', game.leave, {
+          ui.act(game.mixed && game.around === 'room' ? 'Leave AR' : 'Leave VR', game.leave, {
             icon: 'headset',
             sub: 'Carry on in the browser window',
           })
@@ -461,9 +520,15 @@ export function screens(game) {
           text: z.maturation + '×',
           sub: 'Five game days to become an adult at 1×',
         })
-        ui.dial('Population limit', z.capacity, [5, 8, 12, 16, 20, 24, 28, 32, 36], set('capacity'), {
-          icon: 'people',
-        })
+        ui.dial(
+          'Population limit',
+          z.capacity,
+          [5, 8, 12, 16, 20, 24, 30, 40, 60, 80, 100, 125, 150, 175, 200],
+          set('capacity'),
+          {
+            icon: 'people',
+          },
+        )
         foot = 'Saved with this game and used for new ones.'
         break
       }

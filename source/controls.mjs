@@ -1,10 +1,13 @@
 import * as T from './three.mjs'
 import { makeHand, jointNames } from './hands.mjs'
 import { followGrip } from './surface.mjs'
+import { W, H, U, FIT, WHOLE } from './layout.mjs'
 
 const $ = (id) => document.getElementById(id),
   up = new T.Vector3(0, 1, 0)
-const base = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -0.74)
+const base = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -0.74),
+  // Close up it lies flatter, so that the far side does not rise over the menu.
+  flatter = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -1.05)
 export const offsets = [
   [5, -10, 35, -24, -9, 10],
   [-5, 10, 50, -24, 9, -10],
@@ -90,6 +93,33 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       else ui.quick?.()
     } else if (i) bell()
   }
+  // Bring one part of the map in front of the player, at a size to work on. It
+  // slides there over the next few frames, unless somebody takes hold of it.
+  let bring = null
+  function focus(x, y, wide, deep) {
+    const scale = Math.min(0.52 / (wide * U), 0.36 / (deep * U))
+    bring = { x, y, scale: T.MathUtils.clamp(scale, FIT, grab.max), to: null }
+  }
+  function slideOver(dt) {
+    if (!bring.to) {
+      forward.set(0, 0, -1).applyQuaternion(viewerQ)
+      yaw.setFromAxisAngle(up, Math.atan2(-forward.x, -forward.z))
+      const turn = yaw.clone().multiply(flatter),
+        to = new T.Vector3((W / 2 - bring.x) * U, (bring.y - H / 2) * U, 0)
+          .multiplyScalar(bring.scale)
+          .applyQuaternion(turn)
+      bring.to = to.add(pivot.set(0, -0.36, -0.5).applyQuaternion(yaw)).add(origin)
+      bring.turn = turn
+      bring.left = 0.9
+    }
+    bring.left -= dt
+    const t = bring.left > 0 ? 1 - Math.exp(-dt * 9) : 1
+    board.position.lerp(bring.to, t)
+    board.quaternion.slerp(bring.turn, t)
+    board.scale.setScalar(board.scale.x + (bring.scale - board.scale.x) * t)
+    board.updateMatrixWorld()
+    if (t === 1) bring = null
+  }
   const matrix = (i) => (hands[i].tracked ? hands[i].hand.root.matrixWorld : null)
   // Thumbsticks turn, zoom and slide the map, so one hand is enough. With a
   // menu open they turn its pages instead.
@@ -107,6 +137,7 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     }
     if ((!x && !y) || !ui.map() || grab.count) return
     hands[0].steering = hands[1].steering = true
+    bring = null
     normal.set(0, 0, 1).applyQuaternion(board.quaternion)
     if (i) {
       // Turn about the middle of the map, zoom towards whatever the dot is on.
@@ -209,10 +240,15 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     if (spawn) {
       forward.set(0, 0, -1).applyQuaternion(viewerQ)
       yaw.setFromAxisAngle(up, Math.atan2(-forward.x, -forward.z))
-      board.position.set(0, -0.245, -0.435).applyQuaternion(yaw).add(origin)
+      board.position.set(0, -0.25, -0.455).applyQuaternion(yaw).add(origin)
       board.quaternion.copy(yaw).multiply(base)
-      board.scale.setScalar(1)
+      board.scale.setScalar(FIT)
       spawn = false
+      bring = null
+    }
+    if (bring) {
+      if (grab.count) bring = null
+      else slideOver(dt)
     }
     for (let i = 0; i < 2; i++) {
       const h = hands[i]
@@ -257,9 +293,22 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     }
     ui.frame(hands, view, frame, space, grab.count, now, index, dt)
   }
-  return { xr, start, clear, hands }
+  return { xr, start, clear, hands, focus }
 }
-export function pointerControls(canvas, camera, root, grab, tap, hover, centre = () => [0, 0]) {
+// `rest` says where the map goes home to: a place on it, and how big it is there.
+export function pointerControls(
+  canvas,
+  camera,
+  root,
+  grab,
+  tap,
+  hover,
+  centre = () => [0, 0],
+  rest = () => ({ x: W / 2, y: H / 2, scale: WHOLE }),
+  // Whatever is being put down in the open field. It has the first finger to
+  // itself, and a second one moves the map as usual.
+  pen = { on: () => false },
+) {
   const ray = new T.Raycaster(),
     uv = new T.Vector2(),
     p = new T.Vector3(),
@@ -272,19 +321,32 @@ export function pointerControls(canvas, camera, root, grab, tap, hover, centre =
     return ray.ray.intersectPlane(plane, p)
   }
   function labels() {
-    $('scale').textContent = Math.round(root.scale.x * 100) + '%'
+    $('scale').textContent = Math.round((root.scale.x / WHOLE) * 100) + '%'
   }
   function clear() {
+    if (stroke) pen.end(false)
+    stroke = null
     hover(null)
     grab.clear()
     for (const rec of records) rec.id = null
   }
+  function settle({ x, y, scale }) {
+    root.rotation.set(0, 0, 0)
+    root.scale.setScalar(scale)
+    root.position.set((W / 2 - x) * U * scale, (y - H / 2) * U * scale, 0)
+    labels()
+  }
   function home() {
     clear()
-    root.position.set(0, 0, 0)
-    root.rotation.set(0, 0, 0)
-    root.scale.setScalar(1)
-    labels()
+    settle(rest())
+  }
+  // Pressed again when it is there already, the button shows the whole map.
+  function away() {
+    const was = root.matrix.clone()
+    home()
+    root.updateMatrix()
+    if (root.matrix.elements.every((v, i) => Math.abs(v - was.elements[i]) < 1e-4))
+      settle({ x: W / 2, y: H / 2, scale: WHOLE })
   }
   function zoom(step, center) {
     clear()
@@ -306,14 +368,36 @@ export function pointerControls(canvas, camera, root, grab, tap, hover, centre =
     labels()
   }
   canvas.oncontextmenu = (e) => e.preventDefault()
+  let stroke = null
   canvas.onpointerdown = (e) => {
+    if (stroke) {
+      const first = stroke
+      stroke = null
+      pen.end(false)
+      take(first)
+    } else if (pen.on() && e.button === 0 && !e.shiftKey && !grab.count && point(e) && pen.begin(p)) {
+      stroke = { ...pick(e), at: p.clone() }
+      canvas.setPointerCapture(e.pointerId)
+      return
+    }
+    take(e)
+  }
+  const pick = ({ pointerId, clientX, clientY, button, shiftKey, pointerType }) => ({
+    pointerId,
+    clientX,
+    clientY,
+    button,
+    shiftKey,
+    pointerType,
+  })
+  function take(e) {
     const i = records.findIndex((a) => a.id === null)
     if (i < 0 || !point(e)) return
     root.updateWorldMatrix(true, false)
     const a = records[i]
     a.point.copy(p)
     const local = root.worldToLocal(p)
-    if (Math.abs(local.x) > 0.292 || Math.abs(local.y) > 0.196) return
+    if (Math.abs(local.x) > (W * U) / 2 + 0.004 || Math.abs(local.y) > (H * U) / 2 + 0.004) return
     a.m.makeTranslation(a.point)
     if (!grab.begin(i, a.m, a.point)) return
     a.id = e.pointerId
@@ -327,6 +411,11 @@ export function pointerControls(canvas, camera, root, grab, tap, hover, centre =
   }
   canvas.onpointerleave = () => hover(null)
   canvas.onpointermove = (e) => {
+    if (stroke?.pointerId === e.pointerId) {
+      Object.assign(stroke, pick(e))
+      if (point(e)) pen.move(p, e)
+      return
+    }
     const a = records.find((b) => b.id === e.pointerId)
     if (!point(e)) return
     if (!a) {
@@ -343,6 +432,11 @@ export function pointerControls(canvas, camera, root, grab, tap, hover, centre =
     canvas.onpointercancel =
     canvas.onlostpointercapture =
       (e) => {
+        if (stroke?.pointerId === e.pointerId) {
+          stroke = null
+          pen.end(e.type === 'pointerup')
+          return
+        }
         const i = records.findIndex((b) => b.id === e.pointerId)
         if (i < 0) return
         hover(null)
@@ -364,6 +458,6 @@ export function pointerControls(canvas, camera, root, grab, tap, hover, centre =
     clear()
     root.rotateZ(-Math.PI / 6)
   }
-  $('home').onclick = home
-  return { clear, home }
+  $('home').onclick = away
+  return { clear, home, labels }
 }

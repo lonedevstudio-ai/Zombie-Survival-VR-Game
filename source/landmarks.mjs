@@ -3,6 +3,7 @@
 //
 // Every model is drawn in its own metres: u along the front, v from back to
 // front, z up. `w` and `d` are the plot, and `rank` adds to it as it improves.
+import { TILES, STONE } from './light.mjs'
 const stone = 0x9a9b94,
   timber = 0xb98a56,
   dark = 0x3a3f45,
@@ -267,9 +268,10 @@ const models = [
   ],
 ]
 // Draw one into a batch that already knows boxes and cones, at a building.
-export function raise(batch, b, sector, rank) {
-  const [, draw] = models[sector],
-    c = Math.cos(b.angle),
+export const raise = (batch, b, sector, rank) => models[sector][1](pen(batch, b), b.w, b.h, rank)
+// Everything these models are drawn with, in the metres of the building at `b`.
+export function pen(batch, b) {
+  const c = Math.cos(b.angle),
     s = Math.sin(b.angle),
     at = (u, v, z) => [b.x + u * c - v * s, b.y + u * s + v * c, z]
   const ring = (u, v, z, r, n) =>
@@ -277,16 +279,16 @@ export function raise(batch, b, sector, rank) {
       const a = (i / n) * Math.PI * 2
       return at(u + Math.cos(a) * r, v + Math.sin(a) * r, z)
     })
-  const light = (i, n) => 0.74 + 0.26 * Math.cos((i / n) * Math.PI * 2 + b.angle + 1)
   // The side of anything round, between two rings of the same size.
   const skin = (lo, hi, col) =>
     lo.forEach((p, i) => {
       const k = (i + 1) % lo.length
-      batch.quad(p, lo[k], hi[k], hi[i], col, light(i, lo.length))
+      batch.quad(p, lo[k], hi[k], hi[i], col)
     })
-  const lid = (u, v, z, pts, col, k = 1.08) =>
-    pts.forEach((p, i) => batch.tri(at(u, v, z), p, pts[(i + 1) % pts.length], col, k))
-  const p = {
+  const lid = (u, v, z, pts, col) =>
+    pts.forEach((p, i) => batch.tri(at(u, v, z), p, pts[(i + 1) % pts.length], col))
+  return {
+    at,
     box: (u, v, z, w, d, h, col, spin = 0) => batch.box(...at(u, v, z), w, d, h, col, b.angle + spin),
     cone: (u, v, z, r, h, n, col) => batch.cone(...at(u, v, z), r, h, n, col, b.angle),
     drum(u, v, z, r, h, n, col, taper = 1) {
@@ -308,7 +310,7 @@ export function raise(batch, b, sector, rank) {
     },
     bowl(u, v, z, r, h, col) {
       const hi = ring(u, v, z + h, r, 12)
-      hi.forEach((q, i) => batch.tri(at(u, v, z), q, hi[(i + 1) % 12], col, light(i + 6, 12)))
+      hi.forEach((q, i) => batch.tri(at(u, v, z), q, hi[(i + 1) % 12], col))
     },
     // A pitched roof with its ridge along the front.
     gable(u, v, z, w, d, h, col) {
@@ -320,10 +322,10 @@ export function raise(batch, b, sector, rank) {
         ].map(([i, j]) => at(u + (i * w) / 2, v + (j * d) / 2, z)),
         E = at(u - w / 2, v, z + h),
         F = at(u + w / 2, v, z + h)
-      batch.quad(A, B, F, E, col, 1.12)
-      batch.quad(D, C, F, E, col, 0.78)
-      batch.tri(A, D, E, col, 0.62)
-      batch.tri(B, C, F, col, 0.56)
+      batch.quad(A, B, F, E, col, TILES)
+      batch.quad(D, C, F, E, col, TILES)
+      batch.tri(A, D, E, col, STONE)
+      batch.tri(B, C, F, col, STONE)
     },
     // Half a barrel, lying along the front.
     vault(u, v, z, w, d, h, col) {
@@ -335,15 +337,59 @@ export function raise(batch, b, sector, rank) {
           }),
         a = arc(-1),
         e = arc(1)
-      for (let i = 0; i < n; i++) batch.quad(a[i], e[i], e[i + 1], a[i + 1], col, 1.16 - i * 0.075)
-      for (const [pts, x, k] of [
-        [a, -1, 0.66],
-        [e, 1, 0.6],
+      for (let i = 0; i < n; i++) batch.quad(a[i], e[i], e[i + 1], a[i + 1], col)
+      for (const [pts, x] of [
+        [a, -1],
+        [e, 1],
       ])
-        for (let i = 0; i < n; i++) batch.tri(at(u + (x * w) / 2, v, z), pts[i], pts[i + 1], col, k)
+        for (let i = 0; i < n; i++) batch.tri(at(u + (x * w) / 2, v, z), pts[i], pts[i + 1], col)
     },
+    // A straight bar from one place to another, at any slope.
+    beam(from, to, thick, col, wide = thick) {
+      const a = at(...from),
+        e = at(...to),
+        x = e[0] - a[0],
+        y = e[1] - a[1],
+        z = e[2] - a[2],
+        flat = Math.hypot(x, y) || 1e-6,
+        long = Math.hypot(flat, z),
+        // Sideways, and up at right angles to the bar.
+        side = flat < 1e-3 ? [wide / 2, 0, 0] : [(-y / flat) * (wide / 2), (x / flat) * (wide / 2), 0],
+        up =
+          flat < 1e-3
+            ? [0, thick / 2, 0]
+            : [
+                ((-x * z) / flat / long) * (thick / 2),
+                ((-y * z) / flat / long) * (thick / 2),
+                (flat / long) * (thick / 2),
+              ],
+        ring = (q) =>
+          [
+            [1, 1],
+            [-1, 1],
+            [-1, -1],
+            [1, -1],
+          ].map(([i, j]) => q.map((v, k) => v + side[k] * i + up[k] * j)),
+        lo = ring(a),
+        hi = ring(e)
+      for (let i = 0; i < 4; i++) {
+        const k = (i + 1) % 4
+        batch.quad(lo[i], lo[k], hi[k], hi[i], col)
+      }
+    },
+    quad: (a, b2, c2, d2, col, kind) => batch.quad(at(...a), at(...b2), at(...c2), at(...d2), col, kind),
+    tri: (a, b2, c2, col, kind) => batch.tri(at(...a), at(...b2), at(...c2), col, kind),
   }
-  draw(p, b.w, b.h, rank)
 }
+// A place on a building, given as shares of its width and depth, then its height.
+export function funnel(b, at) {
+  if (!at) return
+  const c = Math.cos(b.angle),
+    s = Math.sin(b.angle),
+    [u, v, z] = [at[0] * b.w, at[1] * b.h, at[2]]
+  return { x: b.x + u * c - v * s, y: b.y + u * s + v * c, z }
+}
+// The forge and the power station are the ones that smoke.
+export const chimney = (b, sector) => funnel(b, { 1: [-0.3, -0.2, 8.2], 8: [-0.3, -0.05, 5.2] }[sector])
 // How high the middle of it stands, for flags and numbers to float over.
 export const stature = (sector) => models[sector][0]

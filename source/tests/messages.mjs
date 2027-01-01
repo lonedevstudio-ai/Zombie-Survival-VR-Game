@@ -8,8 +8,8 @@ let clock = 0
 performance.now = () => clock
 start()
 assert.equal(typeof last.save, 'string')
-assert(last.frame && last.pace && last.s && last.meta)
-const seen = { state: 0, save: 0, pace: 0 }
+assert(last.frame && last.arms && last.s && last.meta)
+const seen = { state: 0, save: 0, arms: 0 }
 for (let n = 0; n < 100; n++) {
   clock += 100
   step()
@@ -19,7 +19,7 @@ for (let n = 0; n < 100; n++) {
 // Twenty in a hundred for a quiet village, and a little more when work is done.
 assert(seen.state >= 20 && seen.state < 40, 'state ' + seen.state)
 assert.equal(seen.save, 0)
-assert(seen.pace < 4, 'pace ' + seen.pace)
+assert(seen.arms < 4, 'arms ' + seen.arms)
 for (let n = 0; n < 30; n++) {
   clock += 100
   step()

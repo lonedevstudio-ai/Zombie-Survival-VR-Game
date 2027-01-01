@@ -1,3 +1,4 @@
+import { W, H, U } from '../layout.mjs'
 import * as T from '../three.mjs'
 import assert from 'node:assert/strict'
 import { buildBoard } from '../board.mjs'
@@ -10,7 +11,7 @@ const index = new SurfaceIndex(root, board.colliders, 0.026)
 const selected = root.getObjectByName('Selected building'),
   hover = root.getObjectByName('Left hover')
 function check(b, ax, ay, az, dx, dy, dz) {
-  const origin = root.localToWorld(new V((ax - 96) * 0.003, (64 - ay) * 0.003, az * 0.003))
+  const origin = root.localToWorld(new V((ax - W / 2) * U, (H / 2 - ay) * U, az * U))
   const dir = new V(dx, -dy, dz).transformDirection(root.matrixWorld)
   const end = new V()
   const hit = index.trace(new T.Ray(origin, dir), end)
@@ -40,11 +41,13 @@ for (const scale of [0.42, 1, 2.6]) {
   root.rotation.set(-0.74, 0.23, 0.7 * scale)
   root.updateWorldMatrix(true, true)
   for (const b of board.buildings) {
+    if (b.absent) continue
     const s = Math.sin(b.angle),
       c = Math.cos(b.angle)
     for (const offset of [0, -0.25, 0.25])
       check(b, b.x - s * b.h * offset, b.y + c * b.h * offset, 50, 0, 0, -1)
-    for (const i of [-1, 1])
+    // An open shed or a bare frame can be seen through from the side.
+    for (const i of b.id < 46 ? [-1, 1] : [])
       check(b, b.x - s * (b.h * 0.5 + 0.4) * i, b.y + c * (b.h * 0.5 + 0.4) * i, 1.64, s * i, -c * i, 0)
   }
   check(board.buildings[0], 74, 51, 50, 0, 0, -1)

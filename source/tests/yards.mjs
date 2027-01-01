@@ -15,8 +15,9 @@ import {
   buildings as B,
 } from './harness.mjs'
 import { yards, within, beside, yardAt } from '../yards.mjs'
+import { PLOT } from '../zones.mjs'
 import { neighbours } from '../economy.mjs'
-import { beds } from '../rules.mjs'
+import { beds, ROOMS } from '../rules.mjs'
 import { terrain } from '../navigation.mjs'
 import { nodes, randomSeed } from '../layout.mjs'
 const near = neighbours(B),
@@ -26,9 +27,9 @@ let gates = 0,
   count = 0
 for (let k = 0; k < B.length * 2; k++) {
   const v = fixture(),
-    id = k % B.length
+    id = k % PLOT
   site(v, id)
-  if (k >= B.length) for (const q of near[id]) if (rand() < 0.6) site(v, q)
+  if (k >= PLOT) for (const q of near[id]) if (rand() < 0.6) site(v, q)
   start(v)
   for (const y of m.s.yards) {
     count++
@@ -36,7 +37,8 @@ for (let k = 0; k < B.length * 2; k++) {
     assert(y.gates.length > 1)
     for (const i of y.ids) assert(within(y.line, B[i].x, B[i].y))
   }
-  B.forEach((_, i) => assert(T.plan(nodes[0], T.doors[i][0], []).length, 'door ' + i + ' with ' + id))
+  for (let i = 0; i < PLOT; i++)
+    assert(T.plan(nodes[0], T.doors[i][0], []).length, 'door ' + i + ' with ' + id)
 }
 console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every door in reach')
 {
@@ -160,7 +162,7 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
     const had = beds(m.s)
     msg({ command: { op: 'town:' + k, id: 5 } })
     until(() => m.s.charter[k] === 1, 3000)
-    assert.equal(beds(m.s) - had, k === 'quarters' ? 2 : 0)
+    assert.equal(beds(m.s) - had, k === 'quarters' ? ROOMS : 0)
   }
   claim(31)
   until(() => m.s.sites[31].owned, 2500)

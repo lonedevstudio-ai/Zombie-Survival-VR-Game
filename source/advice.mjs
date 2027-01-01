@@ -62,6 +62,7 @@ export function status(s, tick) {
     armed: fighters(s).length,
     free: s.jobs.filter((j, i) => !j && !s.care[i]?.route && s.hp[i]).length,
     claimed: s.sites.filter((q) => q.owned).length,
+    most: mostBuildings(s),
     goods: [
       { key: 'Wood', icon: 'wood', n: Wood },
       { key: 'Stone', icon: 'stone', n: Stone },
@@ -89,16 +90,39 @@ export function warnings(s, tick) {
   for (const z of s.loose || [])
     if (tick >= z.from)
       add('bad', 'zombie', 'A zombie is loose inside ' + title(z.id, s.sites[z.id]), { id: z.id })
+  // One line each, until there are so many that they would hide everything else.
+  const hurt = new Map(),
+    ill = (tone, icon, one, all, who) => {
+      if (!hurt.has(all)) hurt.set(all, [])
+      hurt.get(all).push({ tone, icon, one, who })
+    }
   s.hp.forEach((hp, who) => {
     if (!hp) return
     const care = s.care[who]
-    if (care?.hidden) add(hp <= 35 ? 'bad' : 'warn', 'medical', names[who] + ' is hiding a bite', { who })
-    else if (hp <= 35) add('bad', 'heart', names[who] + ' is badly hurt', { who })
-    else if (care && !care.route) add('warn', 'heart', names[who] + ' is hurt and knows no base', { who })
+    if (care?.hidden)
+      ill(hp <= 35 ? 'bad' : 'warn', 'medical', ' is hiding a bite', ' people are hiding bites', who)
+    else if (hp <= 35) ill('bad', 'heart', ' is badly hurt', ' people are badly hurt', who)
+    else if (care && !care.route)
+      ill('warn', 'heart', ' is hurt and knows no base', ' people are hurt and know no base', who)
     else if (care?.infected && !care.treated && hp <= 60)
-      add('warn', 'medical', names[who] + ' is getting worse from an infection', { who })
-    else if (care?.treating && !care.treated) add('warn', 'medical', names[who] + ' is infected', { who })
+      ill(
+        'warn',
+        'medical',
+        ' is getting worse from an infection',
+        ' people are getting worse from infections',
+        who,
+      )
+    else if (care?.treating && !care.treated)
+      ill('warn', 'medical', ' is infected', ' people are infected', who)
   })
+  for (const [all, list] of hurt)
+    if (list.length < 4)
+      for (const { tone, icon, one, who } of list) add(tone, icon, names[who] + one, { who })
+    else
+      add(list.some((v) => v.tone === 'bad') ? 'bad' : 'warn', list[0].icon, list.length + all, {
+        page: 'people',
+        data: { show: 'trouble' },
+      })
   const base = s.sites.findIndex((q) => q.owned && q.wall),
     ready = fighters(s)
   if (base >= 0 && people > 1 && ready.length < 2)
@@ -124,6 +148,16 @@ export function warnings(s, tick) {
       add('bad', icon, 'No ' + name + ' left. People ' + (empty.length ? 'are dying' : 'will start to die'), {
         page: 'total',
       })
+    else if (empty.length > 3)
+      add(
+        'bad',
+        icon,
+        empty.length + (key === 'meal' ? ' people are starving' : ' people are dying of thirst'),
+        {
+          page: 'people',
+          data: { show: 'trouble' },
+        },
+      )
     else if (empty.length)
       add('bad', icon, names[empty[0]] + (key === 'meal' ? ' is starving' : ' is dying of thirst'), {
         who: empty[0],
@@ -152,7 +186,6 @@ export function warnings(s, tick) {
 const pressing = {
   Wood: 'some trees',
   Stone: 'some rocks',
-  Food: 'some crops',
   Herbs: 'some wild herbs',
   Water: 'a spring',
   Scrap: 'a scrap heap',
@@ -160,6 +193,12 @@ const pressing = {
   Cloth: 'an old tent',
   Planks: 'some stacked planks',
   Tools: 'a tool chest',
+  Fuel: 'some fuel drums',
+  Medicine: 'an ambulance',
+  Ammo: 'a police car',
+  Circuits: 'some traffic lights',
+  Charcoal: 'a coal seam',
+  Sulfur: 'a sulfur seam',
 }
 const wanted = [
   [0, 'a Construction Workshop', 'It cuts timber, stone and planks for everything else.'],
@@ -191,7 +230,11 @@ export function nextStep(s, near, B) {
         ? 'You are short of ' +
           k.toLowerCase() +
           '. ' +
-          (kindOf(k) ? 'Press ' + pressing[k] + ' on the map.' : 'See Stores for how to get more.')
+          (k === 'Food'
+            ? 'Grow it on a farm, or press any crops left on the map.'
+            : kindOf(k)
+              ? 'Press ' + pressing[k] + ' on the map.'
+              : 'See Stores for how to get more.')
         : why,
     }
   }
@@ -263,7 +306,7 @@ export function nextStep(s, near, B) {
     let best = Infinity,
       pick
     for (const q of B)
-      if (!s.sites[q.id].owned)
+      if (!s.sites[q.id].owned && !s.sites[q.id].absent)
         for (const i of owned) {
           const away = Math.hypot(q.x - B[i].x, q.y - B[i].y) - (near[i].includes(q.id) ? 6 : 0)
           if (away < best) {
@@ -290,6 +333,12 @@ export function nextStep(s, near, B) {
       'branch',
     )
   }
+  if (!Object.keys(s.field?.pieces || {}).length)
+    return {
+      page: 'field',
+      text: 'Start a base in the open field',
+      why: 'Put the walls wherever you like. A cabin inside them makes it a home.',
+    }
   return null
 }
 // The mark, colour and one-line state of any building, claimed or not.

@@ -6,23 +6,29 @@ import { Crowd } from './crowd.mjs'
 import { controllers, pointerControls } from './controls.mjs'
 import { immersive } from './xr.mjs'
 import { habitat } from './habitat.mjs'
-import { SPOT, survey } from './harvest.mjs'
+import { SPOT, PLACE, survey } from './harvest.mjs'
 import { governor } from './quality.mjs'
 import { makeRenderer } from './flat.mjs'
 import { neutral } from './laser.mjs'
 import { setupPages } from './readout.mjs'
 import { soundscape, volumes } from './sound.mjs'
 import { daytime, neighbours, names } from './economy.mjs'
-import { defaults as scenarioDefaults } from './chronicle.mjs'
+import { defaults as scenarioDefaults, widen } from './chronicle.mjs'
 import { management, lists } from './management.mjs'
 import { explain, placeTip, badgeTip } from './tips.mjs'
 import { hoverTips } from './hints.mjs'
-import { W, H, U } from './layout.mjs'
+import { W, H, U, WHOLE } from './layout.mjs'
 import { screens } from './screens.mjs'
 import { pagePanel } from './panel.mjs'
 import { status, warnings, nextStep, profile, plural, words } from './advice.mjs'
 import { svgGlyph, goodIcon } from './glyphs.mjs'
 import { vault } from './saves.mjs'
+import { brush } from './brush.mjs'
+import { blank, toughness, middle, inField } from './field.mjs'
+import { signs, zoneOf, field } from './zones.mjs'
+import { crowded } from './rules.mjs'
+import { sky as heaven, heavens, shadows, kindle } from './light.mjs'
+import { effects, hearths } from './effects.mjs'
 
 const $ = (id) => document.getElementById(id),
   params = new URLSearchParams(location.search),
@@ -56,7 +62,7 @@ scene.add(head, new T.HemisphereLight(0xf6fbff, 0x879daa, 1.9))
 const sun = new T.DirectionalLight(0xffebdc, 2.3)
 sun.position.set(-2, 4, 1)
 scene.add(sun)
-const board = buildBoard(),
+const board = buildBoard({ painted: !!renderer.flat }),
   root = board.root,
   B = board.buildings,
   near = neighbours(B),
@@ -65,16 +71,17 @@ const board = buildBoard(),
   walls = defences(board)
 root.add(walls.mesh)
 scene.add(root)
-const grab = new MapGrab(root),
+const fx = effects(root),
+  shade = shadows([...board.casters, { mesh: walls.mesh, depth: walls.boxes.depth }])
+const grab = new MapGrab(root, { min: 0.62 * WHOLE }),
   index = new SurfaceIndex(root, board.colliders, 0.026),
   surroundings = habitat(scene)
 const shadow = new T.Mesh(
-  new T.PlaneGeometry(0.775, 0.585),
+  new T.PlaneGeometry(W * U + 0.2, H * U + 0.2),
   new T.ShaderMaterial({
     vertexShader:
       'varying vec2 xy; void main(){xy=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader:
-      'varying vec2 xy;void main(){vec2 d=max(vec2(0.),abs(xy-.5)*vec2(.775,.585)-vec2(.266,.17));gl_FragColor=vec4(.008,.02,.018,.62*exp(-dot(d,d)*710.));}',
+    fragmentShader: `varying vec2 xy;void main(){vec2 d=max(vec2(0.),abs(xy-.5)*vec2(${W * U + 0.2},${H * U + 0.2})-vec2(${(W * U) / 2 - 0.022},${(H * U) / 2 - 0.022}));gl_FragColor=vec4(.008,.02,.018,.62*exp(-dot(d,d)*710.));}`,
     depthWrite: false,
     transparent: true,
   }),
@@ -99,7 +106,7 @@ const prefs = {
   lasers: [neutral(), neutral()],
   ...saves.prefs(),
 }
-prefs.scenario ??= scenarioDefaults()
+prefs.scenario = widen({ ...scenarioDefaults(), ...prefs.scenario })
 prefs.audio = { ...volumes, ...prefs.audio }
 const speeds = [
   [0.5, '½×'],
@@ -175,6 +182,7 @@ function start(level, key, save) {
   $('notice').hidden = true
   worker = createWorker()
   slot = key
+  paint.hold('', 1)
   paused = fallen = false
   fortKey = ''
   saved = ''
@@ -217,9 +225,12 @@ function load(k) {
 // The simulation has news. Positions come every tick, the rest less often.
 function report(d) {
   tick = d.tick
-  const before = s?.hp
+  const before = s?.hp,
+    opening = !s
   if (d.s) s = d.s
   if (!s) return
+  // Only now is it known where home is.
+  if (opening && !presenting()) pointer.home()
   if (d.save) keepSave(d)
   if (d.exiting)
     return saves.failed
@@ -227,19 +238,44 @@ function report(d) {
       : close()
   gameTime = daytime(tick, s.clockOffset)
   audio.update(d, gameTime.night)
-  if (d.frame) marks.move(d.frame.people)
+  if (d.frame) {
+    marks.move(d.frame.people)
+    if (d.events) {
+      fx.show(d.events, crowd)
+      for (let i = d.events.indexOf('scream'); i >= 0; i = d.events.indexOf('scream', i + 1))
+        marks.pulse(d.events[i + 1], d.events[i + 2], 0xd8f4ff)
+    }
+    fx.stir(d, s, board.spots, tick * 0.1)
+  }
   if (!d.s) return
   marks.update(s, tick)
-  board.tend(s, tick)
-  board.develop(s)
+  // A headset has a picture to draw every 14 ms, so there it sees to one of
+  // these after each. A page can do them all at once. Whatever is still waiting
+  // from last time keeps its turn, or a slow headset would never get to the end.
+  news = d
+  for (const chore of rounds) if (!chores.includes(chore)) chores.push(chore)
+  if (!presenting()) while (chores.length) chores.shift()()
   if (!s.hp.some(Boolean) && !fallen) {
     fallen = paused = true
     go('lost')
   } else if (before) mourn(before)
-  buildWalls()
-  headUp(d)
-  draw()
 }
+const rounds = [
+  () => {
+    crowd.dress(s)
+    board.tend(s, tick)
+    board.settle(s)
+    const changed = board.develop(s)
+    // Dust flies when one building makes way for another, but not at the start.
+    if (raised) for (const b of changed) fx.settle(b.x, b.y, Math.hypot(b.w, b.h) / 2, 18)
+  },
+  () => buildWalls(),
+  () => warm(),
+  () => headUp(news),
+  () => draw(),
+]
+let news = null,
+  chores = []
 // Losing someone should never pass unnoticed.
 function mourn(before) {
   const lost = s.hp.flatMap((hp, i) => (!hp && before[i] > 0 ? [names[i]] : []))
@@ -247,7 +283,9 @@ function mourn(before) {
   notice(
     lost.length === 1
       ? lost[0] + ' was killed'
-      : lost.slice(0, -1).join(', ') + ' and ' + lost.at(-1) + ' were killed',
+      : lost.length > 5
+        ? lost.length + ' people were killed'
+        : lost.slice(0, -1).join(', ') + ' and ' + lost.at(-1) + ' were killed',
   )
   audio.cue('alert')
 }
@@ -262,6 +300,25 @@ function storeSave(d) {
   pendingSave = null
   saved = saves.save(slot, d.save, d.meta) ? 'Saved' : 'Not saved'
 }
+// Which windows are lit, and what burns and smokes.
+let hearth = null
+function warm() {
+  const key =
+    s &&
+    JSON.stringify([
+      fortKey,
+      s.trader?.id,
+      s.inside?.map((n) => Math.min(6, n)),
+      s.sites.map((q) => q.owned && [q.sector, q.powered, q.mods?.Lights]),
+    ])
+  if (key === hearth) return
+  hearth = key
+  const { lit, lights, flames } = hearths(s, board)
+  kindle(lit, lights)
+  fx.keep(flames)
+}
+// What stood in the open field at the last look, or nothing before the first.
+let raised = null
 function buildWalls() {
   const key = JSON.stringify([
     s.yards,
@@ -284,10 +341,18 @@ function buildWalls() {
           ]
         : 0,
     ),
+    // As each piece in the field goes up, and loses its planks.
+    Object.entries(s.field?.pieces || {}).map(
+      ([k, p]) =>
+        k + p.kind + p.tier + !!p.done + !!p.drop + Math.ceil((p.hp / toughness(p.kind, p.tier)) * 6),
+    ),
   ])
   if (key === fortKey) return
   fortKey = key
   walls.update(s)
+  const done = new Set(Object.keys(s.field?.pieces || {}).filter((k) => s.field.pieces[k].done))
+  if (raised) for (const k of done) if (!raised.has(k)) fx.settle(...middle(k), 1.4, 7)
+  raised = done
 }
 // Leave the game and go back to the title.
 function close() {
@@ -296,14 +361,19 @@ function close() {
   worker.onmessage = null
   crowd.dispose()
   worker = crowd = s = heard = null
+  chores = []
   walls.update(null)
+  fx.clear()
   title()
 }
 function title() {
   scenario = structuredClone(prefs.scenario)
   marks.hide()
   board.tend(null)
+  board.settle(null)
   board.develop(null)
+  raised = null
+  warm()
   tick = 0
   gameTime = daytime(0)
   document.body.classList.add('opening')
@@ -405,6 +475,7 @@ function select(i) {
 // Choosing a roof on the map starts afresh, so Back closes its menu instead of
 // touring every roof looked at before it.
 function choose(i) {
+  if (i >= PLACE) return goTo(signs[i - PLACE].key)
   if (i >= SPOT) return worker?.postMessage({ command: { op: 'gather', spot: i - SPOT } })
   if (mode === 'building') {
     if (id === i) return
@@ -413,10 +484,40 @@ function choose(i) {
   }
   select(i)
 }
+// One of the places outside the village, from its signpost.
+function goTo(key) {
+  go('')
+  go('overview')
+  mgr.open(key === 'field' ? 'field' : 'zone', { key })
+  if (!presenting()) showPlace(key)
+}
+function showPlace(key) {
+  if (key === 'field') return showField()
+  const [l, t, r, b] = zoneOf[key].at
+  frameOn((l + r) / 2, (t + b) / 2, r - l, b - t)
+}
+// The open field, close enough to put a finger on one square of it. What has
+// been built already comes first.
+function showField() {
+  const { x, y, cell, cols, rows } = field,
+    all = Object.keys(s?.field?.pieces || {}).map(middle),
+    mid = (k, a) => (all.length ? all.reduce((n, p) => n + p[k], 0) / all.length : a),
+    small = !presenting() && view.clientWidth < 720,
+    wide = small ? 12 * cell : cols * cell,
+    deep = small ? 8 * cell : rows * cell,
+    within = (at, from, size, seen) =>
+      seen >= size ? from + size / 2 : Math.max(from + seen / 2, Math.min(from + size - seen / 2, at))
+  frameOn(
+    within(mid(0, x + (cols * cell) / 2), x, cols * cell, wide),
+    within(mid(1, y + 6 * cell), y, rows * cell, deep),
+    wide + cell,
+    deep + cell,
+  )
+}
 function visit(a) {
   if (a.who !== undefined || a.id === undefined) {
     go('overview')
-    mgr.open(a.who !== undefined ? 'person' : a.page, a.who !== undefined ? { who: a.who } : {})
+    mgr.open(a.who !== undefined ? 'person' : a.page, a.who !== undefined ? { who: a.who } : { ...a.data })
   } else {
     select(a.id)
     if (a.page) mgr.open(a.page)
@@ -442,7 +543,26 @@ function adjustments() {
 }
 
 // ---------------------------------------------------------------- drawing a menu
+// What is in the player's hand to put down in the open field.
+const paint = brush(root, {
+    state: () => s?.field || blank(),
+    send: (command) => worker?.postMessage({ command }),
+    cue: (k) => audio.cue(k),
+    full: () => crowded(s),
+  }),
+  laying = () => paint.on() && !!s && mode === 'overview' && mgr.top() === 'field',
+  toMap = (world) => {
+    const at = root.worldToLocal(hitPoint.copy(world))
+    return [at.x / U + W / 2, H / 2 - at.y / U]
+  }
 const mgr = management({
+  focus: showPlace,
+  lay(kind, tier) {
+    const first = kind && !paint.on()
+    paint.hold(kind, tier)
+    draw()
+    if (first && !presenting() && !inField(...middleOfView())) showField()
+  },
   tab(pages) {
     trail.length = 0
     mode = 'overview'
@@ -497,10 +617,10 @@ const game = {
     return presenting() && renderer.xr.getEnvironmentBlendMode() !== 'opaque'
   },
   get around() {
-    return surroundings.group.visible ? 'hell' : 'room'
+    return surroundings.kind === 'hell' ? 'hell' : 'room'
   },
   surround(kind) {
-    surroundings.show(kind, level)
+    surroundings.show(kind, level, true)
     draw()
   },
   get when() {
@@ -683,7 +803,19 @@ function companion(screen, ctx) {
 function draw(returning = false) {
   if (mode && settled(mode) && !s) return
   let screen = null
-  const ctx = { s, id, mode, tick, near, buildings: B, health, xr: presenting() }
+  if (paint.on() && !(mode === 'overview' && mgr.top() === 'field')) paint.hold('')
+  const ctx = {
+    s,
+    id,
+    mode,
+    tick,
+    near,
+    buildings: B,
+    health,
+    xr: presenting(),
+    spots: board.spots,
+    laying: { kind: paint.kind, tier: paint.tier },
+  }
   if (settled(mode)) screen = mgr.render(ctx)
   else if (mode) screen = system(mode)
   marks.follow(screen?.lit || [])
@@ -761,7 +893,10 @@ function strip(now, alerts, step, bell) {
     info.children[2],
     paused ? 'Paused' : s.sleeping ? 'Sleeping, 30× speed' : now.night ? 'Night, double damage' : '',
   )
-  for (const g of now.goods) {
+  for (const g of [
+    ...now.goods,
+    { key: 'Buildings held', icon: 'shelter', n: now.claimed + '/' + now.most },
+  ]) {
     let li = goods.get(g.key)
     if (!li) {
       li = document.createElement('li')
@@ -816,8 +951,16 @@ function strip(now, alerts, step, bell) {
 
 // ------------------------------------------------------------ pointing at the map
 const hitPoint = new T.Vector3()
+const localRay = new T.Ray(),
+  toLocal = new T.Matrix4()
 function target(ray) {
   const hit = index.trace(ray.ray, hitPoint)
+  localRay.copy(ray.ray).applyMatrix4(toLocal.copy(root.matrixWorld).invert())
+  const box = board.strike(
+    localRay,
+    hit ? root.worldToLocal(hitPoint).distanceTo(localRay.origin) + 0.0005 : Infinity,
+  )
+  if (box) return box.id
   if (hit?.mesh === board.town) return board.buildingAt(hit.vertex)?.id
   if (hit?.mesh === board.land) return SPOT + board.spotAt(hit.vertex).key
 }
@@ -840,23 +983,46 @@ function about(i) {
       at: at && { x: at[0], y: at[1], tall: 5 },
     }
   }
+  if (i >= PLACE) {
+    const z = signs[i - PLACE]
+    return {
+      title: z.title,
+      line: z.says,
+      icon: z.icon,
+      tint: '#ffd674',
+      tone: '',
+      rank: '',
+      tip: 'Press to see what is there',
+      at: { x: z.sign[0], y: z.sign[1], tall: 4 },
+    }
+  }
   if (i < SPOT) return { ...profile(s, i), tip: placeTip(s.sites[i], s.hub === i) }
   const p = survey(s, board.spots[i - SPOT], tick, names)
   return { ...p, icon: p.icon || goodIcon(p.good) }
 }
 function hover(ray, e) {
-  const b = ray && s && (!mode || mode === 'building') && !presenting() ? target(ray) : undefined,
-    label = $('label')
+  const free = ray && s && !presenting()
+  // What is in hand comes first. Anywhere outside the field works as usual.
+  if (free && laying() && index.trace(ray.ray, hitPoint) && paint.hover(...toMap(hitPoint.clone()))) {
+    board.clearHover()
+    return label(paint.words(), e)
+  }
+  if (!paint.drawing) paint.leave()
+  const b = free && (!mode || mode === 'building' || laying()) ? target(ray) : undefined
   if (b === undefined) {
     board.clearHover()
-    label.hidden = true
-    return
+    return label(null)
   }
   board.hover(0, b)
-  // A finger covers what it points at, so only a mouse gets the name tag.
-  label.hidden = e?.pointerType !== 'mouse'
+  label(about(b), e)
+}
+// The name tag beside the mouse. A finger covers what it points at, so it only
+// gets one while it is drawing a row of walls, and further up.
+function label(p, e) {
+  const label = $('label'),
+    mouse = e?.pointerType === 'mouse'
+  label.hidden = !p || !(mouse || paint.drawing)
   if (label.hidden) return
-  const p = about(b)
   if (label.dataset.for !== p.title + p.line + p.tip) {
     label.dataset.for = p.title + p.line + p.tip
     const name = document.createElement('b'),
@@ -871,8 +1037,11 @@ function hover(ray, e) {
     }
   }
   const r = view.getBoundingClientRect(),
-    x = Math.min(e.clientX - r.left + 16, r.width - label.offsetWidth - 8),
-    y = Math.max(8, e.clientY - r.top - label.offsetHeight - 14)
+    x = Math.max(
+      8,
+      Math.min(e.clientX - r.left + (mouse ? 16 : -label.offsetWidth / 2), r.width - label.offsetWidth - 8),
+    ),
+    y = Math.max(8, e.clientY - r.top - label.offsetHeight - (mouse ? 14 : 48))
   label.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)'
 }
 function pick(ray) {
@@ -944,7 +1113,7 @@ function reveal(i) {
   if (!b || presenting()) return
   frameMap()
   root.updateMatrixWorld()
-  const p = root.localToWorld(hitPoint.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, b.height * 0.0015))
+  const p = root.localToWorld(hitPoint.set((b.x - W / 2) * U, (H / 2 - b.y) * U, (b.height * U) / 2))
   const inView = p.clone().applyMatrix4(desktop.matrixWorldInverse),
     k = lens.to.zoom / lens.unit,
     x = inView.x * k,
@@ -955,6 +1124,34 @@ function reveal(i) {
     .sub(p.applyMatrix4(root.parent.matrixWorld.clone().invert()))
     .setZ(root.position.z)
   if (calm.matches) root.position.copy(glide)
+}
+// Bring a whole stretch of country into view beside the menu, or in a headset
+// within reach.
+function frameOn(x, y, wide, deep) {
+  if (presenting()) {
+    vr.unpin()
+    return hands.focus(x, y, wide, deep)
+  }
+  frameMap()
+  const k = lens.to.zoom / lens.unit,
+    fit = Math.min(lens.freeW / wide, lens.freeH / deep),
+    scale = T.MathUtils.clamp((0.92 * fit) / (U * k), WHOLE, grab.max),
+    // A place at the edge of the map need not be in the middle of the picture.
+    keep = (at, size, seen) =>
+      seen > size + 16 ? size / 2 : T.MathUtils.clamp(at, seen / 2 - 8, size - seen / 2 + 8)
+  x = keep(x, W, lens.freeW / (U * k * scale))
+  y = keep(y, H, lens.freeH / (U * k * scale))
+  root.rotation.set(0, 0, 0)
+  root.scale.setScalar(scale)
+  pointer.labels()
+  glide = new T.Vector3((W / 2 - x) * U * scale, (y - H / 2) * U * scale, 0)
+  if (calm.matches) root.position.copy(glide)
+}
+// What part of the map is in the middle of the space beside the menu.
+function middleOfView() {
+  root.updateMatrixWorld()
+  const at = root.worldToLocal(hitPoint.set(0, 0, 0))
+  return [at.x / U + W / 2, H / 2 - at.y / U]
 }
 function resize() {
   if (presenting()) return
@@ -978,7 +1175,7 @@ function resize() {
   if (!worker) {
     root.position.set(w < 720 ? 0 : (0.21 * span * w) / h, w < 720 ? 0.165 : 0, 0)
     root.rotation.z = -0.32
-    root.scale.setScalar(w < 720 ? 0.86 : 1.26)
+    root.scale.setScalar(w < 720 ? 0.62 : 0.92)
   }
 }
 let inspect = false
@@ -992,18 +1189,45 @@ const focus = new T.Vector3()
 function inspectionCamera() {
   const b = B[id]
   closeup.copy(desktop)
-  const extent = Math.hypot(b.w, b.h) * 0.003 * root.scale.x
+  const extent = Math.hypot(b.w, b.h) * U * root.scale.x
   aimCamera(closeup, (0.72 * Math.min(lens.freeW, lens.freeH) * lens.unit) / extent)
-  closeup.position.add(root.localToWorld(focus.set((b.x - 96) * 0.003, (64 - b.y) * 0.003, 0.003)))
+  closeup.position.add(root.localToWorld(focus.set((b.x - W / 2) * U, (H / 2 - b.y) * U, U)))
   closeup.updateMatrixWorld()
   return closeup
 }
 
 // ---------------------------------------------------------------------- controls
-const pointer = pointerControls(renderer.domElement, desktop, root, grab, pick, hover, () => [
-  lens.freeW / lens.w - 1,
-  1 - lens.freeH / lens.h,
-])
+const pointer = pointerControls(
+  renderer.domElement,
+  desktop,
+  root,
+  grab,
+  pick,
+  hover,
+  () => [lens.freeW / lens.w - 1, 1 - lens.freeH / lens.h],
+  // A phone is too small for the whole map, so there it starts at home.
+  () => {
+    if (lens.w >= 720 || !s) return { x: W / 2, y: H / 2, scale: WHOLE }
+    const b = B[s.hub >= 0 ? s.hub : s.cache]
+    return {
+      x: Math.max(80, Math.min(W - 80, b.x + 8)),
+      y: Math.max(62, Math.min(H - 62, b.y + 8)),
+      scale: 1,
+    }
+  },
+  {
+    on: laying,
+    begin: (p) => paint.begin(...toMap(p)),
+    move(p, e) {
+      paint.move(...toMap(p))
+      label(paint.words(), e)
+    },
+    end(keep) {
+      paint.end(keep)
+      label(null)
+    },
+  },
+)
 const vr = immersive(scene, board, {
   look: () => ({
     mode,
@@ -1015,6 +1239,9 @@ const vr = immersive(scene, board, {
     near: prefs.near,
     live: !!s,
     xr: presenting(),
+    // Where the switch stands. Nothing without cameras to see the room.
+    world: game.mixed ? game.around : '',
+    laying: laying(),
     vibration: prefs.vibration,
   }),
   describe: (i) => (s ? about(i) : null),
@@ -1030,6 +1257,9 @@ const vr = immersive(scene, board, {
   close: () => go(worker ? '' : 'home'),
   select: choose,
   visit,
+  world: () => game.surround(game.around === 'hell' ? 'room' : 'hell'),
+  brush: paint,
+  toMap,
   menu: () => (mode ? back() : go('overview')),
   bell,
   toggle,
@@ -1140,13 +1370,19 @@ async function checkHeadset() {
   draw()
 }
 // VR puts the hellscape round the map. AR leaves the player's own room there.
+// A headset with cameras runs both as one kind of session, with the hellscape
+// drawn over the room, because only that can swap without leaving the headset.
 async function enterHeadset(room) {
   if (renderer.flat)
     return notice('This is the 2D map. For VR or AR, open the normal link in the Meta Quest Browser.')
   const wants = { optionalFeatures: ['local-floor', 'hand-tracking'] }
   let session
   try {
-    session = await navigator.xr.requestSession(room ? 'immersive-ar' : 'immersive-vr', wants)
+    const kinds = room ? ['immersive-ar'] : support.room ? ['immersive-ar', 'immersive-vr'] : ['immersive-vr']
+    session = await navigator.xr.requestSession(kinds[0], wants).catch((e) => {
+      if (!kinds[1]) throw e
+      return navigator.xr.requestSession(kinds[1], wants)
+    })
     let floor = true
     try {
       await session.requestReferenceSpace('local-floor')
@@ -1208,47 +1444,6 @@ renderer.xr.addEventListener('sessionend', () => {
 })
 
 // ------------------------------------------------------------------- night and day
-const lamps = new T.InstancedMesh(
-  new T.BoxGeometry(0.003, 0.001, 0.003),
-  new T.MeshBasicMaterial({ color: 0xffcf74 }),
-  B.length * 4,
-)
-let n = 0
-for (const b of B)
-  for (const side of [-1, 1])
-    for (const x of [-0.32, 0.32]) {
-      const a = b.angle,
-        dx = x * b.w,
-        dy = (b.h / 2 + 0.05) * side
-      lamps.setMatrixAt(
-        n++,
-        new T.Matrix4()
-          .makeRotationZ(-a)
-          .setPosition(
-            (b.x + dx * Math.cos(a) - dy * Math.sin(a) - 96) * 0.003,
-            (64 - b.y - dx * Math.sin(a) - dy * Math.cos(a)) * 0.003,
-            0.005,
-          ),
-      )
-    }
-root.add(lamps)
-const pools = new T.InstancedMesh(
-  new T.PlaneGeometry(0.047, 0.047),
-  new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: T.AdditiveBlending,
-    uniforms: { intensity: { value: 0 } },
-    vertexShader:
-      'varying vec2 tc;void main(){tc=uv-.5;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);}',
-    fragmentShader:
-      'varying vec2 tc;uniform float intensity;void main(){gl_FragColor=vec4(1.,.56,.18,intensity*exp(-dot(tc,tc)*25.));}',
-  }),
-  B.length,
-)
-for (const b of B)
-  pools.setMatrixAt(b.id, new T.Matrix4().makeTranslation((b.x - 96) * 0.003, (64 - b.y) * 0.003, 0.00055))
-root.add(pools)
 const day = new T.Color(0xffffff),
   night = new T.Color(0x5876ac),
   gold = new T.Color(0xffc48e),
@@ -1268,10 +1463,7 @@ function lighting() {
     .copy(night)
     .lerp(day, bright)
     .lerp(gold, glow * 0.6)
-  for (const m of [board.surface, board.town, board.land, board.works, walls.mesh])
-    m.material.color.copy(light)
-  lamps.visible = pools.visible = bright < 0.55
-  pools.material.uniforms.intensity.value = Math.max(0, 0.55 - bright) * 0.52
+  heavens(hour)
   sky
     .setHex(0x050f24)
     .lerp(noon, bright)
@@ -1295,22 +1487,31 @@ renderer.setAnimationLoop((now, frame) => {
   if (xr) {
     quality.sample(now - last)
     hands.xr(frame, now, dt)
-    surroundings.follow(head)
+    surroundings.follow(head, dt)
   } else slide(dt)
   last = now
   audio.setFullZoom(grab.fullyZoomed)
   root.visible = !(xr && setupPages.includes(mode))
   lighting()
   const clock = performance.now()
+  heaven.clock.value = (clock / 1000) % 3600
+  heaven.wind.value = calm.matches ? 0 : 1
   crowd?.draw(clock)
   const detailed = inspect && !xr
   marks.draw(clock, !!s && !detailed)
+  fx.draw(heaven.clock.value, !detailed, root.scale.x)
+  if (board.grass) board.grass.visible = root.scale.x > 0.95
   if (crowd) crowd.people.uniforms.open.value = detailed
   walls.mesh.visible = !detailed && walls.boxes.count > 0
   const camera = xr ? head : detailed ? inspectionCamera() : desktop
-  if (renderer.flat) renderer.draw(camera, board, s, crowd, walls, light, marks)
-  else renderer.render(scene, camera)
+  if (renderer.flat) renderer.draw(camera, board, s, crowd, walls, light, marks, paint)
+  else {
+    shade.refresh(renderer, clock)
+    renderer.render(scene, camera)
+  }
   audio.orient(root, camera, xr, now)
-  // Writing a save takes a few milliseconds, so it goes after the picture.
+  // Writing a save takes a few milliseconds, so it goes after the picture, and
+  // so does whatever the last news from the village has left to do.
   if (pendingSave) storeSave(pendingSave)
+  else if (chores.length) chores.shift()()
 })

@@ -1,11 +1,28 @@
+import { SURVIVORS } from './layout.mjs'
 import { levels, gameMinutes, names, title, BITE_DAMAGE } from './economy.mjs'
-import { beds, population, protectedSite, skill } from './rules.mjs'
+import { beds, population, protectedSite, skill, sleeping } from './rules.mjs'
 import { professions } from './catalog.mjs'
 
 export const defaults = () => ({
   evolution: { enabled: true, speed: [5, 100], health: [5, 100], damage: [5, 100] },
-  family: { growth: true, chance: 40, maturation: 1, capacity: 36, comfort: 1, medical: 1, happiness: 65 },
+  family: {
+    growth: true,
+    chance: 40,
+    maturation: 1,
+    capacity: SURVIVORS,
+    comfort: 1,
+    medical: 1,
+    happiness: 65,
+  },
+  // How many set out, or 0 for as many as the level says.
+  start: { people: 0 },
 })
+// There used to be room for 36. Whoever left that as it was wants the most there
+// can be, not 36.
+export function widen(o) {
+  if (o?.family?.capacity === 36) o.family.capacity = SURVIVORS
+  return o
+}
 export const stages = ['Newborn', 'Child', 'Teenager', 'Adult']
 export const lifeStage = (hours) => (hours < 24 ? 0 : hours < 72 ? 1 : hours < 120 ? 2 : 3)
 export const atTime = (s, t) => gameMinutes(t, s.clockOffset)
@@ -49,7 +66,11 @@ export const reservedPeople = (s) => residents(s) + s.pregnancies.length
 export function initialise(s, sim, settings) {
   const d = defaults(),
     o = s.settings ?? settings ?? d
-  s.settings = { evolution: { ...d.evolution, ...o.evolution }, family: { ...d.family, ...o.family } }
+  s.settings = widen({
+    evolution: { ...d.evolution, ...o.evolution },
+    family: { ...d.family, ...o.family },
+    start: { ...d.start, ...o.start },
+  })
   s.young ??= []
   s.pregnancies ??= []
   s.uid ??= 100
@@ -63,9 +84,7 @@ export function initialise(s, sim, settings) {
   evolve(s, sim, true)
 }
 export const residential = (q) => !!q.residence || q.sector === 6
-export function space(q) {
-  return (q.beds || 0) + (q.sector === 6 ? 2 + q.rank + q.bench[0] : 0) + (q.residence ? 2 : 0)
-}
+export const space = (q) => sleeping(q)
 function clinicFor(s) {
   return s.sites.findIndex(
     (q, id) =>

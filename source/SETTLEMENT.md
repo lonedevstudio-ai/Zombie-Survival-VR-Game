@@ -10,6 +10,10 @@ The village runs in a worker. The page only draws and listens.
 - `behaviour.mjs` and `navigation.mjs` decide where survivors and zombies go. Survivors see 34 m. Someone on an errand goes round zombies, and runs only when one is within 6 m, or within 10 m and after them. At work outdoors that is 11 m and 22 m, and with nothing to do 20 m and 22 m. They run to a base they know, into the nearest house (`house`) or to an armed friend (`ally`), whichever is best. Armed people stand while the odds are fair and their mindset allows it (`brave`). When every way out is blocked (`cornered`), everyone there may make a last stand. Each choice is made once per encounter, kept in `agent.mood`, and shared by those side by side (`decide`). Armed people with nothing to do go to help a friend in trouble, and keep builders and each other company (`company`).
 - Groups are lists of people in `s.groups`. A free member follows whoever in the group has a job, or else the lowest numbered (`leader`), heads for the same shelter (`follow`), and speeds the job up in `town.advance`.
 - `trade.mjs` holds the sums for trade: `worth` and `scarcity`, `danger` for a route, `burden` for a load, `spoils` for a store of food, and `bargain` for what traders offer. `town.mjs` puts them to use in `shareOut` (stock rules, in `s.rules`), `roads` (route risk and ambushes), `rot`, `traders` and `swap` (`s.trader`). `ambush` in `worker.mjs` brings the zombies up. An escort is `escort`, a group's key, on a route and then on its deliveries.
+- `layout.mjs` holds the size of the map and its roads. The first `old.nodes` and `old.edges` are the village as it always was, so never change their order. `zones.mjs` lists the places round it, their buildings (`places`, numbered on from the village), water, rock faces and signposts, and `scenery.mjs` draws them. A building's zombies, the people hiding in it and its beds are in `places`.
+- `crews` in `town.mjs` keeps `s.crews[zone]` people gathering in a zone by marking the spots the village needs most. `comeOut` brings people out of a building once it has been searched, and `waiting` asks again when there are beds.
+- `field.mjs` holds the rules for the open field, and the village and the page both work from it: where a piece fits (`problem`), what it costs, and which walls close a ring (`pens`). `s.field.pieces` is keyed by place, such as `h3,4` for a wall that runs east from corner 3,4. In `town.mjs`, `raiseWalls` sends builders out as `raise` jobs. In `worker.mjs`, `camps` turns rings into yards, `shelter` gives cabins their walls and counts tents, and `besiege` brings zombies up to them. `combat.mjs` wears down the very piece that is hit.
+- A cabin in the field is a building with a number kept for it (`PLOT` onwards). Until it is built its site is `absent`, so skip those in any list of buildings.
 - `harvest.mjs` lists what can be gathered. `board.mjs` places every spot from fixed seeds, trees first, and saves refer to spots by number, so never change their order. `s.cut` holds when each was used and `s.wanted` what the player has marked. `gather` in `town.mjs` sends people, `reap` does the work, and the load goes home as an ordinary delivery. The page draws them as one mesh (`growing`) and rewrites only the points of a spot that has changed.
 - `boost` in `rules.mjs` is what one posted person adds to a specialist building, `present` whether they are there to add it, and `efficiency` the total, which `advance` in `town.mjs` applies to every job there.
 - `yards.mjs` works out the fences: a hull round each joined group, as roomy as houses and the river allow, with a gate wherever a road crosses. `enclose` in `worker.mjs` puts them up whenever a building gains or loses its walls. `fence` in `navigation.mjs` marks them on the grid, 1 for fence and 2 for gate, and adds gates until every door can be reached. `clear` lets people through gates, and `shut` is the same check for zombies. `s.yards` is what the page draws.
@@ -26,6 +30,7 @@ The village runs in a worker. The page only draws and listens.
 - `combat.mjs` holds bites, blows, shots and sieges, and `kit.mjs` what each survivor carries. A kit lives on the crew record, so stock totals leave it out.
 - A job that is interrupted keeps its progress, materials and cargo. If the builder of a wall has been chased off, a free person at the gate takes over (`handOver`).
 - `town.mjs`, `rules.mjs`, `economy.mjs`, `catalog.mjs` and `chronicle.mjs` hold the settlement: jobs, stores, studies, power, routes and families. Goods live in buildings. The town totals are worked out from them, so never spend from the totals.
+- `sim.mjs`, `combat.mjs` and `behaviour.mjs` keep whoever is out of doors in short arrays, and look people up by the square they are in, so that 200 survivors and 400 zombies cost about as much as 36 and 300 used to. `about` in `behaviour.mjs` remembers what each person can see for a few ticks, and `stir` forgets it.
 - A new village starts with everyone near the chapel and no zombie within 55 m of them (`SAFE_START`).
 
 ## Balance
@@ -45,6 +50,10 @@ A quick player should lose almost nobody on Normal, and hold most villages on Ha
 - Standing alone has to be worth it. One person with a club should beat one zombie, and come away unhurt about seven times in ten. People leave when about two more bites would kill them (`bite` in `behaviour.mjs`). Without that rule deaths double.
 - A last stand should be a gamble. With six zombies all round them, two people with clubs should beat most of them and lose somebody about half the time. Bare hands hardly ever save anyone on their own.
 - `finds` in `economy.mjs` is what each kind of building holds. `loot` scales it by size, by whether zombies are inside, and by `s.salt`, which differs for each village.
+
+- More people draw more zombies: `populationLimit` adds to each level's number for every survivor past the first few, up to `ZOMBIES`.
+- With a few armed people inside, a ring of timber walls in the open field should hold through the first nights on any level, just as a house with a barricade does. Each strength should last about twice as long as the one below.
+- `CALL` in `sim.mjs` is how far off a base draws wandering zombies after dark. Without it every zombie on the map ends up in the village.
 
 ## Messages from the village
 
@@ -75,6 +84,10 @@ To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, 
 - `tell` in `town.mjs` carries out the orders from the Y menu, whose pages are `quick` and `orders` in `management.mjs`. A page returns `lit`, the people `marks.follow` lights up.
 - `badge` in `marks.mjs` picks the one badge shown over each person. `paintFeed` in `hologram.mjs` draws the alerts stacked over the map sign, from `warnings` in `advice.mjs`.
 - `tips.mjs` is the one table of what everything is. `showTip` in `xr.mjs` and `hints.mjs` on the page both read it.
+- `brush.mjs` puts pieces down in the open field. A mouse, a finger on a phone, a laser dot, a pinch and a fingertip on the table all go through its `hover`, `begin`, `move` and `end`. It is only on while the `field` page is open.
+- `strike` in `board.mjs` finds cabins and signposts under a pointer. They are not in the grid that everything else is looked up in, because cabins come and go.
+- `focus` in `controls.mjs` brings one part of the map in front of the player.
+- After news from the village a headset does one of `chores` in `main.mjs` after each picture, so that no frame has to wait for all of them.
 - In a headset `companion` in `main.mjs` finds the list to keep on the left, and `beside` in `management.mjs` draws it. `xr.mjs` paints the two as separate panes, each only when it changes. The resource bar is `paintBar` and the card at the wrist is `paintGlance`, both in `hologram.mjs`.
 - Tones are `good`, `warn` and `bad` everywhere. A tone always comes with a word, an icon or a `!`.
 - `marks.mjs` draws health, food and water, work, wall strength, the number of people in each building, and warning pulses. Walls are boxes shaped by the graphics card (`Blocks` in `board.mjs`), so putting them all up again takes about a millisecond.

@@ -211,6 +211,7 @@ canvas {
 }
 #goods {
   display: flex;
+  flex-wrap: wrap;
   gap: 13px;
   margin: 0;
   padding: 0;

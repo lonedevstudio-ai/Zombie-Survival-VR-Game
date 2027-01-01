@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { m, start, fixture, site, buildings } from './harness.mjs'
 import { nextStep, warnings, status, profile, summarise, minutesOf } from '../advice.mjs'
 import { neighbours } from '../economy.mjs'
+import { branches } from '../catalog.mjs'
 
 const near = neighbours(buildings)
 const next = (s) => nextStep(s, near, buildings)
@@ -97,5 +98,38 @@ assert.match(armedText(), /^Nobody has a weapon/)
 assert.match(next(t).text, /^Make rough weapons at /)
 t.stock.Melee = 1
 assert.doesNotMatch(next(t).text, /weapons at/, 'one is already waiting to be picked up')
+// Three people hurt are three lines. Thirty are one, which opens the list of them.
+{
+  const hurt = (n) => {
+    const s = structuredClone(t)
+    while (s.hp.length < 40) {
+      s.hp.push(100)
+      for (const k of ['care', 'jobs']) s[k].push(null)
+      s.crew.push(structuredClone(s.crew[0]))
+    }
+    s.hp.fill(20, 0, n)
+    return warnings(s, 100).filter((a) => a.icon === 'heart')
+  }
+  assert.deepEqual(
+    hurt(3).map((a) => a.who),
+    [0, 1, 2],
+  )
+  const [one, ...rest] = hurt(30)
+  assert(!rest.length && one.text === '30 people are badly hurt' && one.tone === 'bad')
+  assert.deepEqual([one.who, one.page, one.data], [undefined, 'people', { show: 'trouble' }])
+}
+// A cabin nobody has built is never offered, and in the end there is the field.
+{
+  const s = structuredClone(t)
+  s.sites.forEach((q, i) => q.absent || i === 5 || Object.assign(q, { owned: true, sector: i % 13, wall: 1 }))
+  for (const q of s.sites) if (q.owned) Object.assign(q, { integrity: 100, rank: 1, looted: true, threat: 0 })
+  s.sites[5].sector = 0
+  s.charter.expand = 4
+  for (const k of [2, 3, 4, 5]) for (const b of Object.keys(branches)) s.learned[b + k] = true
+  const last = next(s)
+  assert.equal(last.page, 'field')
+  s.field.pieces['h1,1'] = { kind: 'wall', tier: 1, hp: 0, done: false }
+  assert.equal(next(s), null)
+}
 console.log('Next steps and warnings follow the state of the village')
 process.exit(0)

@@ -227,6 +227,8 @@ function calm(home, posts = []) {
   const v = calm({ Wood: 90, Stone: 60, Metal: 20 })
   v.tick = 600
   v.s.nextTrader = 0
+  // Room for whatever they bring. A full store turns a swap down.
+  v.s.sites[5].extra = 400
   start(v)
   until(() => m.s.trader, 400)
   const { offers, from, id, until: end } = m.s.trader
@@ -262,6 +264,7 @@ function calm(home, posts = []) {
       const [give, a] = o.give,
         [want, b] = o.want
       seen[trade.grade(give)] = (seen[trade.grade(give)] || 0) + 1
+      assert(!['Food', 'Rations'].includes(give), 'food is only farmed')
       assert(trade.grade(give) <= 3 && give !== want && a >= 1 && b <= q()[want])
       const ratio = (a * trade.worth(rich, give, rich.stock[give] || 0)) / (b * trade.worth(rich, want))
       assert(ratio > 0.2 && ratio < 1, give + ' for ' + want + ' ' + ratio)

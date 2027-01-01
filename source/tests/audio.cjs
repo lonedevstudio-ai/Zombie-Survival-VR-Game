@@ -129,16 +129,16 @@ const assert = require('node:assert/strict'),
     await back()
     await click('New game')
     await click('Easy')
-    await p.waitForFunction(() => window.report?.s?.alive === 5)
+    await p.waitForFunction(() => window.report?.s?.alive === 8)
     const voices = () => p.evaluate(() => sounds.filter((s) => /^(talk|groan)/.test(s)).length)
     await p.waitForFunction(() => sounds.includes('wind1') && sounds.some((s) => s?.startsWith('bird')))
     assert.equal(await voices(), 0)
     for (let i = 0; i < 5; i++) await p.tap('#more')
-    assert.equal(await p.textContent('#scale'), '249%')
+    assert.equal(await p.textContent('#scale'), '373%')
     await p.waitForTimeout(3100)
     assert.equal(await voices(), 0)
     await p.tap('#more')
-    assert.equal(await p.textContent('#scale'), '260%')
+    assert.equal(await p.textContent('#scale'), '390%')
     await p.waitForFunction(
       () =>
         sounds.filter((s) => s?.startsWith('talk')).length >= 2 &&
@@ -160,10 +160,13 @@ const assert = require('node:assert/strict'),
     assert.equal(await voices(), heard)
     await p.tap('#more')
     await p.waitForFunction((n) => sounds.filter((s) => /^(talk|groan)/.test(s)).length > n, heard)
+    // On a phone home is closer than the whole map. Pressed again, it is all of it.
+    await p.tap('#home')
+    assert.equal(await p.textContent('#scale'), '150%')
     await p.tap('#home')
     assert.equal(await p.textContent('#scale'), '100%')
     console.log(
-      'Voices silent at normal and partial zoom, active at 260%, stopped on zoom out, restarted at maximum',
+      'Voices silent at normal and partial zoom, active at 390%, stopped on zoom out, restarted at maximum',
     )
     await p.tap('#toggle')
     await p.waitForTimeout(430)

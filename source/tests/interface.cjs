@@ -101,6 +101,72 @@ async function tidy(p, name) {
   })
   assert.deepEqual(found, [], name)
 }
+// Put up a row of walls in the open field, swap one for a gate, and take some away.
+async function field(p, touch) {
+  await p.evaluate(() => document.activeElement?.blur())
+  if (await p.locator('#page').isVisible()) await p.click('#close')
+  await p.click('#base')
+  await p.tab('Buildings')
+  await p.press('Open field')
+  await tidy(p, 'open field')
+  await p.press('Wall')
+  // Let the map finish sliding over to it.
+  await p.waitForTimeout(900)
+  const box = await p.evaluate(() => {
+      const v = document.querySelector('#view').getBoundingClientRect(),
+        a = document.querySelector('#page').getBoundingClientRect(),
+        wide = a.width > v.width * 0.8
+      return { x: v.left, y: v.top, w: wide ? v.width : a.left - v.left, h: wide ? a.top - v.top : v.height }
+    }),
+    at = (u, v) => [box.x + box.w * u, box.y + box.h * v],
+    finger = touch && (await p.context().newCDPSession(p)),
+    send = (type, list) =>
+      finger.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: list.map(([x, y], id) => ({ x, y, id })),
+      }),
+    draw = async (...list) => {
+      if (touch) {
+        await send('touchStart', [list[0]])
+        for (const q of list.slice(1)) await send('touchMove', [q])
+        await p.waitForTimeout(120)
+        await send('touchEnd', [])
+      } else {
+        await p.mouse.move(...list[0])
+        await p.mouse.down()
+        for (const q of list.slice(1)) await p.mouse.move(...q, { steps: 5 })
+        if (list[1]) assert.match(await p.locator('#label').innerText(), /\d walls\s+\d+ wood/)
+        await p.mouse.up()
+      }
+    },
+    count = () => p.evaluate(() => Object.keys(state.field.pieces).length),
+    more = (n) => p.waitForFunction((n) => Object.keys(state.field.pieces).length > n, n, { timeout: 8000 })
+  const none = await count()
+  await draw(at(0.3, 0.55), at(0.45, 0.555), at(0.62, 0.56))
+  await more(none + 2)
+  const some = await count()
+  // One press, one piece.
+  await draw(at(0.45, 0.75))
+  await more(some)
+  assert.equal(await count(), some + 1)
+  if (touch) {
+    // A second finger moves the map instead, and leaves nothing behind.
+    await send('touchStart', [at(0.4, 0.5)])
+    await send('touchStart', [at(0.4, 0.5), at(0.6, 0.5)])
+    await send('touchMove', [at(0.35, 0.5), at(0.7, 0.5)])
+    await send('touchEnd', [])
+    await p.waitForTimeout(400)
+    assert.equal(await count(), some + 1, 'two fingers only move the map')
+  }
+  await p.press('Gate')
+  await tidy(p, 'a gate in hand')
+  await p.press('Gate')
+  assert.equal(await p.locator('#rows .primary').count(), 0, 'put away again')
+  await p.press('Clear every plan')
+  await p.waitForFunction(() => !Object.values(state.field.pieces).some((v) => !v.done))
+  await p.click('#close')
+  await p.click('#home')
+}
 ;(async () => {
   let launch = {}
   if (process.env.TEST_CHROMIUM === 'server') {
@@ -237,6 +303,8 @@ async function tidy(p, name) {
     await flat.click('#base')
     await flat.tab('Routes')
     await tidy(flat, '2D map')
+    // The open field, with one finger. It draws a row, and is let go of with two.
+    await field(flat, true)
     assert.deepEqual(flat.errors, [])
     await flat.context().close()
     console.log('The 2D map opens the same saved game')
@@ -362,7 +430,7 @@ async function tidy(p, name) {
     assert(clear, 'beside it, not over it')
     await c.mouse.move(700, 400)
     assert(await c.locator('#tip').isHidden())
-    await c.locator('#goods li').last().hover()
+    await c.locator('#goods [data-good=Ammo]').hover()
     await c.locator('#tip').waitFor()
     assert.match(await c.locator('#tip').innerText(), /shot/)
     await c.click('#base')
@@ -381,6 +449,26 @@ async function tidy(p, name) {
     await key('Escape')
     assert(await c.locator('#page').isHidden())
     console.log('Keyboard, mouse, name tags, tips, and a menu that never covers the map')
+    await field(c, false)
+    // Every place outside the village, from the list, and people sent to one.
+    await c.click('#base')
+    await c.tab('Buildings')
+    await c.press('Places to go')
+    await tidy(c, 'places')
+    await c.press('Quarry')
+    await tidy(c, 'quarry')
+    assert.match(await c.text(), /Coal seam/)
+    await c.raise('People gathering here')
+    await c.waitForFunction(() => state.crews.quarry === 1)
+    await c.lower('People gathering here')
+    await c.waitForFunction(() => !state.crews.quarry)
+    const was = await c.textContent('#scale')
+    await c.press('Show it on the map')
+    await c.waitForFunction((was) => document.querySelector('#scale').textContent !== was, was)
+    await c.click('#home')
+    await c.click('#close')
+    assert(await c.locator('#page').isHidden())
+    console.log('Walls drawn in the open field with a finger and a mouse, and crews sent out')
 
     // ------------------------------------------------------------ trouble, and loss
     await c.quit()
@@ -405,6 +493,34 @@ async function tidy(p, name) {
     assert.deepEqual(c.errors, [])
     console.log('Warnings lead to the person in trouble, and a lost village ends properly')
     await c.context().close()
+
+    // -------------------------------------------------------- a crowd on a phone
+    const many = await open(browser, phone)
+    await many.press('New game')
+    for (let i = 0; i < 11; i++) await many.raise('Survivors to begin with')
+    assert.match(await many.text(), /200 survivors/)
+    await tidy(many, 'new game for 200')
+    await many.press('Easy')
+    await many.started()
+    assert.equal(await many.evaluate(() => state.hp.length), 200)
+    await many.click('#base')
+    await many.tab('Survivors')
+    await tidy(many, 'a crowd')
+    assert((await many.locator('#rows .row').count()) < 30, 'sorted, not two hundred rows')
+    await many.press('Free')
+    await tidy(many, 'free people')
+    await many.back()
+    await many.press('Groups')
+    await many.raise('Number of groups')
+    await many.press('Group 1')
+    await many.press('Add 10')
+    await many.waitForFunction(() => state.groups[0]?.members.length === 10)
+    await tidy(many, 'a big group')
+    await many.press('Take everybody out')
+    await many.waitForFunction(() => !state.groups[0]?.members.length)
+    assert.deepEqual(many.errors, [])
+    await many.context().close()
+    console.log('Two hundred people on a phone, in lists short enough to use')
 
     // ------------------------------------------------- every shape of screen
     for (const [w, h] of [

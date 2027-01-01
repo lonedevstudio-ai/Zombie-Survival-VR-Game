@@ -1,4 +1,5 @@
 // Groups, going indoors, noise, quiet weapons, hunger, thirst and hidden bites.
+import { GROUPS } from '../town.mjs'
 import assert from 'node:assert/strict'
 import { m, start, order, advance, fixture, read, site, until, last, buildings as B } from './harness.mjs'
 import { MEAL, fed } from '../economy.mjs'
@@ -45,8 +46,65 @@ const apart = (v, i, k) => Math.hypot(at(v, i)[0] - at(v, k)[0], at(v, i)[1] - a
     'nobody is in two groups',
   )
   order(-1, 'group', { who: 1, key: null })
-  assert.equal(m.s.groups.length, 1, 'an empty group goes')
+  assert.deepEqual(m.s.groups[1], { key: 2, members: [] }, 'an empty group waits for people')
+  // Plus and minus.
+  order(-1, 'groups', { n: 4 })
+  assert.deepEqual(
+    m.s.groups.map((g) => g.key),
+    [1, 2, 3, 4],
+  )
+  order(-1, 'group', { who: 1, key: 4 })
+  order(-1, 'groups', { n: 2 })
+  assert.deepEqual(
+    m.s.groups.map((g) => g.key),
+    [1, 4],
+    'empty ones go first',
+  )
+  order(-1, 'disband', { key: 1 })
+  assert.deepEqual(m.s.groups, [{ key: 4, members: [1] }])
+  order(-1, 'groups', { n: 99 })
+  assert.equal(m.s.groups.length, GROUPS)
+  order(-1, 'groups', { n: 0 })
+  assert.deepEqual(m.s.groups, [])
+  advance(50)
   console.log('Groups keep together, and nobody is in two')
+}
+// Sent to scavenge, they work through everything close by and bring it home.
+for (const grouped of [false, true]) {
+  const v = calm(fixture())
+  site(v, 5, 0, 1, { Food: 60, Water: 60 })
+  v.s.sites.forEach((q) => (q.threat = 0))
+  v.s.sites[6].threat = 2
+  start(v)
+  const crew = grouped ? [0, 1, 2] : [0]
+  if (grouped) for (const who of crew) order(-1, 'group', { who, key: 1 })
+  order(-1, 'tell', { crew, what: 'scavenge' })
+  assert(crew.every((i) => m.s.crew[i].forage))
+  assert.equal(
+    m.s.jobs.filter((j) => j?.op === 'scavenge').length,
+    1,
+    'one building at a time, together or alone',
+  )
+  until(() => m.s.sites.filter((q) => q.stripped).length >= 2, 6000)
+  start(read())
+  assert(m.s.crew[0].forage, 'kept in a save')
+  assert(!m.s.sites[6].looted, 'not where there are zombies')
+  until(() => Object.keys(m.s.sites[5].local).some((k) => !['Food', 'Water'].includes(k)), 9000)
+  order(-1, 'tell', { crew, what: 'free' })
+  assert(crew.every((i) => !m.s.crew[i].forage))
+  console.log(grouped ? 'A group scavenges together' : 'One person scavenges by themselves')
+}
+{
+  // Nothing left close by: they say so, and are free again.
+  const v = calm(fixture())
+  site(v, 5, 0, 1, { Food: 60, Water: 60 })
+  v.s.sites.forEach((q, id) => id !== 9 && Object.assign(q, { looted: true, stripped: true, threat: 0 }))
+  Object.assign(v.s.sites[9], { owned: false, looted: true, stripped: false, threat: 0 })
+  start(v)
+  order(-1, 'tell', { crew: [1], what: 'scavenge' })
+  until(() => m.s.sites[9].stripped && !m.s.crew[1].forage, 6000)
+  order(-1, 'tell', { crew: [1], what: 'scavenge' })
+  assert(!m.s.crew[1].forage)
 }
 // Working together is quicker, and helpers go inside too.
 function search(grouped) {

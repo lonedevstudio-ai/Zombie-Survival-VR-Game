@@ -340,7 +340,7 @@ export function soundscape(settings, buildings, createBank) {
       const key =
         j.op === 'gather'
           ? kindOf(j.good).sound
-          : /^(wall|repair|bench|upgrade|sector|school|nursery|residence)/.test(j.op)
+          : /^(wall|repair|bench|upgrade|sector|school|nursery|residence|raise)/.test(j.op)
             ? 'wood'
             : j.op === 'scavenge'
               ? 'search'
@@ -365,10 +365,12 @@ export function soundscape(settings, buildings, createBank) {
   function fight(events, t) {
     if (t < next.hit) return
     let best
-    for (let i = 0; i < events.length; i += 3) {
+    for (let i = 0; i < events.length; i += 6) {
       const rank = blows[events[i]]?.[0] || 0
-      if (!best || rank > best.rank) best = { rank, key: events[i], x: events[i + 1], y: events[i + 2] }
+      if (rank && (!best || rank > best.rank))
+        best = { rank, key: events[i], x: events[i + 1], y: events[i + 2] }
     }
+    if (!best) return
     const [, sound, amount, low, high, gap] = blows[best.key]
     play(sound, 'effects', amount, { x: best.x, y: best.y }, range(low, high))
     next.hit = t + gap

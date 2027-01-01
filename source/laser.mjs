@@ -1,5 +1,5 @@
 import * as T from './three.mjs'
-import { SPOT } from './harvest.mjs'
+import { SPOT, PLACE } from './harvest.mjs'
 
 export const neutral = () => [0, 0, 0, 0, 0, 0]
 const zero = neutral(),
@@ -52,6 +52,9 @@ export function fingerLaser(scene, board, surfaces, side) {
     row.name = side + ' row hover'
     return row
   })
+  const inner = new T.Ray(),
+    back = new T.Matrix4(),
+    spare = v()
   const end = v(),
     local = v(),
     tip = v(),
@@ -181,7 +184,17 @@ export function fingerLaser(scene, board, surfaces, side) {
         const face = index.trace(ray, end)
         hit = !!face
         if (face) place = aimed.copy(end)
-        if (face && buildingFace(face)) target = board.buildingAt(face.vertex).id
+        // A cabin or a signpost in front of whatever that was.
+        inner.copy(ray).applyMatrix4(back.copy(board.root.matrixWorld).invert())
+        const box = board.strike?.(
+          inner,
+          face ? board.root.worldToLocal(spare.copy(end)).distanceTo(inner.origin) + 0.0005 : Infinity,
+        )
+        if (box) {
+          target = box.id
+          end.copy(board.root.localToWorld(inner.at(box.dist, spare)))
+          hit = true
+        } else if (face && buildingFace(face)) target = board.buildingAt(face.vertex).id
         else if (face && growing(face)) target = SPOT + board.spotAt(face.vertex).key
         // Small roofs far away deserve more help than big ones close up. Snap
         // the dot to the actual wall, never select through trees or the board. Then the same for a tree or rock.

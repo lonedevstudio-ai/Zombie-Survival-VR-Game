@@ -150,12 +150,12 @@ test('Night sounds, work, tracking, combat, silence and a bounded 300-zombie mix
   sim(0)
   sim(1)
   // A bite is heard over everything else that happens at the same moment.
-  sim(3.8, ['wall', 20, 60, 'bite', 36, 60, 'blow', 40, 60], 'scavenge')
+  sim(3.8, ['wall', 20, 60, 0, 0, 0, 'bite', 36, 60, 0, 0, 0, 'blow', 40, 60, 0, 0, 0], 'scavenge')
   assert(events.includes('hit') && events.includes('wood') && events.includes('search'))
   assert.equal(events.filter((e) => e === 'hit').length, 1)
-  sim(3.9, ['shot', 36, 60])
+  sim(3.9, ['shot', 36, 60, 0, 0, 4])
   assert(!events.includes('shot'), 'never a wall of noise')
-  sim(4.5, ['shot', 36, 60])
+  sim(4.5, ['shot', 36, 60, 0, 0, 4])
   assert(events.includes('shot'))
   // Losing health slowly to an infection makes no sound at all.
   assert(events.some((e) => e.startsWith('insect')))

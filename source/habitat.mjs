@@ -200,6 +200,8 @@ export function habitat(scene) {
     zenith: { value: new T.Color() },
     dark: { value: 0 },
     clock: { value: 0 },
+    // From 0, the player's own room, to 1.
+    shown: { value: 0 },
     moon: { value: new T.Vector3(0.45, 0.5, -0.74).normalize() },
   }
   let sky, embers
@@ -223,8 +225,10 @@ void main(){
 }`,
         fragmentShader: `
 varying vec3 tint;
+uniform float shown;
 void main(){gl_FragColor=vec4(tint,1.);
 #include <colorspace_fragment>
+gl_FragColor*=shown;
 }`,
       }),
     )
@@ -242,7 +246,7 @@ void main(){way=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(posit
         fragmentShader: `
 varying vec3 way;
 uniform vec3 horizon,zenith,moon;
-uniform float dark,clock;
+uniform float dark,clock,shown;
 void main(){
   vec3 d=normalize(way);
   vec3 c=mix(horizon,zenith,pow(clamp(d.y*1.15,0.,1.),.6));
@@ -256,6 +260,7 @@ void main(){
   c+=dark*(vec3(.85,.16,.07)*smoothstep(.9988,.9991,m)+vec3(.2,.03,.01)*pow(max(m,0.),160.));
   gl_FragColor=vec4(c,1.);
   #include <colorspace_fragment>
+  gl_FragColor*=shown;
 }`,
       }),
     )
@@ -279,6 +284,8 @@ void main(){
         transparent: true,
         depthWrite: false,
         blending: T.AdditiveBlending,
+        // Embers add light and nothing else, so no dark squares over a real room.
+        premultipliedAlpha: true,
         vertexShader: `
 attribute float pace;
 uniform float clock;
@@ -295,10 +302,12 @@ void main(){
 }`,
         fragmentShader: `
 varying float life;
+uniform float shown;
 void main(){
   float r=length(gl_PointCoord-.5)*2.;
   gl_FragColor=vec4(vec3(1.,.34,.07)*life*(1.-smoothstep(.2,1.,r)),1.);
   #include <colorspace_fragment>
+  gl_FragColor=vec4(gl_FragColor.rgb*shown,0.);
 }`,
       }),
     )
@@ -309,21 +318,48 @@ void main(){
   }
   let floor = true,
     placed = false,
-    now = [1, 0, 1]
+    now = [1, 0, 1],
+    kind = '',
+    part = 0,
+    warm = 0
   return {
     group,
-    show(kind, hasFloor = true) {
-      if (kind === 'hell' && !sky) {
+    get kind() {
+      return kind
+    },
+    get part() {
+      return part
+    },
+    // 'hell', 'room', or nothing outside the headset. Built and drawn unseen for
+    // a few frames on the way in, so the first swap does not stumble.
+    show(next, hasFloor = true, smooth = false) {
+      if (next && !sky) {
         build()
         this.light(...now)
       }
-      group.visible = kind === 'hell'
+      if (next && !kind) warm = 4
+      kind = next
       floor = hasFloor
-      placed = false
+      if (!smooth) {
+        part = kind === 'hell' ? 1 : 0
+        placed = false
+      }
+      this.fade(0)
+    },
+    // One world melts into the other in about a second.
+    fade(dt) {
+      const to = kind === 'hell' ? 1 : 0
+      part = to > part ? Math.min(to, part + dt / 1.1) : Math.max(to, part - dt / 1.1)
+      shared.shown.value = part * part * (3 - 2 * part)
+      if (warm && dt) warm--
+      group.visible = !!kind && (part > 0 || to > 0 || warm > 0)
+      // Out of sight, it may turn to face the player again.
+      if (!part) placed = false
     },
     // Face the landscape the way the player is facing. Without a floor level
     // from the headset, assume someone sitting or standing at average height.
-    follow(head) {
+    follow(head, dt = 0) {
+      this.fade(dt)
       shared.clock.value = (performance.now() / 1000) % 3600
       if (placed || !group.visible || !head.position.lengthSq()) return
       placed = true

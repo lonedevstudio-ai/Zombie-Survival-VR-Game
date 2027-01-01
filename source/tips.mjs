@@ -37,6 +37,7 @@ const named = {
   Ammo: 'Every shot uses one. People with guns pick it up at your bases.',
   Notes: 'Written at a Research Laboratory. Later studies need them.',
   Fuel: 'Burnt by generators, vans and trucks.',
+  'Buildings held': 'Buildings you have, out of the most you can hold. Research at home raises it.',
   Everyone: 'Give one order to everybody at once.',
   'Go home': 'They go to the main settlement and stay in until you say otherwise.',
   'Take cover': 'They hide in the nearest building until you say otherwise.',
@@ -44,10 +45,41 @@ const named = {
   'Eat and drink': 'They go to the nearest stores that have some.',
   'Get a weapon': 'They fetch the best weapon in your stores.',
   'Back to work': 'They stop what you told them and take any job that is waiting.',
+  'Stop scavenging': 'They come back to other work.',
+  'Go and scavenge':
+    'They search the safe buildings close by, one after another, and carry home what they find.',
+  'Scavenge with group': 'The whole group searches the buildings close by, together.',
+  'Number of groups': 'Plus makes a group. Minus takes one away.',
   'Make a group': 'People in a group go about together and help each other.',
   'Traders at the gate': 'Another camp, with goods to swap. They leave after a few minutes.',
   'Food going off': 'Fresh food spoils when a building holds more than 40 of it.',
   'Game menu': 'Speed, options, help, saving and leaving.',
+  // The country round the village.
+  'Places to go': 'Everywhere outside the village, and what each place is good for.',
+  'Open field': 'Empty ground, for a base of your own. You choose where every wall goes.',
+  'People gathering here': 'They fetch what you are shortest of from this place, until you say stop.',
+  'Bring it closer': 'Moves the map so that this place is in front of you, and bigger.',
+  'Show it on the map': 'Moves the map so that this place is in view.',
+  // What can be put down in the field.
+  Wall: 'Keeps zombies out once it goes all the way round. Hold and draw for a row.',
+  Gate: 'Your people walk through it. Zombies cannot. Leave at least one in every ring of walls.',
+  Watchtower: 'Goes on a corner. Armed people behind the walls reach further with it.',
+  Tent: 'Sleeps four, once there are walls all round it.',
+  Cabin: 'Counts as a building. Give it any work, or make it your main settlement.',
+  'Take away': 'Press a piece to remove it. Half of what it cost comes back.',
+  'Build walls in': 'What new walls, gates and towers are made of. Construction research adds more.',
+  'Clear every plan': 'Forgets every piece that nobody has built yet.',
+  Tents: 'Beds for people who would have nowhere else to sleep.',
+  Walls: 'How strong your walls in the field are, all together.',
+  // Everybody, sorted.
+  'Need attention': 'Hurt, bitten, hungry or thirsty.',
+  Free: 'Nothing to do, and ready for a job.',
+  'Out in the country': 'Gathering, building in the field, or scavenging.',
+  'On guard': 'Watching the walls of a base.',
+  'At work': 'Doing a job at a base, or carrying goods.',
+  'Everybody, by name': 'The whole list.',
+  'Walls in the field': 'The open field, where these walls are put up.',
+  'Take everybody out': 'Empties the group. The people stay in the village.',
 }
 // By icon, for everything else.
 const pictured = {
@@ -110,6 +142,8 @@ const buttons = {
   bell: 'Ring the bell. Everybody runs for shelter, and zombies come to the noise.',
   toggle: 'Stop and start time.',
   faster: 'How fast time goes.',
+  held: 'Buildings you have, out of the most you can hold. Research at home raises it.',
+  world: 'Flick it to swap between your own room and the wasteland.',
   message: 'What to look at next. Press it to go there.',
   list: 'Back to the whole list.',
 }
@@ -189,6 +223,11 @@ export function explain(row, part = null) {
   if (named[row.label]) return named[row.label]
   if (/^\d+ .+ for \d+ /.test(row.label || '')) return 'Press it to swap. The first is what you get.'
   // A row of a list: somebody, or somewhere.
+  if (/^Rebuild every wall in/.test(row.label || ''))
+    return 'Builders take the walls one at a time, so there is never a gap.'
+  if (/^[A-Z][a-z]+ to [A-Z][a-z]+$/.test(row.label || ''))
+    return 'Everybody whose name comes between these two.'
+  if (/^Add \d+$/.test(row.label || '')) return 'Puts free people in this group, those with weapons first.'
   if (names.includes(row.label?.split(',')[0])) return 'One of your people. The bar is their health.'
   if (/ \d\d$/.test(row.label || '')) return 'A building. Press it to see what can be done there.'
   const key = row.label?.replace(/ /g, '')

@@ -76,7 +76,7 @@ Wood, stone, food, water and the rest are out on the map. Press a tree, rock, cr
 
 Give a building a job and the old house comes down. In its place goes a farm with a barn and silo, a forge with a tall chimney, a water plant with tanks and a tower, or whichever of the thirteen it is.
 
-The first building you wall becomes your **main settlement**, marked by a gold banner. Free people wait inside it, and run there when zombies come. Everything else is an outpost, and you can move home at any time.
+You choose your **main settlement**: open **Buildings** and press **Choose main settlement**. Every place that could be it glows gold on the map. It can be any building of yours, or your own walls in the open field once they go all the way round, where a camp goes up inside them. A gold banner marks it. Free people wait there, and run there when zombies come. Everything else is an outpost, and you can change your mind at any time.
 
 You can hold 5 buildings to begin with. **Settlement research**, which is only done at the main settlement, raises that as far as 13. It also toughens fences, adds beds and speeds up work. Every other kind of building has a research tree of its own, studied in that building.
 

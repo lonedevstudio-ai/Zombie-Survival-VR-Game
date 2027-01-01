@@ -155,7 +155,7 @@ function weathered(c, light) {
     c.fillRect(0, 0, W, H)
   }
 }
-function paintMap(c, camera, board, s, crowd, walls, light, marks, paint) {
+function paintMap(c, camera, board, s, crowd, walls, light, marks, paint, homes) {
   const { width: w, height: h } = c.canvas,
     { root, town, surface, buildings } = board
   const unit = (w * camera.zoom) / (camera.right - camera.left)
@@ -211,6 +211,14 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks, paint) {
       }
     for (const [x, y, w, d, ok] of paint.ghosts)
       rect(ok ? '#46ffb0a0' : '#ff5a48a0', x - w / 2, y - d / 2, w, d)
+  }
+  // Every place that could be the main settlement.
+  for (const [x, y, w, d, angle] of homes?.patches || []) {
+    c.save()
+    c.translate(x, y)
+    c.rotate(angle)
+    rect('#ffc93d70', -w / 2, -d / 2, w, d)
+    c.restore()
   }
   c.fillStyle = 'rgba(14,28,68,' + Math.max(0, (1 - light.r) * 0.74) + ')'
   c.fillRect(0, 0, W, H)
@@ -371,6 +379,10 @@ function paintMap(c, camera, board, s, crowd, walls, light, marks, paint) {
       c.arc(p.x, p.y, p.r, 0, Math.PI * 2)
       c.stroke()
     }
+  for (const at of homes?.stars || []) {
+    drawGlyph(c, 'star', at.x, at.y, 0.2, '#3a2408', 12)
+    drawGlyph(c, 'star', at.x, at.y, 0.2, at.no ? '#ff6a50' : at.now ? '#ffffff' : '#ffc93d', 5)
+  }
   // What has just come in, floating up from where it did.
   if (!room)
     for (const p of marks?.rising(performance.now()) || []) {

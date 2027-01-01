@@ -115,7 +115,7 @@ async function field(p, touch) {
   if (await p.locator('#page').isVisible()) await p.click('#close')
   await p.click('#base')
   await p.tab('Buildings')
-  await p.press('Open field')
+  await p.press(/^Open field/)
   await tidy(p, 'open field')
   await p.press('Wall')
   // Let the map finish sliding over to it.
@@ -174,6 +174,68 @@ async function field(p, touch) {
   await p.waitForFunction(() => !Object.values(state.field.pieces).some((v) => !v.done))
   await p.click('#close')
   await p.click('#home')
+}
+// Walls of their own in the open field, and a house nobody has walled in yet. None of
+// them is the main settlement until the player says so.
+const unsettled = `
+  const walls = []
+  for (let i = 9; i < 16; i++) walls.push('h' + i + ',2', 'h' + i + ',7')
+  for (let j = 2; j < 7; j++) walls.push('v9,' + j, 'v16,' + j)
+  for (const k of walls) v.s.field.pieces[k] = { kind: k === 'h12,2' ? 'gate' : 'wall', tier: 1, hp: 80, done: true }
+  v.s.field.rev++
+  v.s.hub = -1
+  Object.assign(v.s.sites[5], { owned: true, looted: true, threat: 0 })`
+async function settle(p, touch) {
+  await p.waitForFunction(() => window.state?.yards?.some((v) => v.field))
+  await p.waitForTimeout(600)
+  assert.equal(await p.evaluate(() => state.hub), -1, 'nobody chooses but the player')
+  assert.match(await p.locator('#hint').innerText(), /Choose your main settlement/)
+  await p.click('#base')
+  assert.match(await p.text(), /Main settlement\s+Not chosen yet/)
+  await p.tab('Buildings')
+  await tidy(p, 'buildings')
+  await p.press('Choose main settlement')
+  await p.waitForTimeout(900)
+  assert.equal(await p.title(), 'Choose main settlement')
+  await tidy(p, 'choosing the main settlement')
+  assert.match(await p.text(), /Open field\s+Your walls are closed/)
+  if (touch) await p.press(/^Open field/)
+  else {
+    // Wherever it is in the picture, its name comes up beside the mouse.
+    const box = await p.evaluate(() => {
+      const v = document.querySelector('#view').getBoundingClientRect(),
+        a = document.querySelector('#page').getBoundingClientRect()
+      return { x: v.left, y: v.top, w: a.left - v.left, h: v.height }
+    })
+    let found = false
+    for (let j = 1; j < 16 && !found; j++)
+      for (let i = 1; i < 16 && !found; i++) {
+        await p.mouse.move(box.x + (box.w * i) / 16, box.y + (box.h * j) / 16)
+        await p.waitForTimeout(25)
+        const label = p.locator('#label')
+        found = (await label.isVisible()) && /Open field\s+Make it the main/.test(await label.innerText())
+      }
+    assert(found, 'the walls in the open field can be pressed on the map')
+    await p.mouse.down()
+    await p.mouse.up()
+  }
+  await p.waitForFunction(() => state.hub >= 0 && state.sites[state.hub].camp)
+  await p.waitForFunction(() =>
+    /Camp \d+\s+This is the main settlement/.test(document.querySelector('#page').innerText),
+  )
+  // And back to a house in the village, from the list.
+  await p.press('No walls yet')
+  await p.waitForFunction(() => state.hub === 5)
+  await p.tab('Buildings')
+  await p.press('Change main settlement')
+  await p.press(/^Camp/)
+  await p.waitForFunction(() => state.sites[state.hub].camp)
+  await p.tab('Home')
+  await p.press(/^Main settlement/)
+  await tidy(p, 'the main settlement')
+  await p.press('Change main settlement')
+  assert.equal(await p.title(), 'Choose main settlement')
+  await p.click('#close')
 }
 ;(async () => {
   let launch = {}
@@ -313,6 +375,11 @@ async function field(p, touch) {
     await tidy(flat, '2D map')
     // The open field, with one finger. It draws a row, and is let go of with two.
     await field(flat, true)
+    await flat.quit()
+    await flat.edit(unsettled)
+    await flat.reload()
+    await flat.press('Continue')
+    await settle(flat, true)
     assert.deepEqual(flat.errors, [])
     await flat.context().close()
     console.log('The 2D map opens the same saved game')
@@ -509,6 +576,16 @@ async function field(p, touch) {
     await c.click('#close')
     assert(await c.locator('#page').isHidden())
     console.log('Walls drawn in the open field with a finger and a mouse, and crews sent out')
+
+    // --------------------------------------------------------- where home is
+    await c.quit()
+    await c.edit(unsettled)
+    await c.reload()
+    await c.press('Load game')
+    await c.press('Slot 1')
+    await c.press('Load game')
+    await settle(c, false)
+    console.log('The main settlement is chosen on the map or from the list, and changed again')
 
     // ------------------------------------------------------------ trouble, and loss
     await c.quit()

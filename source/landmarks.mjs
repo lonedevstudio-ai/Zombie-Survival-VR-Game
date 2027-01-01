@@ -336,7 +336,7 @@ export function pen(batch, b) {
       hi.forEach((q, i) => batch.tri(at(u, v, z), q, hi[(i + 1) % 12], col))
     },
     // A pitched roof with its ridge along the front.
-    gable(u, v, z, w, d, h, col) {
+    gable(u, v, z, w, d, h, col, roof = TILES) {
       const [A, B, C, D] = [
           [-1, -1],
           [1, -1],
@@ -345,10 +345,10 @@ export function pen(batch, b) {
         ].map(([i, j]) => at(u + (i * w) / 2, v + (j * d) / 2, z)),
         E = at(u - w / 2, v, z + h),
         F = at(u + w / 2, v, z + h)
-      batch.quad(A, B, F, E, col, TILES)
-      batch.quad(D, C, F, E, col, TILES)
-      batch.tri(A, D, E, col, STONE)
-      batch.tri(B, C, F, col, STONE)
+      batch.quad(A, B, F, E, col, roof)
+      batch.quad(D, C, F, E, col, roof)
+      batch.tri(A, D, E, col, roof === TILES ? STONE : roof)
+      batch.tri(B, C, F, col, roof === TILES ? STONE : roof)
     },
     // Half a barrel, lying along the front.
     vault(u, v, z, w, d, h, col) {

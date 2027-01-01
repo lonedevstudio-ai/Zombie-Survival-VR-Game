@@ -138,15 +138,17 @@ export function terrain(buildings, trees = []) {
     const len = distance(a, b)
     for (let n = 0; n <= len * 5; n++) {
       const t = n / (len * 5),
-        p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-        way = ways.some((g) => distance(p, middle(g)) < g.wide / 2)
-      // Two cells thick, or somebody could slip through on the slant.
+        p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+      // Two cells thick, or somebody could slip through on the slant. A gate is as
+      // wide as it looks, and no wider, or people would clip the end of the fence.
       for (const [u, v] of [
         [0, 0],
         [0.5, 0],
         [0, 0.5],
       ]) {
-        const k = idx(p[0] + u, p[1] + v)
+        const at = [p[0] + u, p[1] + v],
+          k = idx(...at),
+          way = ways.some((g) => distance(at, middle(g)) < g.wide / 2)
         if (!barred[k]) bars.push(k)
         barred[k] = way ? 2 : barred[k] || 1
       }

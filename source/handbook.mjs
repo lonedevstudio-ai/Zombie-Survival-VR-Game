@@ -434,7 +434,7 @@ section(
     ),
     card(
       'The main settlement',
-      'The first building with walls becomes home, and a gold banner flies over it. Open any other walled building and choose Make this home to move. Free people wait inside, and anyone within 45 metres runs there when zombies come. Nobody needs a bed to go indoors. Beds only limit how many can join you. Every other base is an outpost.',
+      'You choose it: press Settlement, then Buildings, then Choose main settlement. Every place that could be it glows gold on the map. It can be any building of yours, or your walls in the open field once they go all the way round, where a camp goes up inside. A gold banner flies over it, and you can change it whenever you like. Free people wait inside, and anyone within 45 metres runs there when zombies come. Nobody needs a bed to go indoors. Beds only limit how many can join you. Every other base is an outpost.',
       [
         ['Wait at home when free', 'Off, they scout and keep watch outside'],
         ['Hide when zombies come', 'Off, armed people near home stand and fight'],

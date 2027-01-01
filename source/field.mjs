@@ -8,7 +8,7 @@
 // south from it, `t` is a tower on it, and `c` and `b` have it as their north-west
 // corner.
 import { field as F, PLOT, PLOTS } from './zones.mjs'
-import { bounds } from './yards.mjs'
+import { bounds, within } from './yards.mjs'
 
 export const kinds = {
   wall: { title: 'Wall', icon: 'wall', marks: 'hv', sub: 'Press for one. Hold and draw for a row' },
@@ -358,6 +358,23 @@ export function number(field) {
   const used = new Set(Object.values(field.pieces).map((p) => p.site))
   for (let id = PLOT; id < PLOT + PLOTS; id++) if (!used.has(id)) return id
   return -1
+}
+// Where a camp goes up inside a ring of walls that has no cabin in it: the clear
+// space for one that is closest to the middle. Nothing if there is no room.
+export function pitch(field, { line, box }) {
+  let best = Infinity,
+    out = ''
+  for (let j = 0; j < F.rows - 1; j++)
+    for (let i = 0; i < F.cols - 1; i++) {
+      const key = 'b' + i + ',' + j,
+        [x, y] = middle(key),
+        far = Math.hypot(x - (box[0] + box[2]) / 2, y - (box[1] + box[3]) / 2)
+      if (far >= best || problem(field, 'cabin', key)) continue
+      if (!squares(i, j).every((at) => within(line, ...middle('c' + at)))) continue
+      best = far
+      out = key
+    }
+  return out
 }
 // Everything still to be carried out there, and what it will take.
 export function shopping(field) {

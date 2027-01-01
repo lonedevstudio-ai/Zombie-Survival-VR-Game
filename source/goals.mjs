@@ -2,7 +2,7 @@
 // the story so far. Everything here is worked out from the saved state, so the
 // village, the page and the headset always agree on how far along it is.
 import { names, nest, describe, daytime, title } from './economy.mjs'
-import { population, homeOf, protectedSite, credit, count, room } from './rules.mjs'
+import { population, homeOf, protectedSite, credit, count, room, camp } from './rules.mjs'
 import { armed } from './kit.mjs'
 import { zones, zoneAt, zoneOf, isPlot, PLOT } from './zones.mjs'
 
@@ -56,7 +56,7 @@ export function buried(s, tick, i, how, x, y) {
 }
 
 // ----------------------------------------------------------------- milestones
-const held = (s) => s.sites.filter((q) => q.owned).length
+const held = (s) => s.sites.filter((q) => q.owned && !camp(q)).length
 const trades = (s) => new Set(s.sites.flatMap((q) => (q.owned && q.sector >= 0 ? [q.sector] : []))).size
 const studies = (s) =>
   Object.keys(s.learned).length + Object.values(s.charter || {}).reduce((n, k) => n + k, 0)
@@ -159,7 +159,7 @@ export const goals = [
   {
     key: 'field',
     title: 'Walls of our own',
-    how: 'Close a ring of walls in the open field, with a cabin inside it.',
+    how: 'Close a ring of walls in the open field, with a cabin or a camp inside it.',
     of: 2,
     now: (s) => (ring(s).length ? 1 : 0) + (ring(s).some((v) => v.ids.length) ? 1 : 0),
     so: (s) => (ring(s).length ? 'The walls are closed.' : ''),
@@ -169,7 +169,7 @@ export const goals = [
   {
     key: 'camp',
     title: 'Under our own sky',
-    how: 'Make a cabin in the open field your main settlement, and spend a night there.',
+    how: 'Make your walls in the open field the main settlement, and spend a night there.',
     of: 2,
     now: (s) => (s.tale.camped ? 2 : camping(s) ? 1 : 0),
     people: 2,

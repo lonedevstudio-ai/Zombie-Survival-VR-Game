@@ -151,12 +151,17 @@ export const limits = [5, 7, 9, 11, 13]
 export const mostBuildings = (s) => limits[s.charter?.expand || 0]
 const cabins = (s, done) =>
   Object.values(s.field?.pieces || {}).filter((p) => p.kind === 'cabin' && !!p.done === done).length
+// A camp in the open field is somewhere to live, and does not count as a building
+// until it is given other work.
+export const camp = (q) => !!q.camp && q.sector < 0
+const turning = (s, id) =>
+  [busy(s, id), ...s.sites[id].queue].some((o) => typeof o?.op === 'string' && o.op.startsWith('sector'))
 // Those already held, those somebody is on the way to take, and cabins that are
 // marked out but not up yet.
 export const holding = (s) =>
   s.sites.filter(
     (q, id) =>
-      q.owned ||
+      (q.owned && (!camp(q) || turning(s, id))) ||
       q.queue.some((o) => o.op === 'claim') ||
       s.jobs.some((j) => j?.op === 'claim' && j.id === id),
   ).length + cabins(s, false)
@@ -170,7 +175,9 @@ const atLimit = (s) =>
       mostBuildings(s) +
       ' buildings. ' +
       (mostBuildings(s) < limits.at(-1)
-        ? 'Study Expansion at the main settlement for more'
+        ? s.hub < 0
+          ? 'Choose a main settlement, and study Expansion there for more'
+          : 'Study Expansion at the main settlement for more'
         : 'That is the most there can be')
 // The same for another cabin in the open field.
 export const crowded = (s) =>
@@ -456,6 +463,7 @@ export function lock(s, id, op, r = spec(s, id, op)) {
     atLimit(s)
   )
     return atLimit(s)
+  if (camp(q) && op.startsWith('sector') && !turning(s, id) && atLimit(s)) return atLimit(s)
   if (r.rank > q.rank) return 'Building must be rank ' + roman[r.rank]
   if (r.station != null && q.bench[r.station] < r.rank)
     return 'Improve the ' + f.stations[r.station].toLowerCase() + ' to rank ' + roman[r.rank]

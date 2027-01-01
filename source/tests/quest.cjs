@@ -47,6 +47,14 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
       d.position.set(0, 1.5, 0)
       if (hands) d.primaryInputMode = 'hand'
       if (prefs && !localStorage['alderwick-prefs']) localStorage['alderwick-prefs'] = JSON.stringify(prefs)
+      // The village itself, and how it was started, to go on from something else.
+      const Old = window.Worker
+      window.Worker = class extends Old {
+        postMessage(m, ...more) {
+          if (m?.start) Object.assign(window, { village: this, begun: m })
+          super.postMessage(m, ...more)
+        }
+      }
       // What a save holds, opened by the browser itself and not by the game.
       window.openSave = async (k) => {
         const text = localStorage.getItem(k)
@@ -567,6 +575,45 @@ async function headset(browser, dir, { hands = false, prefs, stereo = false } = 
       while ((await q.look()).mode) await q.tap('right', 'b-button')
       await q.rest()
       console.log('Controllers: a signpost, the field up close, and walls drawn by dot and by finger')
+
+      // With walls all the way round, the open field can be the main settlement. So
+      // can any building. All of them glow, and one press on the map will do.
+      await q.p.evaluate(async () => {
+        const v = await openSave('alderwick-v4-1'),
+          { pieces } = v.s.field,
+          put = (k) => (pieces[k] = { kind: k === 'h12,2' ? 'gate' : 'wall', tier: 1, hp: 80, done: true })
+        for (let i = 9; i < 16; i++) for (const j of [2, 7]) put('h' + i + ',' + j)
+        for (let j = 2; j < 7; j++) for (const i of [9, 16]) put('v' + i + ',' + j)
+        v.s.field.rev++
+        v.s.hub = -1
+        Object.assign(v.s.sites[5], { owned: true, looted: true, threat: 0 })
+        village.postMessage({ ...begun, save: v })
+      })
+      await q.until(() => lab.s.yards.some((v) => v.field) && lab.s.sites[5].owned)
+      await q.tap('right', 'b-button')
+      await q.press('Buildings')
+      await q.press('Choose main settlement')
+      await wait(300)
+      const glow = () =>
+        q.p.evaluate(() => {
+          const m = lab.scene.getObjectByName('Could be home')
+          return m.visible ? m.count : 0
+        })
+      assert((await glow()) >= 35 + 5, 'the field and the house light up')
+      await q.aim('right', await place(56, 152), above)
+      await wait(300)
+      await q.tap('right', 'trigger')
+      await q.until(() => lab.s.hub >= 0 && lab.s.sites[lab.s.hub].camp)
+      // And with a fingertip on the table, a house in the village.
+      const [hx, hy] = await q.p.evaluate(() => [lab.board.buildings[5].x, lab.board.buildings[5].y])
+      await q.reach('right', await place(hx, hy, 0.05), 'indexTip', 2)
+      await q.reach('right', await place(hx, hy, 0.001), 'indexTip', 2)
+      await q.reach('right', await place(hx, hy, 0.05), 'indexTip', 2)
+      await q.until(() => lab.s.hub === 5)
+      await q.rest()
+      while ((await q.look()).mode) await q.tap('right', 'b-button')
+      assert.equal(await glow(), 0, 'and go out again')
+      console.log('Controllers: the main settlement chosen on the map, by dot and by finger')
     }
 
     // The system menu stops the clock. Saves keep coming while playing.

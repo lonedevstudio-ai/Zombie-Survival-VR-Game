@@ -515,8 +515,11 @@ function enclose() {
   fenced = key
   const shape = () => JSON.stringify((s.yards || []).map((v) => [v.ids, v.line, v.gates])),
     was = shape()
-  const own = camps()
+  const before = s.yards?.filter((v) => v.field).length,
+    own = camps()
   s.yards = [...yards(s.sites, near, B), ...own]
+  if (own.length > before && !own.some((v) => v.ids.includes(s.hub)))
+    note('The walls in the open field are closed. It can be your main settlement now')
   const runs = runsOf(s.field)
   ai.map.fence(
     s.yards,

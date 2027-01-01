@@ -35,6 +35,7 @@ import {
   holding,
   mostBuildings,
   studied,
+  camp,
 } from './rules.mjs'
 import { capacity, reservedPeople, suitability } from './chronicle.mjs'
 import { trades, paints, css } from './glyphs.mjs'
@@ -81,7 +82,7 @@ export function status(s, tick) {
     zombies: s.alive,
     armed: fighters(s).length,
     free: s.jobs.filter((j, i) => !j && !s.care[i]?.route && s.hp[i]).length,
-    claimed: s.sites.filter((q) => q.owned).length,
+    claimed: s.sites.filter((q) => q.owned && !camp(q)).length,
     most: mostBuildings(s),
     goods: [
       { key: 'Wood', icon: 'wood', n: Wood },
@@ -385,6 +386,16 @@ function* ideas(s, near, B, tick, spots) {
     )
 
   // ------------------------------------------------------------- the first base
+  // Where home is, is up to the player. Somebody who is putting up walls of their own
+  // is left to finish them first.
+  const closed = (s.yards || []).some((v) => v.field),
+    begun = Object.keys(s.field?.pieces || {}).length > 0
+  if (s.hub < 0 && (closed || (walled.length && !begun)))
+    yield first({
+      page: 'home',
+      text: 'Choose your main settlement',
+      why: 'People live there, and run there when zombies come.',
+    })
   if (!owned.length) {
     yield secure(s.cache, 'This will be your first base, where people run when zombies come.')
     yield search()
@@ -653,7 +664,7 @@ function* ideas(s, near, B, tick, spots) {
           ? 'Choose Wall, then hold and draw. Put the walls wherever you like.'
           : !rings.length
             ? 'They keep nothing out until they go all the way round.'
-            : 'It is a building like any other, and can be your main settlement.',
+            : 'It is a building like any other. Give it whatever work you need.',
       }
     },
     camp() {
@@ -668,9 +679,9 @@ function* ideas(s, near, B, tick, spots) {
             }
           : null
       return {
-        id: cabin,
+        page: 'home',
         text: 'Make ' + name(cabin) + ' your main settlement',
-        why: 'Choose Make this home. After one night there you can move back if you like.',
+        why: 'After one night there you can move back if you like.',
       }
     },
     country() {

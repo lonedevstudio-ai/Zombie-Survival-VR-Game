@@ -25,7 +25,8 @@ import { pagePanel, byKeys } from './panel.mjs'
 import { status, warnings, nextStep, profile, plural, words } from './advice.mjs'
 import { svgGlyph, goodIcon } from './glyphs.mjs'
 import { vault } from './saves.mjs'
-import { brush } from './brush.mjs'
+import { brush, chooser } from './brush.mjs'
+import { choices } from './homes.mjs'
 import { blank, toughness, middle, inField } from './field.mjs'
 import { signs, zoneOf, field } from './zones.mjs'
 import { crowded } from './rules.mjs'
@@ -602,6 +603,7 @@ function goTo(key) {
 }
 function showPlace(key) {
   if (key === 'field') return showField()
+  if (key === 'homes') return showHomes()
   const [l, t, r, b] = zoneOf[key].at
   frameOn((l + r) / 2, (t + b) / 2, r - l, b - t)
 }
@@ -623,11 +625,21 @@ function showField() {
     deep + cell,
   )
 }
+// Every place that could be the main settlement, all in one picture.
+function showHomes() {
+  const list = s ? choices(s, B) : []
+  if (!list.length || presenting()) return
+  const span = (k) => [Math.min(...list.map((c) => c[k])), Math.max(...list.map((c) => c[k]))],
+    [l, r] = span('x'),
+    [t, b] = span('y')
+  frameOn((l + r) / 2, (t + b) / 2, Math.max(90, r - l + 44), Math.max(66, b - t + 40))
+}
 function visit(a) {
   if (a.send) return worker?.postMessage({ command: a.send })
   if (a.who !== undefined || a.id === undefined) {
     go('overview')
     mgr.open(a.who !== undefined ? 'person' : a.page, a.who !== undefined ? { who: a.who } : { ...a.data })
+    if (a.page === 'home') showHomes()
   } else {
     select(a.id)
     if (a.page) mgr.open(a.page, { ...a.data })
@@ -660,11 +672,42 @@ const paint = brush(root, {
     cue: (k) => audio.cue(k),
     full: () => crowded(s),
   }),
+  // And the places that could be the main settlement, while one is being chosen.
+  homes = chooser(root, board.buildings, {
+    state: () => s,
+    send: (command) => worker?.postMessage({ command }),
+    cue: (k) => audio.cue(k),
+  }),
   laying = () => paint.on() && !!s && mode === 'overview' && mgr.top() === 'field',
+  homing = () => !!s && mode === 'overview' && mgr.top() === 'home',
+  // Whichever of the two a press on the map goes to first.
+  tool = () => (laying() ? paint : homing() ? homes : null),
   toMap = (world) => {
     const at = root.worldToLocal(hitPoint.copy(world))
     return [at.x / U + W / 2, H / 2 - at.y / U]
   }
+// The same few calls for both of them. A press that has begun stays with the one it
+// began with, even if the menu has moved on since.
+let using = null
+const hand = {
+  over: (x, y) => !!tool()?.over(x, y),
+  hover: (x, y) => !!tool()?.hover(x, y),
+  words: () => (using || tool())?.words() || null,
+  begin(x, y) {
+    using = tool()?.begin(x, y) ? tool() : null
+    return !!using
+  },
+  move: (x, y) => using?.move(x, y),
+  end(keep) {
+    const n = using?.end(keep) || 0
+    using = null
+    return n
+  },
+  leave() {
+    paint.leave()
+    homes.leave()
+  },
+}
 const mgr = management({
   focus: showPlace,
   lay(kind, tier) {
@@ -928,6 +971,7 @@ function draw(returning = false) {
   if (mode && settled(mode) && !s) return
   let screen = null
   if (paint.on() && !(mode === 'overview' && mgr.top() === 'field')) paint.hold('')
+  homes.show(homing())
   const ctx = {
     s,
     id,
@@ -1153,12 +1197,13 @@ function about(i) {
 function hover(ray, e) {
   const free = ray && s && !presenting()
   // What is in hand comes first. Anywhere outside the field works as usual.
-  if (free && laying() && index.trace(ray.ray, hitPoint) && paint.hover(...toMap(hitPoint.clone()))) {
+  const held = tool()
+  if (free && held && index.trace(ray.ray, hitPoint) && held.hover(...toMap(hitPoint.clone()))) {
     board.clearHover()
-    return label(paint.words(), e)
+    return label(held.words(), e)
   }
-  if (!paint.drawing) paint.leave()
-  const b = free && (!mode || mode === 'building' || laying()) ? target(ray) : undefined
+  for (const each of [paint, homes]) if (!each.drawing) each.leave()
+  const b = free && (!mode || mode === 'building' || held) ? target(ray) : undefined
   if (b === undefined) {
     board.clearHover()
     return label(null)
@@ -1376,14 +1421,14 @@ const pointer = pointerControls(
     }
   },
   {
-    on: laying,
-    begin: (p) => paint.begin(...toMap(p)),
+    on: () => !!tool(),
+    begin: (p) => hand.begin(...toMap(p)),
     move(p, e) {
-      paint.move(...toMap(p))
-      label(paint.words(), e)
+      hand.move(...toMap(p))
+      label(hand.words(), e)
     },
     end(keep) {
-      paint.end(keep)
+      hand.end(keep)
       label(null)
     },
   },
@@ -1402,7 +1447,7 @@ const vr = immersive(scene, board, {
     xr: presenting(),
     // Where the switch stands. Nothing without cameras to see the room.
     world: game.mixed ? game.around : '',
-    laying: laying(),
+    laying: !!tool(),
     vibration: prefs.vibration,
   }),
   describe: (i) => (s ? about(i) : null),
@@ -1419,7 +1464,7 @@ const vr = immersive(scene, board, {
   select: choose,
   visit,
   world: () => game.surround(game.around === 'hell' ? 'room' : 'hell'),
-  brush: paint,
+  brush: hand,
   toMap,
   menu: () => (mode ? back() : go('overview')),
   bell,
@@ -1764,12 +1809,13 @@ renderer.setAnimationLoop((now, frame) => {
   crowd?.draw(clock)
   const detailed = inspect && !xr
   marks.draw(clock, !!s && !detailed)
+  homes.draw(clock, calm.matches)
   fx.draw(heaven.clock.value, !detailed, root.scale.x)
   if (board.grass) board.grass.visible = grassy && root.scale.x > 0.95
   if (crowd) crowd.people.uniforms.open.value = detailed
   walls.mesh.visible = !detailed && walls.boxes.count > 0
   const camera = xr ? head : detailed ? inspectionCamera() : desktop
-  if (renderer.flat) renderer.draw(camera, board, s, crowd, walls, light, marks, paint)
+  if (renderer.flat) renderer.draw(camera, board, s, crowd, walls, light, marks, paint, homes)
   else {
     shade.refresh(renderer, clock)
     renderer.render(scene, camera)

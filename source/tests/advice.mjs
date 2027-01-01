@@ -25,6 +25,16 @@ s.stock.Wood = 0
 assert.match(next(s).why, /short of wood/)
 s.stock.Wood = 40
 Object.assign(s.sites[chapel], { wall: 1, integrity: 150 })
+// Where home is, is for the player to say. Anybody in the middle of putting up walls
+// of their own in the open field is left to finish them first.
+assert.equal(next(s).page, 'home')
+s.field.pieces['h3,3'] = { kind: 'wall', tier: 1, hp: 80, done: true }
+assert.equal(next(s).op, 'sector0')
+s.yards.push({ field: true, ids: [], line: [], gates: [] })
+assert.equal(next(s).page, 'home', 'and asked once they are closed')
+s.yards.pop()
+delete s.field.pieces['h3,3']
+s.hub = chapel
 assert.equal(next(s).op, 'sector0')
 assert.equal(next(s).page, 'convert')
 // Then food, in a building close by, taken one stage at a time.
@@ -55,6 +65,7 @@ assert.deepEqual(warnings(s, 0), [])
 
 const v = fixture()
 site(v, 5, 0)
+v.s.hub = 5
 start(v)
 const t = m.s
 t.stock.Food = t.stock.Water = 100

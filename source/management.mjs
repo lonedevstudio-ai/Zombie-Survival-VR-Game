@@ -61,6 +61,8 @@ import {
   mostBuildings,
   LEARNED,
   studied,
+  protectedSite,
+  camp,
 } from './rules.mjs'
 import { nextStep, warnings, status, profile, plural, fighters } from './advice.mjs'
 import { trades, paints, css, goodIcon } from './glyphs.mjs'
@@ -70,6 +72,7 @@ import { breeds } from './horde.mjs'
 import { zones, zoneOf, zoneAt, isPlot } from './zones.mjs'
 import { kinds, tiers, price, strong, toughness, shopping, SLEEPS } from './field.mjs'
 import { worth, scarcity, spoils, cooling, danger, riskName, LIGHT, KEEPS } from './trade.mjs'
+import { choices, settling } from './homes.mjs'
 import { amounts, trend, lasts, spare, lacking, full, heldUp, usesOf } from './stores.mjs'
 import { load, GROUPS } from './town.mjs'
 import {
@@ -238,6 +241,7 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
       if (a.who !== undefined) return open('person', { who: a.who })
       // Some things need no more than a word.
       if (a.send) return send(a.send)
+      if (a.page === 'home') return homing()
       if (a.id === undefined) return a.page && open(a.page, { ...a.data })
       select(a.id)
       if (a.page) open(a.page, { ...a.data })
@@ -472,6 +476,12 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
         some.forEach(draw)
       }
     }
+    // Choosing the main settlement, with every place that could be it lit up.
+    const homing = () => {
+      open('home')
+      focus('homes')
+    }
+    const settleAt = (c) => send(settling(c))
     // Bring one of the places round the village into view.
     const show = (key) =>
       ui.act(xr ? 'Bring it closer' : 'Show it on the map', () => focus(key), {
@@ -514,6 +524,7 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
                 ? 'Everyone is to stay in'
                 : plural(s.inside?.[s.hub] || 0, 'person', 'people') + ' at home'),
           })
+        else ui.link('Main settlement', homing, { icon: 'star', sub: 'Not chosen yet' })
         tile('Milestones', 'goals', {
           icon: 'hope',
           sub: reached(s).length + ' of ' + goals.length + ' reached',
@@ -557,7 +568,8 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
         h = 'Main settlement'
         icon = 'star'
         if (!v) {
-          desc = 'Build walls round a building and it becomes home.'
+          desc = 'There is none yet. It can be any building of yours, or your walls in the open field.'
+          ui.act('Choose main settlement', homing, { icon: 'star', style: 'primary' })
           break
         }
         desc =
@@ -575,6 +587,10 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
         ui.act('Open ' + here(id), () => select(id), {
           icon: 'shelter',
           sub: 'Build, make things and post crew',
+        })
+        ui.act('Change main settlement', homing, {
+          icon: 'star',
+          sub: 'To another building, or your walls in the open field',
         })
         const habit = (key, label, icon, sub) =>
           ui.toggle(label, !!s.habits[key], () => act('habit', { key }), { icon, sub })
@@ -606,6 +622,46 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
         const others = owned.filter((i) => i !== id)
         if (others.length) ui.head('Outposts')
         for (const i of others) place(i, s.sites[i].wall ? undefined : 'No walls yet')
+        break
+      }
+      // Which place is the main settlement. The map lights up every one that could be.
+      case 'home': {
+        const list = choices(s, buildings),
+          rings = list.some((c) => c.line)
+        h = 'Choose main settlement'
+        icon = 'star'
+        desc = list.length
+          ? (xr ? 'Point at a place that glows gold and press' : 'Press a place that glows gold on the map') +
+            ', or choose it here. You can change it whenever you like.'
+          : 'Nothing is yours yet. Take over a building, or put walls all the way round in the open field.'
+        for (const c of list.sort((a, b) => b.now - a.now || !!b.line - !!a.line)) {
+          const v = s.sites[c.id],
+            p = v && profile(s, c.id)
+          ui.act(c.title, () => settleAt(c), {
+            icon: c.now ? 'star' : p?.icon || 'site',
+            tint: p?.tint,
+            tag: c.now ? 'Now' : '',
+            tone: c.now ? 'good' : '',
+            off: c.now || !!c.no,
+            sub:
+              c.no ||
+              (c.now
+                ? 'This is the main settlement'
+                : !v
+                  ? 'Your walls are closed. A camp goes up inside them'
+                  : c.safe
+                    ? defend(v)
+                    : 'No walls yet. People can live there once it has some'),
+          })
+        }
+        // What is still to do before the open field can be one of them.
+        if (!rings)
+          link('Open field', 'field', {
+            icon: 'site',
+            sub: Object.keys(s.field?.pieces || {}).length
+              ? 'Close the walls all the way round, and it can be chosen too'
+              : 'Put walls all the way round a piece of it, and it can be chosen too',
+          })
         break
       }
       // What is worth reaching next, and what it brings.
@@ -690,6 +746,12 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
         const lens = data.lens || 'work'
         h = 'Buildings'
         icon = 'shelter'
+        if (lens === 'work')
+          ui.act(s.hub < 0 ? 'Choose main settlement' : 'Change main settlement', homing, {
+            icon: 'star',
+            style: s.hub < 0 && choices(s, buildings).length ? 'primary' : '',
+            sub: s.hub < 0 ? 'Any building of yours, or your walls in the open field' : 'Now ' + here(s.hub),
+          })
         if (owned.length)
           ui.pick(
             'Show',
@@ -714,7 +776,8 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
             s.sites.reduce((n, q) => n + (q.powered && q.sector !== 8 ? q.demand || 0 : 0), 0) +
             ' kW used.'
         if (lens === 'work' && owned.length)
-          desc = owned.length + ' of ' + mostBuildings(s) + ' buildings held.'
+          desc =
+            owned.filter((i) => !camp(s.sites[i])).length + ' of ' + mostBuildings(s) + ' buildings held.'
         const others = s.sites.flatMap((v, k) =>
           !v.owned && !v.absent && (busy(s, k) || v.looted || v.queue.length || k === s.cache) ? [k] : [],
         )
@@ -854,8 +917,21 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
             ? (own.length > 1 ? own.length + ' rings of walls are closed. ' : 'The walls are closed. ') +
               (own.some((v) => v.ids.length)
                 ? 'What is inside is safe while they stand.'
-                : 'Put a cabin inside to live there.')
+                : 'Make it the main settlement, or put a cabin inside.')
             : 'The walls have to go all the way round before they keep anything out.'
+        // A ring that is not home yet can be, without anything else in it.
+        const could = choices(s, buildings).filter((c) => c.line && !c.now)
+        if (could.length && !own.some((v) => v.ids.includes(s.hub)))
+          ui.act('Make it the main settlement', could.length > 1 ? homing : () => settleAt(could[0]), {
+            icon: 'star',
+            style: 'primary',
+            off: could.every((c) => c.no),
+            sub: could.every((c) => c.no)
+              ? could[0].no
+              : could[0].id === undefined
+                ? 'A camp goes up inside, and people move in'
+                : 'People move in',
+          })
         for (const [k, v] of Object.entries(kinds)) {
           const on = kind === k,
             tier = strong(k) ? laying.tier || 1 : 1
@@ -924,7 +1000,7 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
           }
         }
         const homes = s.sites.flatMap((v, i) => (isPlot(i) && !v.absent ? [i] : []))
-        if (homes.length) ui.head('Cabins')
+        if (homes.length) ui.head('Cabins and camps')
         for (const i of homes) place(i)
         const tents = all.filter((p) => p.kind === 'tent' && p.done).length,
           exposed = tents - (s.field?.beds || 0) / SLEEPS
@@ -1166,8 +1242,11 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
         if (s.hub === id) {
           tile('Main settlement', 'hub', { icon: 'star', sub: 'How people behave' })
           tile('Settlement research', 'charter', { icon: 'research', sub: 'Only studied here' })
-        } else if (q.owned && q.wall && q.integrity)
-          ui.tile('Make this home', () => act('hub'), { icon: 'star', sub: 'The main settlement' })
+        } else if (q.owned)
+          ui.tile('Make main settlement', () => act('hub'), {
+            icon: 'star',
+            sub: protectedSite(q) ? 'People live here' : 'It needs walls too',
+          })
         tile('Stores', 'stock', { icon: 'stores', sub: plural(count(q.local), 'item') })
         if (q.owned || q.looted || s.cache === id)
           tile('Supply routes', 'routes', { icon: 'route', sub: plural(routes.length, 'route') })

@@ -155,6 +155,7 @@ export function immersive(scene, board, ui) {
   solid(new T.CylinderGeometry(0.0028, 0.0036, LEVER, 12), 0xb9c7cc, LEVER / 2).rotation.x = Math.PI / 2
   solid(new T.SphereGeometry(0.0078, 18, 12), 0xffb648, LEVER)
   flip.mesh.add(lever)
+  bar.yields = true
   const surfaces = [panel, detail, sign, flip, feed, bar],
     lasers = ['Left', 'Right'].map((side) => fingerLaser(scene, board, surfaces, side))
   // The watch

@@ -5,7 +5,7 @@ import * as T from './three.mjs'
 import { W, H, U, nodes, edges, corner, old, river, randomSeed } from './layout.mjs'
 import { zones, zoneOf, zoneAt, places, pools, solids, signs, wet, inland } from './zones.mjs'
 import { pen, funnel } from './landmarks.mjs'
-import { TILES, PLANKS, board } from './light.mjs'
+import { PLAIN, TILES, PLANKS, board } from './light.mjs'
 
 const streets = new Set(['a', 'b', 'c', 'd'].flatMap((k) => [1, 2, 3].map((n) => corner[k + n])))
 // Asphalt in the city, planks over the marsh, ruts across the field.
@@ -758,6 +758,43 @@ export function cabin(batch, b) {
   p.box(w * 0.3, -d * 0.12, 3.2, 0.8, 0.8, 2.6, 0x8f8a80)
   p.box(-w * 0.1, d / 2 + 0.06, 0.3, 1.1, 0.12, 2, 0x3b2a1b)
   p.box(w * 0.24, d / 2 + 0.06, 1.2, 1.3, 0.12, 1, 0xf6d98b)
+}
+
+// The main settlement in the open field, where nobody has built a cabin yet: one
+// big tent, a stove with a long pipe, and a fire to sit round.
+export function encampment(batch, b) {
+  const p = pen(batch, b),
+    { w, h: d } = b
+  p.box(0, 0, 0, w * 1.06, d * 1.1, 0.1, 0x8a7350)
+  p.box(-w * 0.17, -d * 0.1, 0.1, w * 0.58, d * 0.74, 1.35, 0xd8c79c)
+  // Striped canvas, in strips side by side.
+  each(5, (i) =>
+    p.gable(
+      (-0.17 + (i - 2) * 0.136) * w,
+      -d * 0.1,
+      1.35,
+      w * 0.136,
+      d * 0.9,
+      2.2,
+      i % 2 ? 0xeadfbe : 0x8a9a5b,
+      PLAIN,
+    ),
+  )
+  p.box(-w * 0.17, d * 0.275, 0.1, 1.5, 0.1, 1.5, 0x2c241a)
+  for (const u of [-1, 1]) p.box(-w * 0.17 + u * 0.95, d * 0.3, 0.1, 0.42, 0.08, 1.5, 0xefe2bd)
+  // The pipe stands where the smoke of a cabin comes out.
+  p.drum(w * 0.3, -d * 0.12, 0.1, 0.55, 1.2, 9, 0x5b4038)
+  p.box(w * 0.3, -d * 0.12 + 0.55, 0.45, 0.5, 0.1, 0.4, 0xffa53a)
+  p.drum(w * 0.3, -d * 0.12, 1.3, 0.16, 4.5, 6, 0x4a4f52)
+  p.drum(w * 0.27, d * 0.32, 0.1, 0.72, 0.2, 8, 0x8d8980)
+  p.cone(w * 0.27, d * 0.32, 0.25, 0.42, 1.1, 6, 0xff8a2c)
+  p.cone(w * 0.27, d * 0.32, 0.25, 0.22, 0.75, 5, 0xffdf7a)
+  p.box(w * 0.27, d * 0.52, 0.1, 1.7, 0.36, 0.34, 0x7b5733)
+  p.box(w * 0.45, d * 0.3, 0.1, 0.36, 1.5, 0.34, 0x7b5733)
+  p.box(-w * 0.43, d * 0.4, 0.1, 0.9, 0.8, 0.75, 0xa9713f)
+  p.box(-w * 0.3, d * 0.43, 0.1, 0.7, 0.7, 0.55, 0x8b6a49, 0.3)
+  p.box(-w * 0.42, d * 0.4, 0.85, 0.6, 0.55, 0.45, 0x6f7d57, 0.2)
+  p.drum(w * 0.46, -d * 0.42, 0.1, 0.38, 0.95, 8, 0x3f7fa0)
 }
 
 // --------------------------------------------------------------- odds and ends

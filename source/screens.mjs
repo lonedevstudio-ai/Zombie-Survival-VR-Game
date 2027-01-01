@@ -98,7 +98,10 @@ const lessons = {
         'Press the Open field signpost and choose Wall. Press for one, or hold and draw a row.',
       ],
       ['Close the ring', 'Walls keep zombies out once they go all the way round. Leave a gate to use.'],
-      ['Move in', 'A cabin is a building like any other. It can be your main settlement.'],
+      [
+        'Move in',
+        'Once the ring is closed you can make it your main settlement. A camp goes up inside, or build a cabin.',
+      ],
       [
         'Tents and towers',
         'Tents inside the walls sleep four each. Towers let the people behind them reach further.',

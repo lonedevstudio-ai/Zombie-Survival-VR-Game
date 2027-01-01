@@ -307,6 +307,9 @@ export function fingerLaser(scene, board, surfaces, side) {
         continue
       }
       if (!onGlass(s, i, allowTouch) || at.dist >= closest) continue
+      // From a hand held low, the bar of stores hangs in front of the last rows of a
+      // menu. The menu comes first, or those could not be pressed at all.
+      if (s.yields && !at.near && rect && !rect.still) continue
       closest = at.dist
       if (glass) rows[surfaces.indexOf(glass)].visible = false
       glass = s

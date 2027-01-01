@@ -16,6 +16,7 @@ import {
   middle,
   number,
   parse,
+  pitch,
   SLEEPS,
 } from './field.mjs'
 import { professions, thresholds, slug } from './catalog.mjs'
@@ -72,7 +73,7 @@ import {
   STAY,
   KEEPS,
 } from './trade.mjs'
-import { yardAt, beside } from './yards.mjs'
+import { yardAt, beside, within } from './yards.mjs'
 import { kinds, grown, worker, kindsOf, use as useUp } from './harvest.mjs'
 import { hope, finished, visited } from './goals.mjs'
 const plain = (good) => slug(good).toLowerCase()
@@ -486,7 +487,8 @@ export function settlement(
     if (op === 'swap') return swap(c.key)
     if (op === 'tell') return tell(c.crew || [], c.what)
     if (op === 'hub') {
-      if (!q?.owned || !protectedSite(q)) return note('The main settlement needs walls around it')
+      if (Array.isArray(c.at)) return encamp(c.at.map(Number))
+      if (!q?.owned || q.absent) return note('Take a building over first, and it can be the main settlement')
       return settle(id)
     }
     if (op === 'habit') {
@@ -1208,12 +1210,12 @@ export function settlement(
     const { pieces } = s.field
     let gone = 0,
       down = 0,
-      stays = false
+      stays = ''
     for (const key of keys.slice(0, 600)) {
       const p = pieces[key]
       if (!p) continue
       if (p.done && p.kind === 'cabin') {
-        stays = true
+        stays = p.camp ? 'A camp' : 'A cabin'
         continue
       }
       if (!p.done) {
@@ -1227,7 +1229,7 @@ export function settlement(
     }
     if (down) note((down === 1 ? 'A piece is' : down + ' pieces are') + ' coming down in the open field')
     else if (gone) note(gone === 1 ? 'That plan is gone' : gone + ' plans are gone')
-    else if (stays) note('A cabin stays put once it has been built')
+    else if (stays) note(stays + ' stays put once it is up')
     schedule()
   }
   // Every wall, gate and tower that is not as good as this yet.
@@ -1445,12 +1447,38 @@ export function settlement(
     p.done = true
     p.hp = toughness(p.kind, p.tier)
     if (p.kind !== 'cabin' || what !== 'build') return
-    p.site = number(s.field)
-    const q = sites[p.site],
-      [x, y] = middle(key)
-    Object.assign(q, { absent: false, owned: true, looted: true, stripped: true, sleeps: SLEEPS })
-    moved(p.site, x, y)
+    found(key, number(s.field))
     note('A cabin is ready in the open field. Give it any work you like')
+  }
+  // A new building in the open field, with a number of its own from now on.
+  function found(key, id, more) {
+    Object.assign(s.field.pieces[key], { site: id, ...more })
+    Object.assign(sites[id], {
+      absent: false,
+      owned: true,
+      looted: true,
+      stripped: true,
+      sleeps: SLEEPS,
+      ...more,
+    })
+    moved(id, ...middle(key))
+  }
+  // Walls in the open field that go all the way round become home. People live in
+  // the cabin that is there, and where there is none they pitch a camp.
+  function encamp([x, y]) {
+    const ring = (s.yards || []).find((v) => v.field && within(v.line, x, y))
+    if (!ring) return note('The walls in the open field have to go all the way round first')
+    const far = (id) => Math.hypot(B[id].x - x, B[id].y - y)
+    if (ring.ids.length) return settle([...ring.ids].sort((a, b) => far(a) - far(b))[0])
+    const key = pitch(s.field, ring),
+      id = number(s.field)
+    if (!key) return note('There is no room for a camp in there. It takes two squares by two, kept clear')
+    if (id < 0) return note('There is no room for another camp in the open field')
+    s.field.pieces[key] = { kind: 'cabin', tier: 1, hp: toughness('cabin', 1), done: true }
+    s.field.rev++
+    found(key, id, { camp: true })
+    sim.event('built', ...middle(key))
+    settle(id)
   }
   // How much one of them gets done in a tick, with whoever lends a hand. The hungry
   // and the thirsty are slower, and those who are well looked after a little quicker.
@@ -2196,19 +2224,18 @@ export function settlement(
       if (s.hp[i] && !c.known?.includes(id)) (c.known ??= []).push(id)
       if (sim.agents[i].escape?.rest) sim.agents[i].escape = sim.agents[i].travel = null
     }
-    note(title(id, sites[id]) + ' is now the main settlement')
+    note(
+      title(id, sites[id]) +
+        ' is now the main settlement' +
+        (isPlot(id) || protectedSite(sites[id]) ? '' : '. It needs walls next'),
+    )
   }
   function tick() {
     starve()
-    // The first place with walls is home, until the player chooses another.
-    if (!sites[s.hub]?.owned && sim.tick % 10 === 0) {
-      const safe = sites.flatMap((q, id) => (q.owned && protectedSite(q) ? [id] : []))
-      if (safe.length)
-        settle(
-          safe.includes(s.cache)
-            ? s.cache
-            : safe.sort((a, b) => count(sites[b].local) - count(sites[a].local))[0],
-        )
+    // Only the player says where home is. If it is lost, they choose again.
+    if (s.hub >= 0 && !sites[s.hub]?.owned) {
+      s.hub = -1
+      note('The main settlement is lost. Choose another under Settlement, then Buildings')
     }
     if (sim.tick % 10 === 0) {
       // Crops in the open need nothing from the stores while it rains.

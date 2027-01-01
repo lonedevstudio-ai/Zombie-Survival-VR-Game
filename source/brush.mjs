@@ -7,6 +7,8 @@ import { W, H, U } from './layout.mjs'
 import { field as F } from './zones.mjs'
 import { problem, snap, row, middle, inField, kinds, price, strong, tiers } from './field.mjs'
 import { describe } from './economy.mjs'
+import { choices, settling } from './homes.mjs'
+import { within } from './yards.mjs'
 
 const MOST = 40
 export function brush(root, { state, send, cue, full = () => '' }) {
@@ -136,7 +138,8 @@ export function brush(root, { state, send, cue, full = () => '' }) {
       about = { icon: 'trash', tint: '#ff8a70', tone: '', rank: '', tip: '', at }
     if (kind === 'away') {
       const p = state().pieces[seen[0].key],
-        one = p && (strong(p.kind) ? tiers[p.tier].title + ' ' + p.kind : kinds[p.kind].title)
+        one =
+          p && (strong(p.kind) ? tiers[p.tier].title + ' ' + p.kind : p.camp ? 'Camp' : kinds[p.kind].title)
       return {
         ...about,
         title: seen.length > 1 ? seen.length + ' pieces' : one || 'Nothing',
@@ -229,4 +232,246 @@ export function brush(root, { state, send, cue, full = () => '' }) {
     },
     leave: hide,
   }
+}
+
+// Choosing the main settlement on the map. Every place that could be it glows gold
+// with a star over it, and a press on one makes it so. It answers to the same calls
+// as the brush, so whatever can draw a wall can do this as well.
+const GOLD = 0xffc93d,
+  PATCHES = F.cols * F.rows + 360
+export function chooser(root, buildings, { state, send, cue }) {
+  let list = [],
+    patches = [],
+    shown = false,
+    under = null,
+    pressed = null,
+    known = ''
+  const flat = (name, color, opacity, count) => {
+      const mesh = new T.InstancedMesh(
+        new T.PlaneGeometry(1, 1),
+        new T.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+          toneMapped: false,
+          side: T.DoubleSide,
+        }),
+        count,
+      )
+      mesh.name = name
+      return mesh
+    },
+    glow = flat('Could be home', GOLD, 0.4, PATCHES),
+    // A star that always faces the player, whichever way the map is turned.
+    stars = new T.InstancedMesh(
+      star(),
+      new T.ShaderMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        side: T.DoubleSide,
+        vertexShader: `
+varying float rim;
+varying vec3 tint;
+void main(){
+  rim=position.z;
+  tint=instanceColor;
+  float size=length(modelMatrix[0].xyz);
+  vec4 at=modelViewMatrix*vec4(instanceMatrix[3].xyz,1.);
+  at.xy+=position.xy*length(instanceMatrix[0].xyz)*min(size,.9+.28*size);
+  gl_Position=projectionMatrix*at;
+}`,
+        fragmentShader: `
+varying float rim;
+varying vec3 tint;
+void main(){
+  gl_FragColor=vec4(mix(tint,vec3(.05,.02,0.),step(.5,rim)),1.);
+  #include <colorspace_fragment>
+}`,
+      }),
+      64,
+    ),
+    m = new T.Matrix4(),
+    tint = new T.Color()
+  stars.name = 'Stars over them'
+  stars.setColorAt(0, tint)
+  for (const [mesh, order] of [
+    [glow, 5],
+    [stars, 92],
+  ]) {
+    mesh.frustumCulled = false
+    mesh.renderOrder = order
+    mesh.count = 0
+    mesh.visible = false
+    root.add(mesh)
+  }
+  const same = (a, b) => !!a && !!b && a.id === b.id && a.x === b.x && a.y === b.y
+  // One flat patch of light on the ground, in metres of the map.
+  const patch = (x, y, w, d, angle = 0) => patches.push([x, y, w, d, angle])
+  function lay() {
+    patches = []
+    const lines = new Set()
+    for (const c of list) {
+      if (c.line && !lines.has(c.line)) {
+        lines.add(c.line)
+        for (let j = 0; j < F.rows; j++)
+          for (let i = 0; i < F.cols; i++) {
+            const at = [F.x + (i + 0.5) * F.cell, F.y + (j + 0.5) * F.cell]
+            if (within(c.line, ...at)) patch(...at, F.cell, F.cell)
+          }
+      }
+      if (c.line) continue
+      // A broad frame of light round a building, so that it shows past the eaves.
+      const b = buildings[c.id],
+        [w, d] = [b.w + 6.4, b.h + 6.4]
+      patch(b.x, b.y, w, d, b.angle)
+      for (const e of [-1, 1]) {
+        const [u, v] = [(e * w) / 2, (e * d) / 2],
+          [s, c] = [Math.sin(b.angle), Math.cos(b.angle)]
+        patch(b.x + u * c, b.y + u * s, 0.7, d + 0.7, b.angle)
+        patch(b.x - v * s, b.y + v * c, w + 0.7, 0.7, b.angle)
+      }
+    }
+    patches.length = Math.min(patches.length, PATCHES)
+    patches.forEach(([x, y, w, d, angle], i) =>
+      glow.setMatrixAt(
+        i,
+        m
+          .makeRotationZ(-angle)
+          .scale(tip.set(w * U, d * U, 1))
+          .setPosition((x - W / 2) * U, (H / 2 - y) * U, 0.16 * U),
+      ),
+    )
+    glow.count = patches.length
+    glow.instanceMatrix.needsUpdate = true
+    mark()
+  }
+  const tip = new T.Vector3()
+  // The one that is home already is white, and one that will not do is red.
+  function mark() {
+    list.slice(0, 64).forEach((c, i) => {
+      const big = (same(c, under) ? 4.4 : 3.3) * U
+      stars.setMatrixAt(
+        i,
+        m.makeScale(big, big, big).setPosition((c.x - W / 2) * U, (H / 2 - c.y) * U, (c.tall + 5) * U),
+      )
+      stars.setColorAt(i, tint.setHex(c.no ? 0xff6a50 : c.now ? 0xffffff : GOLD))
+    })
+    stars.count = Math.min(64, list.length)
+    stars.instanceMatrix.needsUpdate = true
+    stars.instanceColor.needsUpdate = true
+  }
+  // The place a point on the map belongs to: a building first, then the ring round it.
+  function find(x, y) {
+    const on = list.find((c) => {
+      if (c.id === undefined) return false
+      const b = buildings[c.id],
+        dx = x - b.x,
+        dy = y - b.y,
+        u = dx * Math.cos(b.angle) + dy * Math.sin(b.angle),
+        v = dy * Math.cos(b.angle) - dx * Math.sin(b.angle)
+      return Math.abs(u) < b.w / 2 + 1.6 && Math.abs(v) < b.h / 2 + 1.6
+    })
+    return on || list.find((c) => c.line && within(c.line, x, y)) || null
+  }
+  const over = (x, y) => shown && !!find(x, y)
+  function point(c) {
+    if (same(c, under) || c === under) return
+    under = c
+    mark()
+  }
+  return {
+    get drawing() {
+      return !!pressed
+    },
+    // For the flat map, which has no light of its own.
+    get patches() {
+      return shown ? patches : []
+    },
+    get stars() {
+      return shown ? list : []
+    },
+    // Bring it up to date, and show it or put it away.
+    show(on) {
+      shown = on && !!state()
+      glow.visible = stars.visible = shown
+      if (!shown) {
+        under = pressed = null
+        known = ''
+        return
+      }
+      const next = choices(state(), buildings),
+        key = JSON.stringify(next)
+      if (key === known) return
+      known = key
+      list = next
+      under = list.find((c) => same(c, under)) || null
+      lay()
+    },
+    // They breathe slowly, unless the player asked for less movement.
+    draw(now, steady) {
+      if (shown) glow.material.opacity = steady ? 0.52 : 0.5 + 0.16 * Math.sin(now * 0.004)
+    },
+    over,
+    hover(x, y) {
+      const c = shown ? find(x, y) : null
+      point(c)
+      return !!c
+    },
+    words() {
+      if (!under) return null
+      const { title, x, y, tall, now, no, safe, id } = under
+      return {
+        title,
+        line: no || (now ? 'This is the main settlement' : 'Make it the main settlement'),
+        icon: 'star',
+        tint: '#ffc93d',
+        tone: no ? 'bad' : '',
+        rank: '',
+        tip:
+          no || now
+            ? ''
+            : id === undefined
+              ? 'A camp goes up inside the walls'
+              : safe
+                ? 'Press to choose it'
+                : 'It has no walls yet',
+        at: { x, y, tall },
+      }
+    },
+    begin(x, y) {
+      if (!this.hover(x, y)) return false
+      pressed = under
+      return true
+    },
+    move(x, y) {
+      if (pressed) this.hover(x, y)
+    },
+    end(keep = true) {
+      // Let go somewhere else, and nothing is chosen.
+      const c = keep && same(pressed, under) ? under : null
+      pressed = null
+      if (!c) return 0
+      const fits = !c.no && !c.now
+      if (fits) send(settling(c))
+      cue(fits ? 'press' : 'deny')
+      return fits ? 1 : 0
+    },
+    leave: () => point(null),
+  }
+}
+// Five points, with a dark edge just outside them. `z` is 1 on the edge.
+function star() {
+  const at = [],
+    ring = (r, k) =>
+      Array.from({ length: 10 }, (_, i) => {
+        const a = Math.PI / 2 + (i * Math.PI) / 5,
+          q = r * (i % 2 ? 0.45 : 1)
+        return [Math.cos(a) * q, Math.sin(a) * q, k]
+      }),
+    fan = (points) => points.forEach((p, i) => at.push([0, 0, p[2]], p, points[(i + 1) % 10]))
+  fan(ring(1.34, 1))
+  fan(ring(1, 0))
+  return new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(at.flat(), 3))
 }

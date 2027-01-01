@@ -565,11 +565,9 @@ export class VillageSim {
                   [u, b0],
                 ],
           slide = near && [one, two].find((p) => p[0] + p[1] !== a0 + b0 && ground.walk(a0, b0, ...p))
-        ;[nx, ny] = slide || [(a0 + x) / 2, (b0 + y) / 2]
-        if (!slide && !ground.walk(x, y, nx, ny)) {
-          nx = x
-          ny = y
-        }
+        // No closer than it takes to be on the right side of whatever is in the way.
+        const way = (k) => [a0 + (x - a0) * k, b0 + (y - b0) * k]
+        ;[nx, ny] = slide || [0.5, 0.65, 0.8, 0.92].map(way).find((p) => ground.walk(x, y, ...p)) || [x, y]
       }
       dx = nx - s[0]
       dy = ny - s[1]

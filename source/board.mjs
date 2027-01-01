@@ -9,6 +9,7 @@ import {
   paintLabels,
   build,
   cabin,
+  encampment,
   dress,
   posts,
   signposts,
@@ -772,13 +773,18 @@ function landmarks(root, town, buildings, first, reshape) {
       for (const b of buildings) {
         const q = s?.sites[b.id],
           key =
-            q?.owned && q.sector >= 0 ? q.sector + '/' + q.rank : b.plot && !b.absent ? [b.x, b.y].join() : ''
+            q?.owned && q.sector >= 0
+              ? q.sector + '/' + q.rank
+              : b.plot && !b.absent
+                ? [b.x, b.y, !!q?.camp].join()
+                : ''
         if ((built[b.id]?.key || '') === key) continue
         changed.push(b)
         if (key) {
           const batch = new Batch()
           batch.own = b.id + 1
           if (q.sector >= 0) raiseLandmark(batch, b, q.sector, q.rank)
+          else if (q.camp) encampment(batch, b)
           else cabin(batch, b)
           built[b.id] = {
             key,

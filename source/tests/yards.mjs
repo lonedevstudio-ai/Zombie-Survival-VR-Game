@@ -102,7 +102,7 @@ console.log(count, 'yards,', (gates / count).toFixed(1), 'gates each, and every 
   v.s.nextSpawn = 1e9
   start(v)
   advance(11)
-  assert(m.s.hub >= 0, 'the first base is home')
+  assert.equal(m.s.hub, -1, 'nobody decides where home is but the player')
   msg({ command: { op: 'hub', id: 5 } })
   assert.equal(m.s.hub, 5)
   until(() => m.s.inside[5] === n, 1500)

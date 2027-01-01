@@ -160,7 +160,7 @@ const alone = (id) => places[id - FIRST] && places.filter((p) => p.type === type
 export const title = (id, site) => {
   const work = sectors[site?.sector]?.title
   if (!work && alone(id)) return typeOf(id)
-  return (work || typeOf(id)) + ' ' + String(id + 1).padStart(2, '0')
+  return (work || (site?.camp ? 'Camp' : typeOf(id))) + ' ' + String(id + 1).padStart(2, '0')
 }
 // Which buildings have zombies inside when the game begins, and how many.
 export const nest = (id) =>

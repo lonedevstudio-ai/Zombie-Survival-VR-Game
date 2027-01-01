@@ -876,7 +876,9 @@ export function dress(batch) {
     each(4, (i) => p.drum(0, 0, 1.6 + i * 2.1, 1.66, 0.2, 14, 0x98a5a9))
     p.dome(0, 0, 9.4, 1.6, 0xdfe5e4)
   }
-  // The rock face, in broken steps.
+  // The rock face, in broken steps. Its edges have their own run of numbers, which
+  // leaves everything after it where it always was.
+  const cut = randomSeed(911)
   for (const [x, y, w, d, a, tall] of solids) {
     if (!tall || x < 252) continue
     const n = Math.max(3, Math.round(Math.max(w, d) / 2.6))
@@ -889,26 +891,9 @@ export function dress(batch) {
         h = 3.4 + rand() * 4.4,
         s = Math.max(w, d) / n,
         shade = [0xb5aa95, 0xa89d88, 0xc2b8a4, 0x9b917d][Math.floor(rand() * 4)]
-      p.box(
-        u,
-        v,
-        0,
-        along ? s * 1.25 : w * 0.96,
-        along ? d * 0.96 : s * 1.25,
-        h * 0.52,
-        shade,
-        (rand() - 0.5) * 0.2,
-      )
-      p.box(
-        u,
-        v,
-        h * 0.52,
-        (along ? s : w * 0.7) * 1.02,
-        (along ? d * 0.7 : s) * 1.02,
-        h * 0.48,
-        shade,
-        (rand() - 0.5) * 0.3,
-      )
+      const ledge = 0.4 + 0.25 * rand(),
+        more = 1.2 + 0.25 * rand()
+      p.crag(u, v, along ? s * more : w, along ? d : s * more, h, ledge, shade, cut)
       if (i % 2) p.cone(u + (rand() - 0.5) * 2, v + (rand() - 0.5) * 2, h * 0.9, 1, 1.2, 5, 0x9b917d)
     }
   }

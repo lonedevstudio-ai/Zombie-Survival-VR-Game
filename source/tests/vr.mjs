@@ -60,6 +60,20 @@ press(left.gamepad.buttons[4])
 assert.equal(did.recentre, 1)
 close(root.position.x, 0)
 console.log('A rings, B goes back, X brings the map back, Y opens orders')
+// Left-handed, all four are on the other controller.
+did.lefty = true
+press(left.gamepad.buttons[4])
+assert.equal(did.bell, 3, 'X rings')
+press(left.gamepad.buttons[5])
+assert.equal(did.back, 2, 'Y goes back')
+press(right.gamepad.buttons[5])
+assert.equal(did.quick, 2, 'B opens the orders menu')
+root.position.x += 3
+press(right.gamepad.buttons[4])
+assert.equal(did.recentre, 2)
+close(root.position.x, 0)
+did.lefty = false
+console.log('Left-handed, the buttons change places')
 
 // --------------------------------------------------- hands, roofs and triggers
 const angles = (i) => ctrl.hands[i].hand.fingers.map((f) => f.joints[0].rotation.x)
@@ -610,9 +624,23 @@ step(200)
 left.gamepad.axes[2] = 0
 assert(root.position.distanceTo(new V()) < 1.9, 'never out of reach')
 right.gamepad.axes[3] = -1
-step(80)
+// It does not stop dead at the largest size, but slows down on the way there.
+const grown = []
+for (let i = 0; i < 80; i++) {
+  const from = root.scale.x
+  step()
+  if (root.scale.x > from) grown.push(Math.log(root.scale.x / from))
+}
+assert(grown.at(-2) < grown[0] / 2, 'easy to a halt')
 right.gamepad.axes[3] = 0
 close(root.scale.x, grab.max, 1e-3)
+did.lefty = true
+was = at()
+left.gamepad.axes[2] = 1
+step(5)
+left.gamepad.axes[2] = 0
+assert(at().q.angleTo(was.q) > 0.3, 'the left stick turns it for a left-handed player')
+did.lefty = false
 was = at()
 right.gamepad.axes[2] = 0.1
 step(5)

@@ -50,6 +50,7 @@ export const did = {
   recentre: 0,
   sent: [],
   world: 0,
+  lefty: false,
 }
 export const paint = brush(root, {
   state: blank,
@@ -130,6 +131,7 @@ export const ctrl = controllers(
     carry: vr.carry,
     hidePointers: vr.hidePointers,
     vibrate: () => false,
+    lefty: () => did.lefty,
   },
 )
 let time = 0

@@ -55,6 +55,10 @@ function check(screen, where) {
       assert(explain(r), where + ' has nothing to say about ' + r.label)
     for (const k of kinds[r.kind]) assert.equal(typeof r[k], 'function', where + ' ' + r.label)
     if (r.kind !== 'chips') assert(r.label, where + ' row without words')
+    if (r.off) assert(r.sub, where + ' does not say why not: ' + r.label)
+    const same = ['kind', 'label', 'sub', 'tag'],
+      twin = (o) => o !== r && same.every((k) => o[k] === r[k])
+    if (/act|link|toggle|pick/.test(r.kind)) assert(!screen.rows.some(twin), where + ' twice: ' + r.label)
     if (r.fill !== undefined) assert(r.fill >= 0 && r.fill <= 1.0001, where + ' ' + r.label + ' ' + r.fill)
     r.items?.forEach((i) => (text(i.text, 'chip'), assert(glyphs[i.icon], where + ' chip ' + i.icon)))
     if (r.options) {

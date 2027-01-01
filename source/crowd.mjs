@@ -362,6 +362,19 @@ void main(){
       float c=fract(phase*2.5+who*.37);
       armed=side<0.?mix(armed,mix(2.9,.35,smoothstep(.2,.55,c)),blow):.7;
       lean+=.3*blow;lunge=.25*blow;
+    }else if(!laden&&going<.9){
+      // With nothing to do they shift their weight, and now and then clasp their
+      // hands, talk with them, stretch or squat down, each in their own time.
+      float turn_=phase/8.+pick(11.3)*8.,t=fract(turn_),k=fract(sin(floor(turn_)*78.233+who*12.99)*43758.5453),
+        e=idle*smoothstep(0.,.1,t)*(1.-smoothstep(.9,1.,t));
+      roll=.04*idle*sin(phase*.7+who*3.);
+      if(k<.2){armed=mix(armed,.6,e);crook=mix(crook,1.5,e);}
+      else if(k<.44){
+        armed=mix(armed,side<0.?.95+.28*sin(phase*2.9+who):.14,e);
+        crook=mix(crook,side<0.?1.+.3*sin(phase*4.1+who):.35,e);
+        nod+=.14*e*sin(phase*4.7+who);
+      }else if(k<.52){armed=mix(armed,2.8,e);crook=mix(crook,.5,e);lean=mix(lean,-.15,e);}
+      else if(k<.62){dip=.42*e;lean=mix(lean,.4,e);armed=mix(armed,.85,e);crook=mix(crook,.6,e);}
     }
   }else{
     float sway=sin(phase*1.3+who*2.1),odd=pick(5.3)-.5;

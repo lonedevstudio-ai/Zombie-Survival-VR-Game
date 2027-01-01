@@ -16,6 +16,8 @@ const DEAD = 0.18,
   // A hand passing in front of the other is lost for a frame or two. It has not
   // let go of anything until it has been gone this long.
   LOST = 350
+// The map slows down on its way to a limit and comes to rest there.
+const ease = (left) => T.MathUtils.clamp(left / 0.3, 0.06, 1)
 const bend = (x) => (Math.abs(x) < DEAD ? 0 : (Math.sign(x) * (Math.abs(x) - DEAD)) / (1 - DEAD))
 export function controllers(scene, camera, renderer, board, grab, index, bell, ui) {
   const hands = ['left', 'right'].map((side, i) => {
@@ -58,6 +60,11 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
         const motor = this.source?.gamepad?.hapticActuators?.[0]
         if (ui.vibrate() && motor?.pulse) motor.pulse(strength, ms)?.catch?.(() => {})
       },
+      // Two short ones: that cannot be done.
+      refuse() {
+        this.buzz(0.5, 16)
+        setTimeout(() => this.buzz(0.5, 16), 90)
+      },
     }
   })
   const yaw = new T.Quaternion(),
@@ -87,6 +94,8 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     clear()
     spawn = true
   }
+  // A left-handed player has the sticks and buttons of the two controllers swapped.
+  const as = (i) => (ui.lefty?.() ? 1 - i : i)
   function button(i, j) {
     if (!i && !j) {
       spawn = true
@@ -145,12 +154,14 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
     hands[0].steering = hands[1].steering = true
     bring = null
     normal.set(0, 0, 1).applyQuaternion(board.quaternion)
-    if (i) {
+    if (as(i)) {
       // Turn about the middle of the map, zoom towards whatever the dot is on.
       if (Math.abs(x) > Math.abs(y))
         board.quaternion.premultiply(spin.setFromAxisAngle(normal, -x * 1.5 * dt)).normalize()
       else {
-        const scale = T.MathUtils.clamp(board.scale.x * Math.exp(-y * 1.3 * dt), grab.min, grab.max)
+        const was = board.scale.x,
+          left = Math.log(y > 0 ? was / grab.min : grab.max / was),
+          scale = T.MathUtils.clamp(was * Math.exp(-y * 1.3 * dt * ease(left)), grab.min, grab.max)
         pivot.copy(ui.aim?.(i) || board.position)
         board.position
           .sub(pivot)
@@ -162,10 +173,13 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
       right.set(1, 0, 0).applyQuaternion(viewerQ)
       right.addScaledVector(normal, -right.dot(normal)).normalize()
       ahead.crossVectors(normal, right)
-      board.position.addScaledVector(right, x * 0.4 * dt).addScaledVector(ahead, -y * 0.4 * dt)
       // Never let it wander off out of reach.
-      arm.subVectors(board.position, origin)
       const limit = 1.1 + 0.25 * board.scale.x
+      arm.subVectors(board.position, origin)
+      pivot.copy(right).multiplyScalar(x).addScaledVector(ahead, -y)
+      const going = pivot.dot(arm) > 0 ? ease(limit - arm.length()) : 1
+      board.position.addScaledVector(pivot, 0.4 * dt * going)
+      arm.subVectors(board.position, origin)
       if (arm.length() > limit) board.position.copy(origin).add(arm.setLength(limit))
     }
     board.updateMatrixWorld()
@@ -240,7 +254,7 @@ export function controllers(scene, camera, renderer, board, grab, index, bell, u
         h.palm = false
         for (let j = 0; j < 2; j++) {
           const pressed = !!b[j + 4]?.pressed
-          if (pressed && !h.buttons[j]) button(i, j)
+          if (pressed && !h.buttons[j]) button(as(i), j)
           h.buttons[j] = pressed
         }
         h.grip = b[1]?.value || 0

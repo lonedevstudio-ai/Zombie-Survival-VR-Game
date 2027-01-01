@@ -81,10 +81,11 @@ To add a menu, add a `case` that fills in rows. `tests/menus.mjs` will find it, 
 - `xr.mjs` places the menu, the sign beyond the map's far edge, the name tag and the watch. The menu sits 1 m away, or 0.45 m with **Within reach**. Both follow Meta's guidance, which advises against 0.5 to 0.8 m. It lowers the map whenever the map would cover the menu. Picking up the map with a menu open takes the menu along, and from then on both stay where the player puts them.
 - `laser.mjs` turns a hand into a dot. One intersection serves the dot, the highlight, the trigger, touch and holding still.
 - A held-still dot opens a building only after the hand itself has moved. A tap on a roof counts when the finger lifts straight off, so reaching in to grab the map opens nothing.
-- `controls.mjs` reads controllers and bare hands. `hands.mjs` draws the gloves and tells a fist from a pointing hand by the index finger.
+- `controls.mjs` reads controllers and bare hands. `as` in it swaps the sticks and buttons for a left-handed player, and `swapped` in `screens.mjs` swaps their names on the help pages. `hands.mjs` draws the gloves and tells a fist from a pointing hand by the index finger.
 - `quality.mjs` watches frame times. When more than one in ten is late it raises foveation, then lowers the viewport scale. It climbs back slowly, and remembers a lighter starting point for next time.
 - **Enter VR** starts an `immersive-vr` session with the hellscape (`habitat.mjs`, three draws). **Enter AR** starts an `immersive-ar` one with the player's own room, and there the two can be swapped at any time. Phones are not offered AR, because they have nothing to point with.
 - `landmarks.mjs` draws the purpose-built place for each kind of work. `landmarks` in `board.mjs` hides the old house and keeps its shape for pointing at.
+- `stations.mjs` draws what stands inside when the roof is off: one model for every workstation, by its name in `catalog.mjs`. A new workstation needs one there too, and `tests/catalogue.mjs` checks that it has.
 - `tell` in `town.mjs` carries out the orders from the Y menu, whose pages are `quick` and `orders` in `management.mjs`. A page returns `lit`, the people `marks.follow` lights up.
 - `badge` in `marks.mjs` picks the one badge shown over each person. `paintFeed` in `hologram.mjs` draws the alerts stacked over the map sign, from `warnings` in `advice.mjs`.
 - `tips.mjs` is the one table of what everything is. `showTip` in `xr.mjs` and `hints.mjs` on the page both read it.

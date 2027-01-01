@@ -29,8 +29,11 @@ Open the first link in the Quest Browser. Choose **Enter VR** to play in the hel
 | Right stick | Turn and zoom the map, or turn the pages of a menu |
 | Left stick | Slide the map |
 | A | Ring the bell |
-| B | Open Survivors, or go back to the rest of Settlement |
+| B | Open the menu, or go back |
+| Y | Orders for people and groups |
 | X | Bring the map and menu back in front of you |
+
+Left-handed? **Options**, then **Headset**, has a switch that swaps the sticks and buttons of the two controllers.
 
 Put the controllers down to use bare hands: pinch to choose, tap with a fingertip, and close your fist beside the map to pick it up. Tap your watch for the menu.
 

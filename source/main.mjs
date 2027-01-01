@@ -106,6 +106,7 @@ const watchDefaults = () => ({ side: 0, v: [0, 0, 0, 0, 0, 0] })
 const prefs = {
   speed: 1,
   vibration: true,
+  lefty: false,
   dwell: true,
   near: false,
   picture: 'auto',
@@ -244,7 +245,7 @@ function start(level, key, save) {
     vr.say(
       hands.hands.some((h) => h.bare)
         ? 'Pinch on a roof to open it. Tap your watch for the menu'
-        : 'Pull the trigger on a roof to open it. Press B for the menu',
+        : 'Pull the trigger on a roof to open it. Press ' + (prefs.lefty ? 'Y' : 'B') + ' for the menu',
       15000,
       'hand',
     )
@@ -353,7 +354,12 @@ function mourn(before) {
         ? lost.length + ' people were killed'
         : lost.slice(0, -1).join(', ') + ' and ' + lost.at(-1) + ' were killed',
   )
+  alarm()
+}
+// Something serious: a sound, and a long slow shake in both hands.
+function alarm() {
   audio.cue('alert')
+  if (presenting()) for (const h of hands.hands) h.buzz(0.55, 260)
 }
 const worn = () => renderer.xr.getSession()?.visibilityState === 'visible'
 function keepSave(d) {
@@ -931,6 +937,7 @@ function draw(returning = false) {
     buildings: B,
     health,
     xr: presenting(),
+    lefty: prefs.lefty,
     spots: board.spots,
     laying: { kind: paint.kind, tier: paint.tier },
   }
@@ -961,7 +968,9 @@ function draw(returning = false) {
   }
   vr.draw(
     screen,
-    setupPages.includes(mode) ? { ...setup, mode, changed: game.setupChanged, failed: saves.failed } : null,
+    setupPages.includes(mode)
+      ? { ...setup, mode, lefty: prefs.lefty, changed: game.setupChanged, failed: saves.failed }
+      : null,
   )
 }
 
@@ -979,7 +988,7 @@ function headUp(d) {
   bellRest = bell ? 0 : d?.rest || 0
   // Something new and serious is worth a sound, once.
   const bad = alerts.filter((a) => a.tone === 'bad').map((a) => a.text)
-  if (heard && bad.some((text) => !heard.includes(text))) audio.cue('alert')
+  if (heard && bad.some((text) => !heard.includes(text))) alarm()
   heard = bad
   vr.status({
     now,
@@ -1432,6 +1441,7 @@ const hands = controllers(scene, head, renderer, root, grab, index, bell, {
   map: () => !!s && !setupPages.includes(mode),
   menu: () => !!mode,
   vibrate: () => prefs.vibration,
+  lefty: () => prefs.lefty,
   calm: () => calm.matches,
   recenter: () => vr.reset(true),
   aim: vr.aim,

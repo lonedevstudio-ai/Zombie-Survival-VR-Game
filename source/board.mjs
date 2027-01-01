@@ -18,7 +18,7 @@ import {
 } from './scenery.mjs'
 import { SPOT, PLACE, growth } from './harvest.mjs'
 import { JOIN } from './economy.mjs'
-import { raise as raiseLandmark, stature, chimney } from './landmarks.mjs'
+import { raise as raiseLandmark, stature, chimney, pen } from './landmarks.mjs'
 import {
   solid,
   floor,
@@ -1485,6 +1485,8 @@ function buildingMarkers(root, town, buildings, first) {
 import { facilities } from './catalog.mjs'
 import { workPoint } from './town.mjs'
 import { paints } from './glyphs.mjs'
+import { count } from './rules.mjs'
+import { fitOut, pave, stock } from './stations.mjs'
 // Swap only the selected building's drawing indices. Its hit surfaces stay
 // in the collision grid and its original roof is restored on leaving the room.
 export function interiors(board) {
@@ -1504,7 +1506,8 @@ export function interiors(board) {
     key = ''
   }
   function show(id, q) {
-    const next = [id, q.sector, q.bench.join(), q.rank, q.powered].join('/')
+    const kept = Math.min(8, Math.ceil(count(q.local) / 40)),
+      next = [id, q.sector, q.bench.join(), q.rank, q.powered, kept].join('/')
     if (key === next) return
     close()
     current = id
@@ -1515,40 +1518,22 @@ export function interiors(board) {
       batch = new Batch(),
       col = paints[q.sector],
       a = b.angle
-    const pos = batch.box(b.x, b.y, 0.1, b.w, b.h, 0.25, 0x37484e, a)
+    const room = pen(batch, b)
+    pave(room, b.w, b.h, q.sector)
     for (const i of [-1, 1]) {
-      batch.box(...pos(i * b.w * 0.49, 0, 0.25), 0.14, b.h, 0.62, col, a)
-      batch.box(...pos(0, i * b.h * 0.49, 0.25), b.w, 0.15, 0.5, col, a)
+      room.box(i * b.w * 0.49, 0, 0.35, 0.14, b.h, 0.62, col)
+      room.box(0, i * b.h * 0.49, 0.35, b.w, 0.15, 0.5, col)
     }
+    stock(room, b.w, b.h, kept * 40)
+    // Each workstation on its own spot, as big as the room allows, with a stud along
+    // the front for every rank it has.
+    const size = Math.min(1.5, Math.max(0.7, Math.min((b.w * 0.4) / 2.1, (b.h * 0.38) / 1.7)))
     q.bench.forEach((rank, n) => {
       const [x, y] = workPoint(b, n),
-        t = facilities[q.sector].stations[n]
-      const top = batch.box(x, y, 0.4, b.w * 0.31, b.h * 0.29, 0.42 + rank * 0.06, 0x936b47, a)
-      const h = 0.42 + rank * 0.06
-      const part = (u, v, z, w, d, k, c) => batch.box(...top(u, v, z + h), w, d, k, c, a)
-      if (/Furnace|Generator|purifier|collector|tank/i.test(t)) {
-        batch.cone(x, y, 0.4 + h, 0.62, 0.95, 8, /tank|purifier|collector/i.test(t) ? 0x65ced6 : 0x747b7c)
-        part(0, 0.32, 0.12, 0.54, 0.2, 0.25, q.powered ? 0xff983e : 0x444444)
-      } else if (/bed|bunks/i.test(t)) {
-        part(0, 0, 0, 1.45, 0.75, 0.15, 0xb6e9dd)
-        part(-0.48, 0, 0.15, 0.4, 0.71, 0.14, 0xffffff)
-      } else if (/Farm/.test(t)) {
-        for (let k = -1; k <= 1; k++) part(k * 0.46, 0, 0.02, 0.25, 0.83, 0.26, 0x77c83b)
-      } else if (/Anvil/.test(t)) {
-        part(0, 0, 0, 0.42, 0.42, 0.48, 0x444852)
-        part(0, 0, 0.48, 1.1, 0.52, 0.21, 0x83929b)
-      } else if (/racks|storage|bay|lift/i.test(t)) {
-        for (let k = -1; k <= 1; k++) part(0.42 * k, 0, 0, 0.37, 0.69, 0.32 + (k + 1) * 0.17, col)
-      } else if (/desk|diagnostic|console|table|instruments|switchboard/i.test(t)) {
-        part(0, -0.3, 0, 1, 0.12, 0.75, 0x242c35)
-        part(0, -0.22, 0.2, 0.83, 0.05, 0.45, q.powered ? 0x66fff1 : 0x666666)
-        part(0, 0.09, 0, 0.72, 0.27, 0.09, 0xdbe6da)
-      } else {
-        part(-0.37, -0.16, 0, 0.35, 0.45, 0.35, col)
-        part(0.32, 0, 0, 0.55, 0.17, 0.14, 0xe6d0ac)
-        part(0.53, 0, 0.1, 0.21, 0.45, 0.22, 0x757a7f)
-      }
-      for (let k = 0; k < rank; k++) part(-0.48 + k * 0.24, 0.47, 0, 0.15, 0.12, 0.12, 0xffd063)
+        spot = pen(batch, { x, y, angle: a })
+      fitOut(spot, facilities[q.sector].stations[n], q.powered, size)
+      for (let k = 0; k < rank; k++)
+        spot.box((k - (rank - 1) / 2) * 0.26, 0.98 * size, 0.35, 0.16, 0.12, 0.1, 0xffd063)
     })
     model = batch.finish(indoors())
     model.name = 'Facility interior'

@@ -122,8 +122,10 @@ section(
       ['Right stick', 'Turn and zoom the map, or turn the pages of a menu'],
       ['Left stick', 'Slide the map'],
       ['A', 'Ring the bell'],
-      ['B', 'Open Survivors, or go back to the rest of Settlement'],
+      ['B', 'Open the menu, or go back'],
+      ['Y', 'Orders for people and groups'],
       ['X', 'Bring the map and menu back in front of you'],
+      ['Left-handed', 'A switch in Options that swaps the sticks and buttons of the two controllers'],
     ]),
     card('Bare hands', 'Put the controllers down and the headset follows your hands instead.', [
       ['Pinch', 'Choose what the dot is on'],

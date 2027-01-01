@@ -296,6 +296,29 @@ export function pen(batch, b) {
       skin(ring(u, v, z, r, n), hi, col)
       lid(u, v, z + h, hi, col)
     },
+    // A piece of rock face: broken sides that lean in, a ledge part of the way up,
+    // and a top that is not level. `cut` gives the same rough edges every time.
+    crag(u, v, w, d, h, ledge, col, cut) {
+      const rough = Array.from({ length: 7 }, () => 0.86 + 0.28 * cut()),
+        around = (wide, z, uneven = 0) =>
+          rough.map((r, i) => {
+            const a = ((i + 0.4) / rough.length) * Math.PI * 2,
+              x = Math.cos(a),
+              y = Math.sin(a),
+              // Squarer than round, so that they stand close together.
+              k = (r * wide) / Math.max(Math.abs(x), Math.abs(y)) ** 0.7 / 2
+            return at(u + x * k * w, v + y * k * d, z + uneven * (r - 1))
+          }),
+        layers = [
+          [around(1.1, 0), 1],
+          [around(1, h * ledge, h * 0.2), 0.9],
+          [around(0.8, h * ledge, h * 0.2), 1.1],
+          [around(0.72, h, h * 0.7), 1],
+        ],
+        tone = (k) => [16, 8, 0].reduce((n, s) => n | (Math.min(255, ((col >> s) & 255) * k) << s), 0)
+      layers.slice(1).forEach(([hi, k], i) => skin(layers[i][0], hi, tone(k)))
+      lid(u, v, h, layers[3][0], tone(1.12))
+    },
     dome(u, v, z, r, col) {
       const n = 12,
         steps = 4

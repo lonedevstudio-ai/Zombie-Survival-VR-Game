@@ -12,7 +12,7 @@ export const setupPages = ['adjust', 'watch', 'laser']
 
 // A single texture is also used as the flat-screen reference sheet.
 export function drawReadout(ctx, settings) {
-  const { watch, lasers, side, axis, mode, changed, failed } = settings
+  const { watch, lasers, side, axis, mode, lefty, changed, failed } = settings
   const mint = '#76f9dc',
     amber = '#ffca78',
     white = '#f2faf9',
@@ -64,5 +64,5 @@ export function drawReadout(ctx, settings) {
   box(38, 840, 948, 2, '#2f7484')
   label('Dots are measured from the fingertip, the watch from the wrist.', 44, 892, 29, muted)
   label('Changes show on your hands straight away. Save to keep them.', 44, 943, 30, mint)
-  label('B goes back.', 44, 992, 30, amber, 'left', true)
+  label((lefty ? 'Y' : 'B') + ' goes back.', 44, 992, 30, amber, 'left', true)
 }

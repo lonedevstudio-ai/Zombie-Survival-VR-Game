@@ -4,7 +4,17 @@
 import assert from 'node:assert/strict'
 import { m, start, order, advance, fixture, site, until, spots } from './harness.mjs'
 import { sectors, resources, initial, finds, defences, describe } from '../economy.mjs'
-import { studies, branches, professions, installations, remedies, perks, effects, slug } from '../catalog.mjs'
+import {
+  studies,
+  branches,
+  professions,
+  installations,
+  remedies,
+  perks,
+  effects,
+  facilities,
+  slug,
+} from '../catalog.mjs'
 import {
   nextCosts,
   benchCosts,
@@ -19,6 +29,7 @@ import {
   limits,
 } from '../rules.mjs'
 import { kinds } from '../harvest.mjs'
+import { stands } from '../stations.mjs'
 import { zones, zoneAt, places } from '../zones.mjs'
 import { usesOf } from '../stores.mjs'
 import { cooling } from '../trade.mjs'
@@ -284,3 +295,7 @@ for (const z of zones) {
 assert.equal(new Set(Object.values(branches).map(([name]) => name)).size, sectors.length)
 console.log(zones.length, 'places, and what each says it holds is there')
 process.exit(0)
+
+// Every workstation has a look of its own once the roof is off.
+for (const { stations } of Object.values(facilities))
+  for (const name of stations) assert(stands.includes(name), name + ' has nothing to show')

@@ -207,7 +207,7 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
     refresh(true)
     return true
   }
-  function render({ s, id, mode, tick, near, buildings, health, xr, spots = [], laying = {} }) {
+  function render({ s, id, mode, tick, near, buildings, health, xr, lefty, spots = [], laying = {} }) {
     const view = stack.at(-1) || { page: mode, data: {} },
       { page, data } = view
     const q = s.sites[id],
@@ -476,7 +476,7 @@ export function management({ refresh, select, go, send, tab, lay = () => {}, foc
     const show = (key) =>
       ui.act(xr ? 'Bring it closer' : 'Show it on the map', () => focus(key), {
         icon: 'locate',
-        sub: xr ? 'Big enough to work on. X puts the map back' : '',
+        sub: xr ? 'Big enough to work on. ' + (lefty ? 'A' : 'X') + ' puts the map back' : '',
       })
     switch (page) {
       case 'overview': {

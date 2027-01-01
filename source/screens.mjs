@@ -242,6 +242,9 @@ const lessons = {
   ],
 }
 
+// What a left-handed player finds on the other controller.
+const swapped = { A: 'X', B: 'Y', X: 'A', Y: 'B', 'Left stick': 'Right stick', 'Right stick': 'Left stick' }
+
 export function screens(game) {
   const { prefs, saves, go } = game
   return function render(mode) {
@@ -570,6 +573,10 @@ export function screens(game) {
           icon: 'locate',
           sub: 'Keep the dot on a roof for 0.6 seconds',
         })
+        ui.toggle('Left-handed', prefs.lefty, (v) => game.prefer('lefty', v), {
+          icon: 'hand',
+          sub: 'Swaps the sticks and buttons of the two controllers',
+        })
         ui.toggle('Controller vibration', prefs.vibration, (v) => game.prefer('vibration', v), {
           icon: 'hand',
         })
@@ -656,7 +663,8 @@ export function screens(game) {
         title = label
         icon = mark
         desc = lead
-        for (const [text, sub, tag] of lines) ui.stat(text, { sub, tag, style: 'wide' })
+        for (const [text, sub, tag] of lines)
+          ui.stat(text, { sub, tag: (prefs.lefty && swapped[tag]) || tag, style: 'wide' })
         foot = last || ''
         break
       }

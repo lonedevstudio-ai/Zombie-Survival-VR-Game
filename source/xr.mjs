@@ -1097,8 +1097,14 @@ export function immersive(scene, board, ui) {
       st.seen = true
     }
     lasers[chosen.k].press()
-    hands[chosen.k].buzz?.(0.4, 20)
-    ui.cue('press')
+    const { row } = chosen.rect || {}
+    if (row?.off && row.kind !== 'link') {
+      hands[chosen.k].refuse?.()
+      ui.cue('deny')
+    } else {
+      hands[chosen.k].buzz?.(0.4, 20)
+      ui.cue('press')
+    }
     if (chosen.glass) use(chosen.glass, chosen.rect)
     else {
       eager = clock + 500
